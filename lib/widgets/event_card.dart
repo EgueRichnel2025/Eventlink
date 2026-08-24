@@ -1,26 +1,38 @@
-// event_card.dart
-// Rôle : composant réutilisable représentant un event dans la liste
-// (image, description tronquée, badge de statut).
-//
-// Responsable suggéré : Juste-Baudouin
-
 import 'package:flutter/material.dart';
-// TODO: importer EventModel et StatusBadge
+import 'package:provider/provider.dart';
+import '../models/event_model.dart';
+import '../providers/auth_provider.dart';
+import 'status_badge.dart';
 
 class EventCard extends StatelessWidget {
-  // TODO: recevoir un EventModel en paramètre du constructeur
-  // TODO: recevoir une fonction onTap pour naviguer vers le détail au clic
+  final EventModel event;
+  final VoidCallback onTap;
 
-  const EventCard({super.key});
+  const EventCard({super.key, required this.event, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
-    // TODO: construire une Card avec :
-    // - l'image de l'event (si présente)
-    // - la description (tronquée si trop longue)
-    // - le widget StatusBadge affichant le statut de l'utilisateur courant
-    return const Card(
-      child: ListTile(title: Text("TODO: carte event")),
+    final userId = context.watch<AuthProvider>().utilisateurConnecte?.id ?? '';
+    final statut = event.statutMembres[userId] ?? "a_voir";
+
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      child: ListTile(
+        onTap: onTap,
+        leading: event.imageUrl != null
+            ? ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: Image.network(event.imageUrl!, width: 56, height: 56, fit: BoxFit.cover),
+              )
+            : const CircleAvatar(child: Icon(Icons.link)),
+        title: Text(
+          event.description,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        subtitle: Text(event.lien, maxLines: 1, overflow: TextOverflow.ellipsis),
+        trailing: StatusBadge(statut: statut),
+      ),
     );
   }
 }

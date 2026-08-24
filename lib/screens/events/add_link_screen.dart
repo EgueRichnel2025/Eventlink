@@ -1,46 +1,95 @@
-// add_link_screen.dart
-// Rôle : formulaire d'ajout d'un event : lien + description + image
-// optionnelle. C'est l'écran déclenché par le bouton "Ajouter".
-//
-// Responsable suggéré : Juste-Baudouin
-
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../../providers/event_provider.dart';
+import '../../providers/auth_provider.dart';
 
 class AddLinkScreen extends StatefulWidget {
-  const AddLinkScreen({super.key});
+  final String groupeId;
+
+  const AddLinkScreen({super.key, required this.groupeId});
 
   @override
   State<AddLinkScreen> createState() => _AddLinkScreenState();
 }
 
 class _AddLinkScreenState extends State<AddLinkScreen> {
-  // TODO: ajouter des TextEditingController pour lien et description
-  // TODO: ajouter une variable pour stocker l'image sélectionnée (nullable)
+  final TextEditingController _lienController = TextEditingController();
+  final TextEditingController _descriptionController = TextEditingController();
+  bool _isLoading = false;
 
-  void _choisirImage() {
-    // TODO:
-    // - utiliser image_picker pour sélectionner une image depuis la galerie
-    // - stocker le fichier choisi dans la variable d'état
+  @override
+  void dispose() {
+    _lienController.dispose();
+    _descriptionController.dispose();
+    super.dispose();
   }
 
-  void _valider() {
-    // TODO:
-    // - vérifier que lien et description sont bien remplis (champs obligatoires)
-    // - si une image est choisie, l'uploader d'abord pour obtenir une URL
-    // - appeler EventProvider.ajouterEvent(lien, description, imageUrl)
-    // - si succès, revenir à l'écran précédent (EventListScreen)
+  Future<void> _valider() async {
+    final lien = _lienController.text.trim();
+    final description = _descriptionController.text.trim();
+
+    if (lien.isEmpty || description.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Le lien et la description sont obligatoires")),
+      );
+      return;
+    }
+
+    setState(() => _isLoading = true);
+
+    final authProvider = context.read<AuthProvider>();
+    final eventProvider = context.read<EventProvider>();
+    final userId = authProvider.utilisateurConnecte?.id ?? '';
+
+    final succes = await eventProvider.ajouterEvent(
+      groupeId: widget.groupeId,
+      userId: userId,
+      lien: lien,
+      description: description,
+      imageUrl: null,
+    );
+
+    if (!mounted) return;
+    setState(() => _isLoading = false);
+
+    if (succes) {
+      Navigator.pop(context);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Erreur lors de l'ajout de l'event")),
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    // TODO: construire le formulaire :
-    // - champ texte pour le lien
-    // - champ texte (multiligne) pour la description
-    // - bouton pour choisir une image + aperçu si sélectionnée
-    // - bouton "Valider"
     return Scaffold(
       appBar: AppBar(title: const Text("Ajouter un event")),
-      body: const Center(child: Text("TODO: formulaire lien/description/image")),
+      body: Padding(
+        padding: const EdgeInsets.all(16.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: _lienController,
+              decoration: const InputDecoration(labelText: "Lien"),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _descriptionController,
+              decoration: const InputDecoration(labelText: "Description"),
+              maxLines: 4,
+            ),
+            const SizedBox(height: 24),
+            _isLoading
+                ? const Center(child: CircularProgressIndicator())
+                : ElevatedButton(
+                    onPressed: _valider,
+                    child: const Text("Valider"),
+                  ),
+          ],
+        ),
+      ),
     );
   }
 }

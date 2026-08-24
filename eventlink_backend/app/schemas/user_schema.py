@@ -1,37 +1,29 @@
-"""
-schemas/user_schema.py
-Rôle : définir ce que l'API accepte en entrée et renvoie en sortie
-pour tout ce qui concerne les utilisateurs. Différent de models/user.py
-qui décrit la base de données — ici c'est la validation des requêtes API.
-
-Responsable suggéré : Dine
-"""
-
-from pydantic import BaseModel
+from pydantic import BaseModel, EmailStr
+from typing import Optional
 
 
 class UserCreate(BaseModel):
-    """
-    Données attendues quand un utilisateur s'inscrit.
-
-    TODO: définir les champs attendus (nom, email, mot_de_passe)
-    """
-    pass
+    nom: str
+    email: EmailStr
+    mot_de_passe: str
 
 
 class UserLogin(BaseModel):
-    """
-    Données attendues quand un utilisateur se connecte.
-
-    TODO: définir les champs attendus (email, mot_de_passe)
-    """
-    pass
+    email: EmailStr
+    mot_de_passe: str
 
 
 class UserOut(BaseModel):
-    """
-    Données renvoyées par l'API pour un utilisateur (jamais le mot de passe !).
+    id: str
+    nom: str
+    email: str
+    groupe_id: Optional[str] = None
 
-    TODO: définir les champs à renvoyer (id, nom, email)
-    """
-    pass
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordRequest(BaseModel):
+    email: EmailStr
+    nouveau_mot_de_passe: str

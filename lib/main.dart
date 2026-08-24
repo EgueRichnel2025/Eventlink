@@ -1,11 +1,9 @@
-// main.dart
-// Rôle : point d'entrée de l'application Flutter.
-//
-// Responsable suggéré : toi (Richnel) en coordination avec Juste-Baudouin
-
 import 'package:flutter/material.dart';
-// TODO: importer le splash_screen une fois créé
-// import 'screens/splash_screen.dart';
+import 'package:provider/provider.dart';
+import 'config/theme.dart';
+import 'providers/auth_provider.dart';
+import 'providers/event_provider.dart';
+import 'screens/splash_screen.dart';
 
 void main() {
   runApp(const EventLinkApp());
@@ -16,14 +14,17 @@ class EventLinkApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'EventLink',
-      debugShowCheckedModeBanner: false,
-      // TODO: appliquer le thème défini dans config/theme.dart
-      // theme: AppTheme.themeClair,
-
-      // TODO: remplacer par SplashScreen() une fois créé
-      home: const Placeholder(),
+    return MultiProvider(
+      providers: [
+        ChangeNotifierProvider(create: (_) => AuthProvider()),
+        ChangeNotifierProvider(create: (_) => EventProvider()),
+      ],
+      child: MaterialApp(
+        title: 'EventLink',
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.themeClair,
+        home: const SplashScreen(),
+      ),
     );
   }
 }

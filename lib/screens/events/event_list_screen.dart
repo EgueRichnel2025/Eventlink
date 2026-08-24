@@ -1,14 +1,16 @@
-// event_list_screen.dart
-// Rôle : écran principal de l'app. Affiche la liste de tous les events
-// du groupe, avec le bouton "Ajouter" pour en créer un nouveau.
-//
-// Responsable suggéré : Juste-Baudouin
-
 import 'package:flutter/material.dart';
-// TODO: importer EventProvider, EventCard, AddLinkScreen, EventDetailScreen
+import 'package:provider/provider.dart';
+import '../../providers/event_provider.dart';
+import '../../widgets/event_card.dart';
+import '../../widgets/loading_indicator.dart';
+import '../profil_screen.dart';
+import 'add_link_screen.dart';
+import 'event_detail_screen.dart';
 
 class EventListScreen extends StatefulWidget {
-  const EventListScreen({super.key});
+  final String groupeId;
+
+  const EventListScreen({super.key, required this.groupeId});
 
   @override
   State<EventListScreen> createState() => _EventListScreenState();
@@ -18,22 +20,71 @@ class _EventListScreenState extends State<EventListScreen> {
   @override
   void initState() {
     super.initState();
-    // TODO: appeler EventProvider.chargerEvents(groupeId) au chargement de l'écran
+    Future.microtask(() => context.read<EventProvider>().chargerEvents(widget.groupeId));
   }
 
-  void _allerVersAjout() {
-    // TODO: naviguer vers AddLinkScreen (le formulaire d'ajout)
+  Future<void> _allerVersAjout() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => AddLinkScreen(groupeId: widget.groupeId)),
+    );
+    if (!mounted) return;
+    context.read<EventProvider>().chargerEvents(widget.groupeId);
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text("EventLink")),
-      // TODO: afficher la liste des events avec ListView.builder
-      // et le widget EventCard pour chaque event
-      body: const Center(child: Text("TODO: liste des events")),
-
-      // Bouton "Ajouter"
+      appBar: AppBar(
+        title: const Text("EventLink"),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.person),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const ProfilScreen()),
+            ),
+          ),
+        ],
+      ),
+      body: Consumer<EventProvider>(
+        builder: (context, eventProvider, _) {
+          if (eventProvider.isLoading) {
+            return const LoadingIndicator();
+          }
+          if (eventProvider.events.isEmpty) {
+            return const Center(
+              child: Padding(
+                padding: EdgeInsets.all(24.0),
+                child: Text(
+                  "Aucun event pour l'instant.\nAppuyez sur + pour en ajouter un.",
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            );
+          }
+          return RefreshIndicator(
+            onRefresh: () => eventProvider.chargerEvents(widget.groupeId),
+            child: ListView.builder(
+              itemCount: eventProvider.events.length,
+              itemBuilder: (context, index) {
+                final event = eventProvider.events[index];
+                return EventCard(
+                  event: event,
+                  onTap: () async {
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => EventDetailScreen(eventId: event.id)),
+                    );
+                    if (!mounted) return;
+                    eventProvider.chargerEvents(widget.groupeId);
+                  },
+                );
+              },
+            ),
+          );
+        },
+      ),
       floatingActionButton: FloatingActionButton(
         onPressed: _allerVersAjout,
         child: const Icon(Icons.add),

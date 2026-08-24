@@ -1,50 +1,92 @@
-"""
-routes/groupe_routes.py
-Rôle : endpoints liés à la création et à la gestion des groupes.
-
-Responsable suggéré : Dine
-"""
-
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
+from bson import ObjectId
+from bson.errors import InvalidId
 from app.schemas.groupe_schema import GroupeCreate, GroupeJoin, GroupeOut
+from app.database import get_collection
+from app.utils.security import generer_code_invitation
 
 router = APIRouter()
 
 
-@router.post("/creer")
-async def creer_groupe(groupe: GroupeCreate):
-    """
-    Crée un nouveau groupe.
+@router.post("/creer", response_model=GroupeOut)
+async def creer_groupe(groupe: GroupeCreate, user_id: str):
+    groupes = get_collection("groupes")
+    users = get_collection("users")
+    code = generer_code_invitation()
 
-    TODO:
-    - générer un code_invitation unique (voir app/utils/security.py)
-    - enregistrer le groupe en base (collection "groupes")
-    - retourner le groupe créé avec son code
-    """
-    pass
+    nouveau_groupe = {
+        "nom": groupe.nom,
+        "code_invitation": code,
+        "membres": [user_id],
+    }
+    resultat = await groupes.insert_one(nouveau_groupe)
+    groupe_id = str(resultat.inserted_id)
+
+    try:
+        await users.update_one(
+            {"_id": ObjectId(user_id)},
+            {"$set": {"groupe_id": groupe_id}},
+        )
+    except InvalidId:
+        raise HTTPException(status_code=400, detail="user_id invalide")
+
+    return GroupeOut(
+        id=groupe_id,
+        nom=groupe.nom,
+        code_invitation=code,
+        membres=[user_id],
+    )
 
 
-@router.post("/rejoindre")
+@router.post("/rejoindre", response_model=GroupeOut)
 async def rejoindre_groupe(data: GroupeJoin):
-    """
-    Permet à un utilisateur de rejoindre un groupe via un code d'invitation.
+    groupes = get_collection("groupes")
+    users = get_collection("users")
 
-    TODO:
-    - chercher le groupe correspondant au code_invitation
-    - si non trouvé, retourner une erreur claire
-    - ajouter l'utilisateur à la liste des membres du groupe
-    - retourner le groupe rejoint
-    """
-    pass
+    groupe = await groupes.find_one({"code_invitation": data.code_invitation.upper()})
+    if not groupe:
+        raise HTTPException(status_code=404, detail="Code d'invitation invalide")
+
+    groupe_id = str(groupe["_id"])
+    membres = groupe.get("membres", [])
+
+    if data.user_id not in membres:
+        await groupes.update_one(
+            {"_id": groupe["_id"]},
+            {"$push": {"membres": data.user_id}},
+        )
+        membres.append(data.user_id)
+
+    try:
+        await users.update_one(
+            {"_id": ObjectId(data.user_id)},
+            {"$set": {"groupe_id": groupe_id}},
+        )
+    except InvalidId:
+        raise HTTPException(status_code=400, detail="user_id invalide")
+
+    return GroupeOut(
+        id=groupe_id,
+        nom=groupe["nom"],
+        code_invitation=groupe["code_invitation"],
+        membres=membres,
+    )
 
 
-@router.get("/{groupe_id}")
+@router.get("/{groupe_id}", response_model=GroupeOut)
 async def get_groupe(groupe_id: str):
-    """
-    Récupère les infos d'un groupe par son id.
+    groupes = get_collection("groupes")
+    try:
+        groupe = await groupes.find_one({"_id": ObjectId(groupe_id)})
+    except InvalidId:
+        raise HTTPException(status_code=400, detail="groupe_id invalide")
 
-    TODO:
-    - chercher le groupe en base par son _id
-    - retourner ses infos (nom, membres, etc.)
-    """
-    pass
+    if not groupe:
+        raise HTTPException(status_code=404, detail="Groupe introuvable")
+
+    return GroupeOut(
+        id=str(groupe["_id"]),
+        nom=groupe["nom"],
+        code_invitation=groupe["code_invitation"],
+        membres=groupe.get("membres", []),
+    )

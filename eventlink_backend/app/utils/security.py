@@ -1,45 +1,23 @@
 """
 utils/security.py
-Rôle : fonctions utilitaires de sécurité (hash de mot de passe,
-génération de code d'invitation).
-
-Responsable suggéré : Dine
+Hash de mot de passe et génération de code d'invitation.
 """
 
 import random
 import string
+from passlib.context import CryptContext
+
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 
 def hasher_mot_de_passe(mot_de_passe: str) -> str:
-    """
-    Transforme un mot de passe en clair en une version hashée sécurisée
-    à stocker en base (jamais stocker un mot de passe en clair).
-
-    TODO:
-    - utiliser une librairie de hash sécurisée (ex: passlib avec bcrypt)
-    - retourner le hash
-    """
-    pass
+    return pwd_context.hash(mot_de_passe)
 
 
 def verifier_mot_de_passe(mot_de_passe_clair: str, mot_de_passe_hash: str) -> bool:
-    """
-    Vérifie qu'un mot de passe en clair correspond bien au hash stocké.
-
-    TODO:
-    - utiliser la même librairie que hasher_mot_de_passe pour comparer
-    - retourner True si ça correspond, False sinon
-    """
-    pass
+    return pwd_context.verify(mot_de_passe_clair, mot_de_passe_hash)
 
 
 def generer_code_invitation(longueur: int = 6) -> str:
-    """
-    Génère un code d'invitation aléatoire pour un groupe (ex: "A3F9K1").
-
-    TODO:
-    - générer une chaîne aléatoire de `longueur` caractères
-      (lettres majuscules + chiffres, voir string.ascii_uppercase + string.digits)
-    - retourner le code généré
-    """
-    pass
+    caracteres = string.ascii_uppercase + string.digits
+    return "".join(random.choice(caracteres) for _ in range(longueur))

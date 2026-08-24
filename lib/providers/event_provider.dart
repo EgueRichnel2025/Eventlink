@@ -1,40 +1,61 @@
-// event_provider.dart
-// Rôle : garder en mémoire la liste des events du groupe et leurs
-// statuts, pour que l'écran liste et l'écran détail restent synchronisés.
-//
-// Responsable suggéré : Juste-Baudouin
-
 import 'package:flutter/foundation.dart';
-// TODO: importer EventModel et ApiService
+import '../models/event_model.dart';
+import '../services/api_service.dart';
 
 class EventProvider extends ChangeNotifier {
-  // TODO: ajouter une variable List<EventModel> pour stocker les events chargés
+  final ApiService _apiService = ApiService();
+
+  List<EventModel> _events = [];
+  bool _isLoading = false;
+
+  List<EventModel> get events => _events;
+  bool get isLoading => _isLoading;
 
   Future<void> chargerEvents(String groupeId) async {
-    // TODO:
-    // - appeler ApiService.getEvents(groupeId)
-    // - transformer chaque élément reçu en EventModel
-    // - stocker le résultat et appeler notifyListeners()
-    throw UnimplementedError();
+    _isLoading = true;
+    notifyListeners();
+    try {
+      _events = await _apiService.getEvents(groupeId);
+    } catch (e) {
+      _events = [];
+    }
+    _isLoading = false;
+    notifyListeners();
   }
 
-  Future<void> ajouterEvent({
+  Future<bool> ajouterEvent({
+    required String groupeId,
+    required String userId,
     required String lien,
     required String description,
     String? imageUrl,
   }) async {
-    // TODO:
-    // - appeler ApiService.creerEvent(...)
-    // - ajouter le nouvel event à la liste stockée
-    // - appeler notifyListeners()
-    throw UnimplementedError();
+    try {
+      final nouvelEvent = await _apiService.creerEvent(
+        groupeId: groupeId,
+        userId: userId,
+        lien: lien,
+        description: description,
+        imageUrl: imageUrl,
+      );
+      _events.insert(0, nouvelEvent);
+      notifyListeners();
+      return true;
+    } catch (e) {
+      return false;
+    }
   }
 
-  Future<void> changerStatutEvent(String eventId, String nouveauStatut) async {
-    // TODO:
-    // - appeler ApiService.changerStatut(...)
-    // - mettre à jour l'event correspondant dans la liste stockée
-    // - appeler notifyListeners()
-    throw UnimplementedError();
+  Future<void> changerStatutEvent(String eventId, String userId, String nouveauStatut) async {
+    try {
+      await _apiService.changerStatut(eventId, userId, nouveauStatut);
+      final index = _events.indexWhere((e) => e.id == eventId);
+      if (index != -1) {
+        _events[index].statutMembres[userId] = nouveauStatut;
+        notifyListeners();
+      }
+    } catch (e) {
+      // Erreur silencieuse pour l'instant
+    }
   }
 }

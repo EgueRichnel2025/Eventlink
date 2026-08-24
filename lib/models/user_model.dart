@@ -1,25 +1,29 @@
-// user_model.dart
-// Rôle : représenter un utilisateur côté app, avec la conversion
-// depuis/vers le JSON reçu du backend.
-//
-// Responsable suggéré : Juste-Baudouin
-
 class UserModel {
-  // TODO: définir les champs (miroir du backend) : id, nom, email
+  final String id;
+  final String nom;
+  final String email;
+  final String? groupeId;
 
-  // TODO: ajouter les paramètres nommés une fois les champs définis ci-dessus
-  // Exemple : UserModel({required this.id, required this.nom, required this.email});
-  UserModel();
+  UserModel({
+    required this.id,
+    required this.nom,
+    required this.email,
+    this.groupeId,
+  });
 
-  // Convertit un JSON reçu du backend en objet UserModel
   factory UserModel.fromJson(Map<String, dynamic> json) {
-    // TODO: lire chaque champ depuis json["..."] et construire l'objet
-    throw UnimplementedError();
+    return UserModel(
+      id: json['id'] ?? json['_id'] ?? '',
+      nom: json['nom'] ?? '',
+      email: json['email'] ?? '',
+      groupeId: json['groupe_id'],
+    );
   }
 
-  // Convertit l'objet en JSON pour l'envoyer au backend
   Map<String, dynamic> toJson() {
-    // TODO: retourner un Map avec les champs de l'objet
-    throw UnimplementedError();
+    return {
+      'nom': nom,
+      'email': email,
+    };
   }
 }

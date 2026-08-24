@@ -1,32 +1,39 @@
-// status_badge.dart
-// Rôle : petit badge visuel affichant le statut d'un membre sur un
-// event (à voir / inscrit / passé), avec une couleur différente pour chaque.
-//
-// Responsable suggéré : Juste-Baudouin
-
 import 'package:flutter/material.dart';
 
 class StatusBadge extends StatelessWidget {
-  // TODO: recevoir le statut actuel en paramètre (String : "a_voir" | "inscrit" | "passe")
+  final String statut;
 
-  const StatusBadge({super.key});
+  const StatusBadge({super.key, required this.statut});
 
-  Color _couleurPourStatut(String statut) {
-    // TODO: retourner une couleur différente selon le statut
-    // (ex: gris pour "a_voir", vert pour "inscrit", rouge/gris foncé pour "passe")
-    throw UnimplementedError();
+  Color _couleur() {
+    switch (statut) {
+      case "inscrit":
+        return Colors.green;
+      case "passe":
+        return Colors.grey;
+      default:
+        return Colors.orange;
+    }
   }
 
-  String _texteAffiche(String statut) {
-    // TODO: retourner un texte lisible selon le statut
-    // ("À voir" / "Inscrit" / "Passé")
-    throw UnimplementedError();
+  String _texte() {
+    switch (statut) {
+      case "inscrit":
+        return "Inscrit";
+      case "passe":
+        return "Passé";
+      default:
+        return "À voir";
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    // TODO: construire un petit badge (Container arrondi) avec la couleur
-    // et le texte correspondant au statut
-    return const Chip(label: Text("TODO: badge statut"));
+    return Chip(
+      label: Text(_texte(), style: const TextStyle(color: Colors.white, fontSize: 12)),
+      backgroundColor: _couleur(),
+      padding: EdgeInsets.zero,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    );
   }
 }

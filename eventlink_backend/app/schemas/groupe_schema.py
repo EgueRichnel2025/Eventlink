@@ -1,35 +1,18 @@
-"""
-schemas/groupe_schema.py
-Rôle : définir ce que l'API accepte/renvoie pour la gestion des groupes.
-
-Responsable suggéré : Dine
-"""
-
 from pydantic import BaseModel
+from typing import List
 
 
 class GroupeCreate(BaseModel):
-    """
-    Données attendues pour créer un nouveau groupe.
-
-    TODO: définir les champs attendus (nom du groupe)
-    """
-    pass
+    nom: str
 
 
 class GroupeJoin(BaseModel):
-    """
-    Données attendues pour rejoindre un groupe existant.
-
-    TODO: définir les champs attendus (code_invitation)
-    """
-    pass
+    code_invitation: str
+    user_id: str
 
 
 class GroupeOut(BaseModel):
-    """
-    Données renvoyées par l'API pour un groupe.
-
-    TODO: définir les champs à renvoyer (id, nom, nombre de membres)
-    """
-    pass
+    id: str
+    nom: str
+    code_invitation: str
+    membres: List[str]
