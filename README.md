@@ -1,167 +1,606 @@
-# EventLink 📌
-*Le conteneur d'événements pour ne plus jamais rater un lien perdu dans WhatsApp*
+# 🔗 EventLink
 
-## 🎯 Le problème
+> **Organisez les liens importants de vos groupes et ne perdez plus aucune opportunité.**
 
-On est 5 dans un groupe WhatsApp. On partage des liens d'opportunités (hackathons, bourses, événements, fêtes...) en continu. Résultat : les liens se noient dans la conversation, personne ne les retrouve, et on rate des inscriptions.
+**EventLink** est une application mobile collaborative développée avec **Flutter**, permettant aux membres d'un même groupe de **centraliser, partager et suivre des liens importants** : opportunités, formations, concours, hackathons, événements, ressources, etc.
 
-## 💡 La solution
-
-Une app simple : un bouton **Ajouter**, on colle le lien, on écrit une description, on ajoute une image si on en a une. L'event est visible par tout le groupe, avec une section commentaires pour en discuter directement dessus.
+L'idée est simple : dans une conversation classique, les liens importants peuvent rapidement être noyés parmi les messages. EventLink permet de les regrouper dans un espace dédié où chaque membre peut les consulter et suivre son propre statut.
 
 ---
 
-## 🧱 Stack technique
+## 🎯 Pourquoi EventLink ?
 
-| Composant | Techno |
-|---|---|
-| Frontend | Flutter / Dart |
-| Backend | FastAPI (Python) |
-| Base de données | MongoDB |
-| Notifications | Firebase Cloud Messaging (FCM) |
-| Stockage image | à définir (Firebase Storage ou Cloudinary) |
-| Hébergement backend | Render |
+Dans les groupes de discussion, de nombreux liens intéressants sont partagés quotidiennement.
 
----
+Par exemple :
 
-## 🔄 Fonctionnement (V1 simplifiée)
+* 🎓 une formation ;
+* 💼 une opportunité ;
+* 🏆 un hackathon ;
+* 💰 une bourse ;
+* 📚 une ressource ;
+* 🎉 un événement ;
+* 🌐 un site intéressant.
 
-1. Un membre appuie sur **Ajouter**
-2. Il remplit : lien (obligatoire), description (obligatoire), image (optionnelle)
-3. L'event est créé et visible par tout le groupe
-4. Tout le monde reçoit une notification push
-5. Chacun peut changer son statut (à voir / inscrit / passé) sur l'event
-6. Une section **commentaires** sous chaque event permet d'en discuter
+Mais après plusieurs jours, retrouver un lien précis dans une longue conversation peut devenir difficile.
 
-Pas d'extraction automatique des infos du lien pour l'instant — c'est le membre qui remplit lui-même. Plus simple à développer et à comprendre pour tout le monde. L'extraction auto (Open Graph) reste possible plus tard (V2), pas bloquante pour commencer.
+### EventLink propose une solution simple :
+
+> **Centraliser les liens importants d'un groupe dans une application dédiée.**
+
+Chaque membre peut ainsi retrouver les événements partagés, consulter leurs informations et indiquer son propre statut.
 
 ---
 
-## 📖 À quoi sert chaque fichier
+# ✨ Fonctionnalités actuelles
 
-### ⚙️ Backend — `eventlink_backend/`
+## 👤 Authentification
 
-| Fichier | Rôle |
-|---|---|
-| `main.py` | Point d'entrée de l'API. Lance le serveur FastAPI et connecte toutes les routes. |
-| `requirements.txt` | Liste des librairies Python nécessaires. |
-| `.env` | Infos sensibles (URI MongoDB, clés). **Ne jamais commit.** |
-| `.env.example` | Modèle du `.env` sans les vraies valeurs. |
-| `firebase-credentials.json` | Clé secrète pour les notifications Firebase. **Ne jamais commit.** |
-| `app/config.py` | Lit les variables du `.env`. |
-| `app/database.py` | Connexion à MongoDB. |
-| `app/models/user.py` | Structure d'un utilisateur en base. |
-| `app/models/groupe.py` | Structure d'un groupe (nom, code d'invitation, membres). |
-| `app/models/event.py` | Structure d'un event : lien, description, image, statuts, **commentaires**. |
-| `app/schemas/user_schema.py` | Validation des données utilisateur pour l'API. |
-| `app/schemas/groupe_schema.py` | Validation des données groupe. |
-| `app/schemas/event_schema.py` | Validation des events **et des commentaires**. |
-| `app/routes/auth_routes.py` | Connexion / rejoindre un groupe via code. |
-| `app/routes/groupe_routes.py` | Créer/consulter un groupe. |
-| `app/routes/event_routes.py` | Créer un event, lister, changer statut, **ajouter un commentaire**. |
-| `app/services/og_scraper.py` | *(optionnel, V2)* extraction auto — pas utilisé en V1. |
-| `app/services/fcm_service.py` | Envoie les notifications push. |
-| `app/services/auth_service.py` | Vérification connexion / code d'invitation. |
-| `app/utils/security.py` | Hash mot de passe, génération de code. |
+L'application permet actuellement aux utilisateurs de :
 
-### 📱 Frontend — `lib/`
+* créer un compte ;
+* se connecter ;
+* se déconnecter ;
+* accéder à leur espace personnel ;
+* consulter leur profil.
 
-| Fichier | Rôle |
-|---|---|
-| `main.dart` | Point d'entrée de l'app Flutter. |
-| `config/theme.dart` | Couleurs, style visuel global. |
-| `config/constants.dart` | URL backend, clés fixes. |
-| `models/user_model.dart` | Structure utilisateur côté app. |
-| `models/groupe_model.dart` | Structure groupe côté app. |
-| `models/event_model.dart` | Structure event côté app, **avec ses commentaires**. |
-| `services/api_service.dart` | Tous les appels HTTP vers le backend. |
-| `services/auth_service.dart` | Connexion / session utilisateur. |
-| `services/notification_service.dart` | Réception des notifs push (foreground/background). |
-| `providers/auth_provider.dart` | État de connexion de l'utilisateur. |
-| `providers/event_provider.dart` | Liste des events et leurs statuts en mémoire. |
-| `screens/splash_screen.dart` | Écran de chargement au démarrage. |
-| `screens/auth/login_screen.dart` | Écran de connexion. |
-| `screens/auth/join_groupe_screen.dart` | Rejoindre un groupe via code. |
-| `screens/events/event_list_screen.dart` | Liste des events + bouton **Ajouter**. |
-| `screens/events/event_detail_screen.dart` | Détail event + statut + **section commentaires**. |
-| `screens/events/add_link_screen.dart` | Formulaire : lien, description, image. |
-| `widgets/event_card.dart` | Carte d'un event dans la liste. |
-| `widgets/status_badge.dart` | Badge à voir / inscrit / passé. |
-| `widgets/loading_indicator.dart` | Indicateur de chargement. |
+Les mots de passe sont hashés côté backend avant leur stockage.
 
 ---
 
-## 🗂️ Modèle de données (MongoDB)
+## 👥 Groupes
 
-```json
-// events
-{
-  "_id": "ObjectId",
-  "groupe_id": "ObjectId",
-  "lien": "string",
-  "description": "string",
-  "image_url": "string | null",
-  "ajoute_par": "user_id",
-  "date_ajout": "datetime",
-  "statut_membres": { "user_id_1": "a_voir | inscrit | passe" },
-  "commentaires": [
-    { "user_id": "string", "texte": "string", "date": "datetime" }
-  ]
-}
+EventLink fonctionne autour de groupes.
+
+Un utilisateur peut :
+
+* créer un groupe ;
+* obtenir un code d'invitation ;
+* partager ce code avec d'autres personnes ;
+* rejoindre un groupe grâce à son code.
+
+Les membres d'un même groupe peuvent ensuite partager et consulter les événements du groupe.
+
+### Exemple
+
+```text
+Utilisateur A
+     │
+     │ crée
+     ▼
+  Groupe
+     │
+     │ code d'invitation
+     ▼
+ABC123
+     │
+     ├──────────► Utilisateur B
+     ├──────────► Utilisateur C
+     └──────────► Utilisateur D
 ```
 
 ---
 
-## 🚀 Périmètre du MVP (V1)
+# 🔗 Événements
 
-**Inclus :**
-- [ ] Rejoindre un groupe via code d'invitation
-- [ ] Bouton "Ajouter" → lien + description + image (optionnelle)
-- [ ] Notification push à tout le groupe
-- [ ] Liste des events avec statut par membre
-- [ ] Section commentaires sur chaque event
+Un membre peut ajouter un événement au groupe.
 
-**Exclus (V2+) :**
-- Extraction automatique des infos d'un lien
-- Rappels programmés
-- Catégories / filtres avancés
+Un événement peut actuellement contenir :
 
----
+* 🔗 un lien ;
+* 📝 une description ;
+* 🖼️ une image ;
+* 👤 l'utilisateur qui l'a ajouté ;
+* 📅 sa date d'ajout.
 
-## 🛠️ Étapes de développement
-
-1. Backend — CRUD events (lien, description, image)
-2. Backend — commentaires (ajouter/lister)
-3. Setup Firebase + notifications push
-4. Écrans Flutter de base (groupe → liste → détail)
-5. Formulaire d'ajout (lien/description/image)
-6. Section commentaires dans l'écran détail
-7. Intégration `firebase_messaging`
-8. Statuts membres
-9. Déploiement Render + build APK
+Les événements sont ensuite affichés aux membres du groupe.
 
 ---
 
-## 👥 Répartition suggérée
+# 📊 Statut personnel
 
-- Backend (FastAPI + Mongo + FCM) : 2 personnes
-- Frontend Flutter : 2-3 personnes
-- Tests en conditions réelles sur le groupe WhatsApp
+Chaque utilisateur peut suivre son propre état concernant un événement.
+
+Les statuts actuellement utilisés sont :
+
+* 👀 **À voir**
+* 📝 **Inscrit**
+* ✅ **Passé**
+
+Le statut est personnel à chaque membre.
+
+Par exemple, si Alice indique qu'elle est **inscrite** à un événement, cela ne change pas le statut de Bob.
 
 ---
 
-## 📋 Setup rapide
+# 💬 Commentaires
 
-\`\`\`bash
+Les membres peuvent commenter les événements.
+
+Cela permet notamment de :
+
+* poser une question ;
+* donner une information ;
+* réagir à une opportunité ;
+* discuter avec les autres membres du groupe.
+
+Les commentaires sont associés à leur auteur et à l'événement concerné.
+
+---
+
+# 🔔 Notifications
+
+EventLink intègre un système de notifications push basé sur **Firebase Cloud Messaging (FCM)**.
+
+Le backend possède un service permettant d'envoyer des notifications aux membres concernés lorsqu'un nouvel événement est ajouté.
+
+La fonctionnalité nécessite une configuration Firebase valide.
+
+Si Firebase n'est pas configuré, l'application continue de fonctionner et les notifications sont simplement désactivées.
+
+---
+
+# 👤 Profil
+
+Chaque utilisateur dispose d'un espace profil permettant notamment de consulter :
+
+* ses informations ;
+* son groupe ;
+* le nom du groupe ;
+* le code d'invitation du groupe.
+
+---
+
+# 📱 Interface mobile
+
+L'application est développée avec Flutter afin de proposer une expérience mobile multiplateforme.
+
+La structure du projet contient actuellement les configurations Flutter pour :
+
+* Android ;
+* iOS ;
+* Web ;
+* Windows ;
+* Linux ;
+* macOS.
+
+---
+
+# 🏗️ Architecture
+
+EventLink utilise une architecture séparant l'application mobile du backend.
+
+```text
+┌─────────────────────────────┐
+│       Application Flutter   │
+│            Dart             │
+└──────────────┬──────────────┘
+               │
+               │ HTTP / REST
+               ▼
+┌─────────────────────────────┐
+│          FastAPI            │
+│          Python             │
+└──────────────┬──────────────┘
+               │
+               ▼
+┌─────────────────────────────┐
+│          MongoDB            │
+│         Database            │
+└─────────────────────────────┘
+               │
+               │
+               ▼
+┌─────────────────────────────┐
+│   Firebase Cloud Messaging  │
+│        Notifications        │
+└─────────────────────────────┘
+```
+
+---
+
+# 🛠️ Technologies utilisées
+
+| Technologie                  | Utilisation                     |
+| ---------------------------- | ------------------------------- |
+| **Flutter**                  | Application mobile              |
+| **Dart**                     | Développement de l'application  |
+| **FastAPI**                  | API backend                     |
+| **Python**                   | Développement du backend        |
+| **MongoDB**                  | Base de données                 |
+| **Firebase Cloud Messaging** | Notifications push              |
+| **Passlib / bcrypt**         | Hashage des mots de passe       |
+| **Provider**                 | Gestion d'état Flutter          |
+| **REST API**                 | Communication Flutter ↔ Backend |
+
+---
+
+# 📂 Structure du projet
+
+```text
+Eventlink/
+│
+├── android/
+├── ios/
+├── linux/
+├── macos/
+├── windows/
+├── web/
+│
+├── assets/
+│   └── images/
+│       └── logo_eventlink.jpeg
+│
+├── lib/
+│   ├── config/
+│   │   ├── constants.dart
+│   │   └── theme.dart
+│   │
+│   ├── models/
+│   │   ├── event_model.dart
+│   │   ├── groupe_model.dart
+│   │   └── user_model.dart
+│   │
+│   ├── providers/
+│   │   ├── auth_provider.dart
+│   │   └── event_provider.dart
+│   │
+│   ├── screens/
+│   │   ├── auth/
+│   │   ├── events/
+│   │   ├── profil_screen.dart
+│   │   └── splash_screen.dart
+│   │
+│   ├── services/
+│   │   ├── api_service.dart
+│   │   ├── auth_service.dart
+│   │   └── notification_service.dart
+│   │
+│   ├── widgets/
+│   │   ├── event_card.dart
+│   │   ├── loading_indicator.dart
+│   │   ├── password_field.dart
+│   │   └── status_badge.dart
+│   │
+│   └── main.dart
+│
+├── eventlink_backend/
+│   ├── app/
+│   │   ├── models/
+│   │   ├── routes/
+│   │   ├── schemas/
+│   │   ├── services/
+│   │   └── utils/
+│   │
+│   ├── main.py
+│   ├── requirements.txt
+│   └── .env.example
+│
+├── assets/
+├── pubspec.yaml
+├── analysis_options.yaml
+├── .gitignore
+└── README.md
+```
+
+---
+
+# ⚙️ Installation
+
+## Prérequis
+
+Avant de commencer, installer :
+
+* [Flutter](https://docs.flutter.dev/get-started/install)
+* Python 3
+* MongoDB
+* Git
+
+---
+
+## 1. Cloner le projet
+
+```bash
 git clone https://github.com/EgueRichnel2025/Eventlink.git
 cd Eventlink
+```
 
-# Backend
+---
+
+# 2. Configurer le backend
+
+Entrer dans le backend :
+
+```bash
 cd eventlink_backend
-pip install -r requirements.txt --break-system-packages
-uvicorn main:app --reload
+```
 
-# Frontend
+Créer un environnement virtuel :
+
+```bash
+python -m venv venv
+```
+
+### Windows — Git Bash
+
+```bash
+source venv/Scripts/activate
+```
+
+### Windows — PowerShell
+
+```powershell
+.\venv\Scripts\Activate.ps1
+```
+
+### Linux / macOS
+
+```bash
+source venv/bin/activate
+```
+
+Installer les dépendances :
+
+```bash
+pip install -r requirements.txt
+```
+
+---
+
+## 3. Configurer les variables d'environnement
+
+Copier le fichier d'exemple :
+
+```bash
+cp .env.example .env
+```
+
+Le fichier `.env.example` contient actuellement :
+
+```env
+MONGO_URI=mongodb+srv://utilisateur:motdepasse@cluster.mongodb.net/eventlink
+PORT=8000
+FIREBASE_CREDENTIALS_PATH=firebase-credentials.json
+```
+
+Remplacer les valeurs d'exemple par vos propres paramètres.
+
+### ⚠️ Sécurité
+
+Ne jamais publier :
+
+```text
+.env
+firebase-credentials.json
+```
+
+Ces fichiers sont exclus du dépôt via `.gitignore`.
+
+---
+
+# 4. Lancer le backend
+
+Depuis `eventlink_backend` :
+
+```bash
+uvicorn main:app --reload --port 8000
+```
+
+Le backend sera disponible sur :
+
+```text
+http://localhost:8000
+```
+
+---
+
+# 5. Installer les dépendances Flutter
+
+Revenir à la racine du projet :
+
+```bash
+cd ..
+```
+
+Puis :
+
+```bash
 flutter pub get
+```
+
+Vérifier l'environnement Flutter :
+
+```bash
+flutter doctor
+```
+
+---
+
+# 6. Lancer l'application
+
+```bash
 flutter run
-\`\`\`
+```
+
+Vous pouvez également choisir un appareil ou un émulateur spécifique :
+
+```bash
+flutter devices
+```
+
+puis :
+
+```bash
+flutter run -d <device_id>
+```
+
+---
+
+# 🔐 Sécurité
+
+EventLink prend en compte plusieurs bonnes pratiques :
+
+* les mots de passe ne sont pas stockés en clair ;
+* les mots de passe sont hashés avec bcrypt ;
+* les variables sensibles sont stockées dans `.env` ;
+* les credentials Firebase sont exclus du dépôt Git ;
+* les fichiers temporaires Python sont ignorés ;
+* l'environnement virtuel Python n'est pas versionné.
+
+---
+
+# 📌 État actuel du projet
+
+EventLink est actuellement un **MVP en développement**.
+
+### Fonctionnalités disponibles
+
+* [x] Inscription
+* [x] Connexion
+* [x] Déconnexion
+* [x] Gestion de l'authentification
+* [x] Création de groupe
+* [x] Génération d'un code d'invitation
+* [x] Rejoindre un groupe
+* [x] Affichage du profil
+* [x] Création d'événement
+* [x] Ajout de lien
+* [x] Ajout de description
+* [x] Ajout d'image
+* [x] Liste des événements
+* [x] Détail d'un événement
+* [x] Statut personnel d'un événement
+* [x] Commentaires
+* [x] Intégration du système FCM
+* [x] API REST FastAPI
+* [x] Base de données MongoDB
+* [x] Application Flutter
+
+---
+
+# ⚠️ Limites actuelles
+
+EventLink est encore en développement.
+
+Certaines fonctionnalités sont présentes dans la structure du projet mais nécessitent encore des améliorations ou une intégration plus complète.
+
+Par exemple :
+
+* la récupération de mot de passe doit encore être améliorée pour proposer un véritable processus sécurisé de récupération par email ;
+* le système de notifications nécessite une configuration Firebase complète ;
+* l'extraction automatique des informations depuis les liens peut encore être améliorée ;
+* certaines fonctionnalités avancées de gestion des groupes restent à développer.
+
+---
+
+# 🚀 Pistes d'amélioration
+
+Les fonctionnalités suivantes pourraient être ajoutées dans les prochaines versions.
+
+## 🔎 Recherche et filtres
+
+Permettre aux utilisateurs de rechercher rapidement un événement par :
+
+* titre ;
+* description ;
+* catégorie ;
+* statut.
+
+---
+
+## 🏷️ Catégorisation
+
+Ajouter des catégories :
+
+* 🎓 Formation
+* 💼 Opportunité
+* 🏆 Hackathon
+* 💰 Bourse
+* 🎉 Événement
+* 📚 Ressource
+* 🌐 Autre
+
+---
+
+## 📅 Calendrier
+
+Ajouter une vue calendrier permettant de visualiser les événements importants.
+
+---
+
+## ⏰ Rappels
+
+Permettre aux utilisateurs de programmer un rappel pour un événement.
+
+---
+
+## 🔗 Analyse automatique des liens
+
+Lorsqu'un utilisateur colle un lien, EventLink pourrait automatiquement récupérer :
+
+* le titre ;
+* l'image ;
+* la description ;
+* le nom du site.
+
+Cela permettrait de créer automatiquement une carte plus riche.
+
+---
+
+## 👥 Gestion avancée des groupes
+
+Ajouter :
+
+* administrateurs de groupe ;
+* rôles ;
+* gestion des membres ;
+* suppression d'un membre ;
+* transfert de propriété ;
+* possibilité de quitter un groupe.
+
+---
+
+## 🔔 Notifications avancées
+
+Ajouter des notifications pour :
+
+* nouvel événement ;
+* nouveau commentaire ;
+* rappel ;
+* modification d'un événement ;
+* activité importante du groupe.
+
+---
+
+## 📊 Statistiques
+
+Permettre aux utilisateurs de voir :
+
+* nombre d'événements ajoutés ;
+* événements suivis ;
+* événements terminés ;
+* événements auxquels ils sont inscrits.
+
+---
+
+# 🎯 Vision
+
+EventLink part d'une idée simple :
+
+> **Les conversations servent à échanger. EventLink sert à ne pas perdre ce qui compte.**
+
+L'objectif est de proposer un espace où les groupes peuvent conserver leurs opportunités et événements importants de manière structurée, plutôt que de les laisser disparaître dans le flux d'une conversation.
+
+---
+
+# 👨‍💻 Auteur
+
+**EGUE RICHNEL Céphas Habir  && SYLLA IMOROU IZOU-Dine**
+
+---
+
+## 📄 Licence
+
+Projet actuellement en développement.
+
+La licence pourra être définie ultérieurement.
