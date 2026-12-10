@@ -69,15 +69,35 @@ class AuthProvider extends ChangeNotifier {
       status = AuthStatus.connecte;
 
       await chargerComptesConnus();
-    } on ApiException {
-      // Session invalide/expirée et non rafraîchissable :
-      // on supprime uniquement la session active.
-      await _authService.deconnexion();
+    } on ApiException catch (e) {
+      comptesConnus = await _storageService.getStoredAccounts();
 
-      currentUser = null;
-      status = AuthStatus.nonConnecte;
+      if (e.estNonAutorise) {
+        // Seule une réponse 401 confirme que la session n'est plus valide.
+        await _authService.deconnexion();
+        currentUser = null;
+        status = AuthStatus.nonConnecte;
+      } else {
+        // Une panne réseau ou serveur ne doit pas effacer une session valide.
+        // On restaure le profil local pour laisser l'utilisateur dans l'application.
+        final refreshToken = await _storageService.getRefreshToken();
+        StoredAccount? compteLocal;
 
-      await chargerComptesConnus();
+        for (final compte in comptesConnus) {
+          if (compte.refreshToken == refreshToken) {
+            compteLocal = compte;
+            break;
+          }
+        }
+
+        if (compteLocal != null) {
+          currentUser = compteLocal.user;
+          status = AuthStatus.connecte;
+        } else {
+          currentUser = null;
+          status = AuthStatus.nonConnecte;
+        }
+      }
     }
 
     notifyListeners();
