@@ -7,6 +7,7 @@ Utilise mongomock-motor pour simuler MongoDB sans base réelle.
 """
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 
 import pytest
 import pytest_asyncio
@@ -14,6 +15,7 @@ from httpx import ASGITransport, AsyncClient
 from mongomock_motor import AsyncMongoMockClient
 
 from app.database import mongodb as mongodb_module
+from app.utils.security import decode_token
 
 
 @pytest_asyncio.fixture
@@ -135,3 +137,73 @@ async def test_parcours_complet(client: AsyncClient):
             aventure_id = g["_id"]
     resp = await client.get(f"/events?groupe_id={aventure_id}", headers=headers_alice)
     assert resp.status_code == 403
+
+@pytest.mark.asyncio
+async def test_refresh_token_revoque_est_refuse(client: AsyncClient):
+    response = await client.post("/auth/profil", json={
+        "prenom": "Test",
+        "nom": "Refresh",
+        "email": "refresh.revoked@example.com",
+        "password": "TestPassword123",
+    })
+    assert response.status_code == 201
+    refresh_token = response.json()["refresh_token"]
+    refresh_exp = datetime.fromtimestamp(
+        decode_token(refresh_token)["exp"],
+        tz=timezone.utc,
+    )
+    assert refresh_exp - datetime.now(timezone.utc) > timedelta(days=364)
+
+    db = mongodb_module.mongodb.db
+    session = await db.refresh_tokens.find_one({})
+    assert session is not None
+
+    # La session est utilisable avant révocation.
+    valid_response = await client.post(
+        "/auth/refresh",
+        json={"refresh_token": refresh_token},
+    )
+    assert valid_response.status_code == 200
+    assert valid_response.json().get("access_token")
+
+    await db.refresh_tokens.update_one(
+        {"_id": session["_id"]},
+        {"$set": {"revoked": True}},
+    )
+
+    revoked_response = await client.post(
+        "/auth/refresh",
+        json={"refresh_token": refresh_token},
+    )
+    assert revoked_response.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_refresh_token_expire_en_base_est_refuse(client: AsyncClient):
+    response = await client.post("/auth/profil", json={
+        "prenom": "Test",
+        "nom": "Expired",
+        "email": "refresh.expired@example.com",
+        "password": "TestPassword123",
+    })
+    assert response.status_code == 201
+    refresh_token = response.json()["refresh_token"]
+
+    db = mongodb_module.mongodb.db
+    session = await db.refresh_tokens.find_one({})
+    assert session is not None
+
+    await db.refresh_tokens.update_one(
+        {"_id": session["_id"]},
+        {
+            "$set": {
+                "expires_at": datetime.now(timezone.utc) - timedelta(minutes=1),
+            }
+        },
+    )
+
+    expired_response = await client.post(
+        "/auth/refresh",
+        json={"refresh_token": refresh_token},
+    )
+    assert expired_response.status_code == 401

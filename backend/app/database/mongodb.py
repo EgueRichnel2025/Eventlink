@@ -138,6 +138,8 @@ async def _ensure_indexes(
         unique=True,
     )
 
+    await db.refresh_tokens.create_index("user_id")
+
     await db.refresh_tokens.create_index(
         "expires_at",
         expireAfterSeconds=0,

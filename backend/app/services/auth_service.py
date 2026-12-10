@@ -290,6 +290,50 @@ async def rafraichir_access_token(
             "Utilisateur introuvable",
         )
 
+    # Un JWT encore signé n'est pas suffisant : le refresh token doit aussi
+    # exister dans le registre des sessions et ne pas avoir été révoqué.
+    sessions = await db.refresh_tokens.find(
+        {
+            "user_id": object_id,
+            "revoked": {"$ne": True},
+        }
+    ).to_list(length=None)
+
+    matching_session = next(
+        (
+            session
+            for session in sessions
+            if verify_secret(refresh_token, session.get("token_hash", ""))
+        ),
+        None,
+    )
+
+    if matching_session is None:
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            "Refresh token révoqué ou introuvable",
+        )
+
+    expires_at = matching_session.get("expires_at")
+    if expires_at is None:
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            "Refresh token sans date d'expiration",
+        )
+
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+
+    if datetime.now(timezone.utc) >= expires_at:
+        await db.refresh_tokens.update_one(
+            {"_id": matching_session["_id"]},
+            {"$set": {"revoked": True}},
+        )
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            "Refresh token invalide ou expiré",
+        )
+
     return create_access_token(user_id)
 
 
