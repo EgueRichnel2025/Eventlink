@@ -2,7 +2,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Dict
 
-from pydantic import BaseModel, Field, HttpUrl
+from pydantic import BaseModel, Field, HttpUrl, model_validator
 
 from app.utils.objectid import PyObjectId
 
@@ -76,9 +76,25 @@ class MentionRequest(BaseModel):
 
 
 class CommentaireRequest(BaseModel):
-    texte: str = Field(min_length=1, max_length=500)
+    texte: str = Field(default="", max_length=500)
     parent_comment_id: PyObjectId | None = None
     mentions: list[MentionRequest] = Field(default_factory=list)
+    image_url: str | None = Field(default=None, max_length=2048)
+    image_content_type: str | None = None
+    image_size_bytes: int | None = Field(default=None, ge=1, le=10 * 1024 * 1024)
+
+    @model_validator(mode="after")
+    def valider_contenu(self):
+        if not self.texte.strip() and not self.image_url:
+            raise ValueError("Un message doit contenir du texte ou une photo.")
+        if self.image_url:
+            if self.image_content_type not in {"image/jpeg", "image/png", "image/webp"}:
+                raise ValueError("Le type de photo est invalide.")
+            if self.image_size_bytes is None:
+                raise ValueError("La taille de la photo est obligatoire.")
+        elif self.image_content_type is not None or self.image_size_bytes is not None:
+            raise ValueError("Les métadonnées photo nécessitent une référence de photo.")
+        return self
 
 
 class MentionPublic(BaseModel):
@@ -96,6 +112,9 @@ class CommentairePublic(BaseModel):
     avatar_id: str | None = None
     texte: str
     created_at: datetime
+    image_url: str | None = None
+    image_content_type: str | None = None
+    image_size_bytes: int | None = None
     parent_comment_id: PyObjectId | None = None
     epingle: bool = False
     mentions: list[MentionPublic] = Field(default_factory=list)

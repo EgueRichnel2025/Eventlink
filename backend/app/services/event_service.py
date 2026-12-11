@@ -171,6 +171,9 @@ async def ajouter_commentaire(
     texte: str,
     parent_comment_id: ObjectId | None = None,
     mentions: list[dict] | None = None,
+    image_url: str | None = None,
+    image_content_type: str | None = None,
+    image_size_bytes: int | None = None,
 ) -> dict:
     user = await db.users.find_one(
         {"_id": user_id}
@@ -189,6 +192,9 @@ async def ajouter_commentaire(
             "photo_url": user.get("photo_url"),
             "avatar_id": user.get("avatar_id"),
             "texte": texte.strip(),
+            "image_url": image_url,
+            "image_content_type": image_content_type,
+            "image_size_bytes": image_size_bytes,
             "created_at": now,
             "parent_comment_id": parent_comment_id,
             "epingle": False,

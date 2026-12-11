@@ -7,6 +7,7 @@ Utilise mongomock-motor pour simuler MongoDB sans base réelle.
 """
 
 import asyncio
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -207,3 +208,281 @@ async def test_refresh_token_expire_en_base_est_refuse(client: AsyncClient):
         json={"refresh_token": refresh_token},
     )
     assert expired_response.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_photo_commentaire_stockee_hors_mongodb(client: AsyncClient):
+    """Les photos envoyées dans la discussion restent hors de MongoDB."""
+    from app.routes.event_routes import MESSAGE_UPLOADS_DIR
+
+    profile = await client.post(
+        "/auth/profil",
+        json={
+            "prenom": "Photo",
+            "nom": "Tester",
+            "email": "photo.message@example.com",
+            "password": "TestPassword123",
+        },
+    )
+    assert profile.status_code == 201
+    headers = {"Authorization": f"Bearer {profile.json()['access_token']}"}
+
+    group = await client.post(
+        "/groupes/creer",
+        json={"nom": "Groupe Photos"},
+        headers=headers,
+    )
+    assert group.status_code == 201
+
+    event = await client.post(
+        f"/events?groupe_id={group.json()['_id']}",
+        json={
+            "lien": "https://example.com/photo-thread",
+            "description": "Conversation avec photo",
+            "categorie": "autre",
+        },
+        headers=headers,
+    )
+    assert event.status_code == 201
+    event_id = event.json()["_id"]
+
+    photo_bytes = b"\xff\xd8\xffeventlink-test-photo\xff\xd9"
+    upload = await client.post(
+        f"/events/{event_id}/commentaires/upload",
+        headers=headers,
+        files={"file": ("photo.jpg", photo_bytes, "image/jpeg")},
+    )
+    assert upload.status_code == 200
+    uploaded = upload.json()
+    assert uploaded["success"] is True
+    assert uploaded["size_bytes"] == len(photo_bytes)
+
+    from urllib.parse import urlsplit
+    filename = Path(urlsplit(uploaded["media_url"]).path).name
+    media_file = MESSAGE_UPLOADS_DIR / event_id / filename
+    assert media_file.read_bytes() == photo_bytes
+
+    download_path = f"/events/{event_id}/commentaires/media/{filename}"
+    protected_download = await client.get(download_path)
+    assert protected_download.status_code == 401
+    authorized_download = await client.get(download_path, headers=headers)
+    assert authorized_download.status_code == 200
+    assert authorized_download.content == photo_bytes
+
+    outsider = await client.post(
+        "/auth/profil",
+        json={
+            "prenom": "Hors",
+            "nom": "Groupe",
+            "email": "photo.outsider@example.com",
+            "password": "TestPassword123",
+        },
+    )
+    assert outsider.status_code == 201
+    outsider_headers = {
+        "Authorization": f"Bearer {outsider.json()['access_token']}"
+    }
+    denied_download = await client.get(download_path, headers=outsider_headers)
+    assert denied_download.status_code == 403
+
+    empty_message = await client.post(
+        f"/events/{event_id}/commentaires",
+        headers=headers,
+        json={"texte": ""},
+    )
+    assert empty_message.status_code == 422
+
+    message = await client.post(
+        f"/events/{event_id}/commentaires",
+        headers=headers,
+        json={
+            "texte": "",
+            "image_url": uploaded["media_url"],
+            "image_content_type": uploaded["content_type"],
+            "image_size_bytes": uploaded["size_bytes"],
+        },
+    )
+    assert message.status_code == 201
+    assert message.json()["image_url"] == uploaded["media_url"]
+
+    stored = await mongodb_module.mongodb.db.comments.find_one(
+        {"image_url": uploaded["media_url"]}
+    )
+    assert stored is not None
+    assert stored["image_size_bytes"] == len(photo_bytes)
+    assert "image_bytes" not in stored
+
+    deleted = await client.delete(
+        f"/events/{event_id}/commentaires/{message.json()['_id']}",
+        headers=headers,
+    )
+    assert deleted.status_code == 200
+    assert not media_file.exists()
+    removed_download = await client.get(download_path, headers=headers)
+    assert removed_download.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_image_publication_stockee_dans_supabase_et_protegee(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+):
+    """L'image jointe à un post est partagée via le bucket privé Supabase."""
+    from urllib.parse import urlsplit
+
+    from app.config.settings import settings
+    from app.routes import event_routes
+
+    objets_distants: dict[str, tuple[bytes, str]] = {}
+
+    async def faux_upload(chemin: str, contenu: bytes, content_type: str) -> None:
+        objets_distants[chemin] = (contenu, content_type)
+
+    async def faux_telechargement(chemin: str) -> bytes | None:
+        objet = objets_distants.get(chemin)
+        return objet[0] if objet else None
+
+    async def fausse_suppression(chemin: str) -> None:
+        objets_distants.pop(chemin, None)
+
+    monkeypatch.setattr(settings, "SUPABASE_URL", "https://storage.example.test")
+    monkeypatch.setattr(settings, "SUPABASE_SECRET_KEY", "test-secret-not-real")
+    monkeypatch.setattr(event_routes.storage_service, "upload", faux_upload)
+    monkeypatch.setattr(event_routes.storage_service, "download", faux_telechargement)
+    monkeypatch.setattr(event_routes.storage_service, "delete", fausse_suppression)
+
+    profile = await client.post(
+        "/auth/profil",
+        json={
+            "prenom": "Auteur",
+            "nom": "Post",
+            "email": "post.author@example.com",
+            "password": "TestPassword123",
+        },
+    )
+    assert profile.status_code == 201
+    headers = {"Authorization": f"Bearer {profile.json()['access_token']}"}
+    auteur = await mongodb_module.mongodb.db.users.find_one(
+        {"email": "post.author@example.com"}
+    )
+    user_id = str(auteur["_id"])
+
+    group = await client.post(
+        "/groupes/creer", json={"nom": "Groupe Publications"}, headers=headers
+    )
+    assert group.status_code == 201
+    group_id = group.json()["_id"]
+
+    image_bytes = b"\xff\xd8\xffpublication-image\xff\xd9"
+    upload = await client.post(
+        "/events/upload",
+        headers=headers,
+        files={"file": ("publication.jpg", image_bytes, "image/jpeg")},
+    )
+    assert upload.status_code == 200
+    image_url = upload.json()["image_url"]
+    filename = Path(urlsplit(image_url).path).name
+    object_path = f"events/{user_id}/{filename}"
+    assert objets_distants[object_path] == (image_bytes, "image/jpeg")
+
+    publication = await client.post(
+        f"/events?groupe_id={group_id}",
+        headers=headers,
+        json={
+            "lien": "https://example.com/publication-image",
+            "description": "Publication avec une image jointe",
+            "categorie": "autre",
+            "image_url": image_url,
+        },
+    )
+    assert publication.status_code == 201, publication.text
+    assert publication.json()["image_url"] == image_url
+
+    image_path = urlsplit(image_url).path
+    unauthorized = await client.get(image_path)
+    assert unauthorized.status_code == 401
+    authorized = await client.get(image_path, headers=headers)
+    assert authorized.status_code == 200
+    assert authorized.content == image_bytes
+
+    # A second participant in the same group must also be able to see the image.
+    second_member = await client.post(
+        "/auth/profil",
+        json={
+            "prenom": "Membre",
+            "nom": "Groupe",
+            "email": "post.group.member@example.com",
+            "password": "TestPassword123",
+        },
+    )
+    assert second_member.status_code == 201
+    second_headers = {
+        "Authorization": f"Bearer {second_member.json()['access_token']}"
+    }
+    joined = await client.post(
+        "/groupes/rejoindre",
+        json={"code_invitation": group.json()["code_invitation"]},
+        headers=second_headers,
+    )
+    assert joined.status_code == 200
+    second_member_image = await client.get(image_path, headers=second_headers)
+    assert second_member_image.status_code == 200
+    assert second_member_image.content == image_bytes
+
+    outsider = await client.post(
+        "/auth/profil",
+        json={
+            "prenom": "Autre",
+            "nom": "Membre",
+            "email": "post.outsider@example.com",
+            "password": "TestPassword123",
+        },
+    )
+    assert outsider.status_code == 201
+    outsider_headers = {
+        "Authorization": f"Bearer {outsider.json()['access_token']}"
+    }
+    forbidden = await client.get(image_path, headers=outsider_headers)
+    assert forbidden.status_code == 403
+
+    deleted = await client.delete(
+        f"/events/{publication.json()['_id']}", headers=headers
+    )
+    assert deleted.status_code == 200
+    assert object_path not in objets_distants
+
+
+@pytest.mark.asyncio
+async def test_image_publication_refuse_url_externe(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+):
+    """La création d'un post n'accepte pas une URL d'image arbitraire."""
+    from app.config.settings import settings
+    from app.routes import event_routes
+
+    monkeypatch.setattr(settings, "SUPABASE_URL", "https://storage.example.test")
+    monkeypatch.setattr(settings, "SUPABASE_SECRET_KEY", "test-secret-not-real")
+
+    profile = await client.post(
+        "/auth/profil",
+        json={
+            "prenom": "Auteur",
+            "nom": "URL",
+            "email": "post.external@example.com",
+            "password": "TestPassword123",
+        },
+    )
+    headers = {"Authorization": f"Bearer {profile.json()['access_token']}"}
+    group = await client.post(
+        "/groupes/creer", json={"nom": "Groupe URL"}, headers=headers
+    )
+    response = await client.post(
+        f"/events?groupe_id={group.json()['_id']}",
+        headers=headers,
+        json={
+            "lien": "https://example.com/external",
+            "description": "Image externe refusée",
+            "categorie": "autre",
+            "image_url": "https://example.org/events/media/000000000000000000000001/fake.jpg",
+        },
+    )
+    assert response.status_code == 400

@@ -5,3 +5,6 @@ __pycache__/
 venv/
 .pytest_cache/
 firebase-credentials.json
+
+# Private conversation media (runtime files; never commit)
+private_uploads/

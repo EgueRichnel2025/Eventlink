@@ -1,5 +1,6 @@
 from pathlib import Path
 from uuid import uuid4
+from urllib.parse import urlsplit
 
 from bson import ObjectId
 from fastapi import (
@@ -12,6 +13,7 @@ from fastapi import (
     UploadFile,
     status,
 )
+from fastapi.responses import FileResponse, Response
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.database.mongodb import get_database
@@ -25,6 +27,11 @@ from app.schemas.event_schemas import (
     ReactionRequest,
 )
 from app.services import event_service, notification_service
+from app.services.storage_service import (
+    StorageNotConfigured,
+    StorageRequestError,
+    storage_service,
+)
 from app.utils.dependencies import get_current_user, get_current_user_id
 
 router = APIRouter(tags=["Événements"])
@@ -32,7 +39,9 @@ router = APIRouter(tags=["Événements"])
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 EVENT_UPLOADS_DIR = BASE_DIR / "uploads" / "events"
+MESSAGE_UPLOADS_DIR = BASE_DIR / "private_uploads" / "messages"
 EVENT_UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+MESSAGE_UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 
 ALLOWED_IMAGE_TYPES = {
     "image/jpeg": ".jpg",
@@ -48,6 +57,61 @@ ALLOWED_IMAGE_EXTENSIONS = {
 }
 
 MAX_IMAGE_SIZE = 10 * 1024 * 1024
+
+
+async def _verifier_reference_image_publication(
+    image_url: str, request: Request, owner_id: ObjectId
+) -> str:
+    """Valide qu'une image de publication a été téléversée par son auteur."""
+    parsed = urlsplit(image_url)
+    base = urlsplit(str(request.base_url))
+    parts = Path(parsed.path).parts
+
+    if (
+        parsed.scheme != base.scheme
+        or parsed.netloc != base.netloc
+        or len(parts) != 5
+        or parts[1:3] != ("events", "media")
+        or parts[3] != str(owner_id)
+        or Path(parts[4]).name != parts[4]
+        or Path(parts[4]).suffix.lower() not in ALLOWED_IMAGE_EXTENSIONS
+    ):
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "La référence de l'image de publication est invalide.",
+        )
+
+    return f"events/{owner_id}/{parts[4]}"
+
+
+async def _supprimer_image_publication(event: dict) -> None:
+    """Supprime l'image d'une publication du stockage distant ou local historique."""
+    image_url = event.get("image_url")
+    if not image_url:
+        return
+
+    path = urlsplit(image_url).path
+    parts = Path(path).parts
+
+    if (
+        len(parts) == 5
+        and parts[1:3] == ("events", "media")
+        and Path(parts[4]).name == parts[4]
+        and Path(parts[4]).suffix.lower() in ALLOWED_IMAGE_EXTENSIONS
+    ):
+        object_path = f"events/{parts[3]}/{parts[4]}"
+        if storage_service.is_configured:
+            try:
+                await storage_service.delete(object_path)
+            except StorageRequestError:
+                import logging
+                logging.getLogger(__name__).exception(
+                    "Échec de suppression de l'image distante %s", object_path
+                )
+    elif len(parts) == 4 and parts[1:3] == ("uploads", "events"):
+        legacy_file = EVENT_UPLOADS_DIR / parts[3]
+        if legacy_file.is_file() and legacy_file.name == parts[3]:
+            legacy_file.unlink(missing_ok=True)
 
 
 async def _verifier_membre(
@@ -82,53 +146,24 @@ async def uploader_image_event(
     file: UploadFile = File(...),
     user: dict = Depends(get_current_user),
 ):
-    """Upload une image destinée à être utilisée par un événement."""
+    """Envoie dans Supabase l'image jointe à une publication EventLink."""
+    extension = ALLOWED_IMAGE_TYPES.get(file.content_type or "")
+    if extension is None:
+        extension = ALLOWED_IMAGE_EXTENSIONS.get(
+            Path(file.filename or "").suffix.lower()
+        )
+    if extension is None:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "Format d'image non supporté. Utilisez JPG, PNG ou WebP.",
+        )
 
-    print(
-        f"[UPLOAD] fichier={file.filename!r} "
-        f"content_type={file.content_type!r}"
-    )
-
-    content_type = file.content_type
-    extension = None
-
-    if content_type in ALLOWED_IMAGE_TYPES:
-        extension = ALLOWED_IMAGE_TYPES[content_type]
-    else:
-        nom_fichier = file.filename or ""
-        extension_fichier = Path(nom_fichier).suffix.lower()
-
-        if extension_fichier in ALLOWED_IMAGE_EXTENSIONS:
-            extension = ALLOWED_IMAGE_EXTENSIONS[extension_fichier]
-            print(
-                f"[UPLOAD] MIME non standard, "
-                f"extension reconnue : {extension_fichier!r}"
-            )
-        else:
-            print(
-                f"[UPLOAD] FORMAT REFUSÉ : "
-                f"content_type={content_type!r}, "
-                f"extension={extension_fichier!r}"
-            )
-            raise HTTPException(
-                status.HTTP_400_BAD_REQUEST,
-                "Format d'image non supporté. Utilisez JPG, PNG ou WebP.",
-            )
-
-    contenu = await file.read()
-
-    print(
-        f"[UPLOAD] taille={len(contenu)} octets "
-        f"extension={extension!r}"
-    )
-
+    contenu = await file.read(MAX_IMAGE_SIZE + 1)
     if not contenu:
-        print("[UPLOAD] FICHIER VIDE")
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
             "Le fichier image est vide.",
         )
-
     if len(contenu) > MAX_IMAGE_SIZE:
         raise HTTPException(
             status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
@@ -136,28 +171,102 @@ async def uploader_image_event(
         )
 
     nom_fichier = f"{uuid4().hex}{extension}"
-    chemin_fichier = EVENT_UPLOADS_DIR / nom_fichier
+    content_type = next(
+        mime for mime, suffix in ALLOWED_IMAGE_TYPES.items() if suffix == extension
+    )
+    object_path = f"events/{user['_id']}/{nom_fichier}"
 
     try:
-        chemin_fichier.write_bytes(contenu)
-    except OSError as exc:
+        await storage_service.upload(object_path, contenu, content_type)
+    except StorageNotConfigured as exc:
         raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR,
-            "Impossible d'enregistrer l'image.",
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Le stockage distant des images de publication n'est pas configuré.",
+        ) from exc
+    except StorageRequestError as exc:
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            "Impossible d'envoyer l'image de la publication vers le stockage distant.",
         ) from exc
 
-    base_url = str(request.base_url).rstrip("/")
-    image_url = f"{base_url}/uploads/events/{nom_fichier}"
-
-    print(
-        f"[UPLOAD] SUCCÈS : {image_url}"
+    image_url = (
+        f"{str(request.base_url).rstrip('/')}/events/media/"
+        f"{user['_id']}/{nom_fichier}"
     )
-
     return {
         "success": True,
         "image_url": image_url,
         "filename": nom_fichier,
     }
+
+
+@router.get(
+    "/events/media/{owner_id}/{filename}",
+    response_class=Response,
+)
+async def telecharger_image_publication(
+    owner_id: str,
+    filename: str,
+    request: Request,
+    user: dict = Depends(get_current_user),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+):
+    """Délivre l'image d'une publication uniquement aux membres de son groupe."""
+    try:
+        owner_object_id = ObjectId(owner_id)
+    except Exception as exc:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Image de publication introuvable."
+        ) from exc
+
+    if (
+        Path(filename).name != filename
+        or Path(filename).suffix.lower() not in ALLOWED_IMAGE_EXTENSIONS
+    ):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Nom de fichier invalide.")
+
+    image_url = (
+        f"{str(request.base_url).rstrip('/')}/events/media/"
+        f"{owner_object_id}/{filename}"
+    )
+    event = await db.events.find_one({"image_url": image_url})
+    if event is None:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Image de publication introuvable."
+        )
+
+    await _verifier_membre(db, event["group_id"], user["_id"])
+
+    try:
+        contenu = await storage_service.download(
+            f"events/{owner_object_id}/{filename}"
+        )
+    except StorageNotConfigured as exc:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Le stockage distant des images de publication n'est pas configuré.",
+        ) from exc
+    except StorageRequestError as exc:
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            "Impossible de récupérer l'image de la publication.",
+        ) from exc
+
+    if contenu is None:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Image de publication introuvable."
+        )
+
+    extension = Path(filename).suffix.lower()
+    content_type = next(
+        mime for mime, suffix in ALLOWED_IMAGE_TYPES.items()
+        if suffix == ALLOWED_IMAGE_EXTENSIONS[extension]
+    )
+    return Response(
+        content=contenu,
+        media_type=content_type,
+        headers={"Cache-Control": "private, no-store"},
+    )
 
 
 @router.post(
@@ -167,6 +276,7 @@ async def uploader_image_event(
 )
 async def creer_event(
     payload: CreerEventRequest,
+    request: Request,
     groupe_id: str = Query(..., alias="groupe_id"),
     user: dict = Depends(get_current_user),
     db: AsyncIOMotorDatabase = Depends(get_database),
@@ -176,6 +286,23 @@ async def creer_event(
         ObjectId(groupe_id),
         user["_id"],
     )
+
+    if payload.image_url:
+        object_path = await _verifier_reference_image_publication(
+            payload.image_url, request, user["_id"]
+        )
+        try:
+            image_exists = await storage_service.download(object_path)
+        except StorageRequestError as exc:
+            raise HTTPException(
+                status.HTTP_502_BAD_GATEWAY,
+                "Impossible de vérifier l'image de la publication.",
+            ) from exc
+        if image_exists is None:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                "L'image de la publication n'a pas été téléversée.",
+            )
 
     event = await event_service.creer_event(
         db,
@@ -274,6 +401,7 @@ async def obtenir_event(
 async def modifier_event(
     event_id: str,
     payload: ModifierEventRequest,
+    request: Request,
     user_id: str = Depends(get_current_user_id),
     db: AsyncIOMotorDatabase = Depends(get_database),
 ):
@@ -295,6 +423,23 @@ async def modifier_event(
 
     updates = payload.model_dump()
 
+    if updates.get("image_url") is not None:
+        object_path = await _verifier_reference_image_publication(
+            updates["image_url"], request, ObjectId(user_id)
+        )
+        try:
+            image_exists = await storage_service.download(object_path)
+        except StorageRequestError as exc:
+            raise HTTPException(
+                status.HTTP_502_BAD_GATEWAY,
+                "Impossible de vérifier la nouvelle image de la publication.",
+            ) from exc
+        if image_exists is None:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                "La nouvelle image de la publication n'a pas été téléversée.",
+            )
+
     if updates.get("lien") is not None:
         updates["lien"] = str(updates["lien"])
 
@@ -305,11 +450,18 @@ async def modifier_event(
             else updates["categorie"]
         )
 
+    ancienne_image = event.get("image_url")
     await event_service.modifier_event(
         db,
         ObjectId(event_id),
         updates,
     )
+    if (
+        updates.get("image_url") is not None
+        and ancienne_image
+        and ancienne_image != updates["image_url"]
+    ):
+        await _supprimer_image_publication({"image_url": ancienne_image})
 
     return {"success": True}
 
@@ -350,6 +502,7 @@ async def supprimer_event(
 
     # L'auteur peut supprimer son propre événement sans raison.
     if est_auteur:
+        await _supprimer_image_publication(event)
         await event_service.supprimer_event(
             db,
             ObjectId(event_id),
@@ -411,6 +564,7 @@ async def supprimer_event(
         raison=raison,
     )
 
+    await _supprimer_image_publication(event)
     await event_service.supprimer_event(
         db,
         ObjectId(event_id),
@@ -592,6 +746,110 @@ async def increment_views(
     ).model_dump()
 
 
+@router.post(
+    "/events/{event_id}/commentaires/upload",
+    response_model=dict,
+)
+async def uploader_photo_commentaire(
+    event_id: str,
+    request: Request,
+    file: UploadFile = File(...),
+    user: dict = Depends(get_current_user),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+):
+    """Stocke une photo hors MongoDB et retourne sa référence partageable."""
+    event = await db.events.find_one({"_id": ObjectId(event_id)})
+    if event is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Événement introuvable")
+
+    await _verifier_membre(db, event["group_id"], user["_id"])
+
+    extension = ALLOWED_IMAGE_TYPES.get(file.content_type or "")
+    if extension is None:
+        extension_fallback = ALLOWED_IMAGE_EXTENSIONS.get(
+            Path(file.filename or "").suffix.lower()
+        )
+        if extension_fallback is None:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                "Format non supporté. Utilisez JPG, PNG ou WebP.",
+            )
+        extension = extension_fallback
+
+    contenu = await file.read(MAX_IMAGE_SIZE + 1)
+    if not contenu:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "La photo est vide.")
+    if len(contenu) > MAX_IMAGE_SIZE:
+        raise HTTPException(
+            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            "La photo ne doit pas dépasser 10 Mo.",
+        )
+
+    dossier_evenement = MESSAGE_UPLOADS_DIR / str(event["_id"])
+    dossier_evenement.mkdir(parents=True, exist_ok=True)
+    nom_fichier = f"{uuid4().hex}{extension}"
+    chemin_fichier = dossier_evenement / nom_fichier
+    try:
+        chemin_fichier.write_bytes(contenu)
+    except OSError as exc:
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            "Impossible d'enregistrer la photo.",
+        ) from exc
+
+    image_url = (
+        f"{str(request.base_url).rstrip('/')}/events/{event['_id']}"
+        f"/commentaires/media/{nom_fichier}"
+    )
+    content_type = next(
+        mime for mime, suffix in ALLOWED_IMAGE_TYPES.items() if suffix == extension
+    )
+
+    return {
+        "success": True,
+        "media_url": image_url,
+        "filename": nom_fichier,
+        "content_type": content_type,
+        "size_bytes": len(contenu),
+    }
+
+
+@router.get(
+    "/events/{event_id}/commentaires/media/{filename}",
+    response_class=FileResponse,
+)
+async def telecharger_photo_commentaire(
+    event_id: str,
+    filename: str,
+    user: dict = Depends(get_current_user),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+):
+    """Délivre une photo uniquement aux membres du groupe de l'événement."""
+    event = await db.events.find_one({"_id": ObjectId(event_id)})
+    if event is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Événement introuvable")
+
+    await _verifier_membre(db, event["group_id"], user["_id"])
+
+    if Path(filename).name != filename or Path(filename).suffix.lower() not in ALLOWED_IMAGE_EXTENSIONS:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Nom de fichier invalide.")
+
+    chemin_media = MESSAGE_UPLOADS_DIR / str(event["_id"]) / filename
+    if not chemin_media.is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Photo introuvable.")
+
+    content_type = next(
+        mime for mime, suffix in ALLOWED_IMAGE_TYPES.items()
+        if suffix == ALLOWED_IMAGE_EXTENSIONS[Path(filename).suffix.lower()]
+    )
+    return FileResponse(
+        chemin_media,
+        media_type=content_type,
+        filename=filename,
+        headers={"Cache-Control": "private, no-store"},
+    )
+
+
 @router.get(
     "/events/{event_id}/commentaires",
     response_model=list[CommentairePublic],
@@ -644,6 +902,7 @@ async def lister_commentaires(
 async def ajouter_commentaire(
     event_id: str,
     payload: CommentaireRequest,
+    request: Request,
     user: dict = Depends(get_current_user),
     db: AsyncIOMotorDatabase = Depends(get_database),
 ):
@@ -669,6 +928,34 @@ async def ajouter_commentaire(
             status.HTTP_403_FORBIDDEN,
             "Vous n'êtes pas membre de ce groupe",
         )
+
+    if payload.image_url:
+        prefix = (
+            f"{str(request.base_url).rstrip('/')}/events/{event['_id']}"
+            "/commentaires/media/"
+        )
+        parsed_url = urlsplit(payload.image_url)
+        nom_fichier = Path(parsed_url.path).name
+        chemin_media = MESSAGE_UPLOADS_DIR / str(event["_id"]) / nom_fichier
+        if (
+            not payload.image_url.startswith(prefix)
+            or parsed_url.path != (
+                f"/events/{event['_id']}/commentaires/media/{nom_fichier}"
+            )
+            or not nom_fichier
+            or not chemin_media.is_file()
+        ):
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                "La référence de photo est invalide ou n'a pas été téléversée.",
+            )
+        taille_reelle = chemin_media.stat().st_size
+        if taille_reelle != payload.image_size_bytes:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                "Les métadonnées de la photo ne correspondent pas au fichier.",
+            )
+
 
     mentions_utilisateurs = list(
         dict.fromkeys(
@@ -718,6 +1005,9 @@ async def ajouter_commentaire(
         payload.texte,
         payload.parent_comment_id,
         mentions,
+        image_url=payload.image_url,
+        image_content_type=payload.image_content_type,
+        image_size_bytes=payload.image_size_bytes,
     )
 
     await notification_service.notifier_membres_groupe(
@@ -870,6 +1160,22 @@ async def supprimer_commentaire(
         ObjectId(event_id),
         ObjectId(comment_id),
     )
+
+    image_url = commentaire.get("image_url")
+    if image_url:
+        morceaux = Path(urlsplit(image_url).path).parts
+        if len(morceaux) >= 5 and morceaux[-2] == "media":
+            media_event_id = morceaux[-4]
+            nom_fichier = morceaux[-1]
+            if media_event_id == event_id and len(nom_fichier) <= 48:
+                chemin_media = MESSAGE_UPLOADS_DIR / media_event_id / nom_fichier
+                if chemin_media.is_file():
+                    chemin_media.unlink(missing_ok=True)
+                    try:
+                        chemin_media.parent.rmdir()
+                    except OSError:
+                        pass
+
 
     return {"success": True}
 

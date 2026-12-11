@@ -48,6 +48,20 @@ class Settings:
         )
     )
 
+    # Supabase Storage (les identifiants restent exclusivement côté backend)
+    SUPABASE_URL: str = os.getenv("SUPABASE_URL", "").rstrip("/")
+    SUPABASE_SECRET_KEY: str = (
+        os.getenv("SUPABASE_SECRET_KEY")
+        or os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
+    )
+    SUPABASE_STORAGE_BUCKET: str = os.getenv(
+        "SUPABASE_STORAGE_BUCKET",
+        "eventlink-media",
+    )
+    SUPABASE_STORAGE_TIMEOUT_SECONDS: float = float(
+        os.getenv("SUPABASE_STORAGE_TIMEOUT_SECONDS", "30")
+    )
+
     # Firebase Cloud Messaging (optionnel)
     FIREBASE_CREDENTIALS_PATH: str = os.getenv(
         "FIREBASE_CREDENTIALS_PATH",
