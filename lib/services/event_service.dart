@@ -86,8 +86,7 @@ class EventService {
     await _api.delete(
       '/events/$eventId',
       query: {
-        if (raison != null && raison.trim().isNotEmpty)
-          'raison': raison.trim(),
+        if (raison != null && raison.trim().isNotEmpty) 'raison': raison.trim(),
       },
     );
   }
@@ -125,16 +124,19 @@ class EventService {
     String texte, {
     String? parentCommentId,
     List<CommentMentionModel> mentions = const [],
+    String? imageUrl,
+    String? imageContentType,
+    int? imageSizeBytes,
   }) async {
     final data = await _api.post(
       '/events/$eventId/commentaires',
       body: {
         'texte': texte,
-        if (parentCommentId != null)
-          'parent_comment_id': parentCommentId,
-        'mentions': mentions
-            .map((mention) => mention.toJson())
-            .toList(),
+        if (imageUrl != null) 'image_url': imageUrl,
+        if (imageContentType != null) 'image_content_type': imageContentType,
+        if (imageSizeBytes != null) 'image_size_bytes': imageSizeBytes,
+        if (parentCommentId != null) 'parent_comment_id': parentCommentId,
+        'mentions': mentions.map((mention) => mention.toJson()).toList(),
       },
     ) as Map<String, dynamic>;
 

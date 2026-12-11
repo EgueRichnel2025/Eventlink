@@ -37,6 +37,12 @@ class CommentModel {
 
   final String texte;
 
+  final String? imageUrl;
+
+  final String? imageContentType;
+
+  final int? imageSizeBytes;
+
   final DateTime createdAt;
 
   final String? parentCommentId;
@@ -58,6 +64,9 @@ class CommentModel {
     this.photoUrl,
     this.avatarId,
     required this.texte,
+    this.imageUrl,
+    this.imageContentType,
+    this.imageSizeBytes,
     required this.createdAt,
     this.parentCommentId,
     this.epingle = false,
@@ -69,8 +78,7 @@ class CommentModel {
   String get nomComplet => '$prenom $nom';
 
   factory CommentModel.fromJson(Map<String, dynamic> json) {
-    final reactionsJson =
-        json['reactions'] as Map<String, dynamic>? ?? {};
+    final reactionsJson = json['reactions'] as Map<String, dynamic>? ?? {};
 
     final reactions = reactionsJson.map(
       (key, value) => MapEntry(
@@ -87,7 +95,10 @@ class CommentModel {
       nom: json['nom'] as String,
       photoUrl: json['photo_url'] as String?,
       avatarId: json['avatar_id'] as String?,
-      texte: json['texte'] as String,
+      texte: json['texte'] as String? ?? '',
+      imageUrl: json['image_url'] as String?,
+      imageContentType: json['image_content_type'] as String?,
+      imageSizeBytes: (json['image_size_bytes'] as num?)?.toInt(),
       createdAt: DateTime.parse(
         json['created_at'] as String,
       ),
@@ -114,6 +125,9 @@ class CommentModel {
     String? photoUrl,
     String? avatarId,
     String? texte,
+    String? imageUrl,
+    String? imageContentType,
+    int? imageSizeBytes,
     DateTime? createdAt,
     String? parentCommentId,
     bool? epingle,
@@ -131,6 +145,9 @@ class CommentModel {
       photoUrl: photoUrl ?? this.photoUrl,
       avatarId: avatarId ?? this.avatarId,
       texte: texte ?? this.texte,
+      imageUrl: imageUrl ?? this.imageUrl,
+      imageContentType: imageContentType ?? this.imageContentType,
+      imageSizeBytes: imageSizeBytes ?? this.imageSizeBytes,
       createdAt: createdAt ?? this.createdAt,
       parentCommentId: parentCommentId ?? this.parentCommentId,
       epingle: epingle ?? this.epingle,
@@ -150,6 +167,9 @@ class CommentModel {
         'photo_url': photoUrl,
         'avatar_id': avatarId,
         'texte': texte,
+        'image_url': imageUrl,
+        'image_content_type': imageContentType,
+        'image_size_bytes': imageSizeBytes,
         'created_at': createdAt.toIso8601String(),
         'parent_comment_id': parentCommentId,
         'epingle': epingle,

@@ -1,5 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -11,6 +14,9 @@ import '../../models/groupe_model.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/event_provider.dart';
 import '../../providers/group_provider.dart';
+import '../../services/storage_service.dart';
+import '../../widgets/cached_comment_image.dart';
+import '../../widgets/cached_media_image.dart';
 import '../../widgets/error_retry_view.dart';
 
 class EventDetailScreen extends StatefulWidget {
@@ -22,14 +28,13 @@ class EventDetailScreen extends StatefulWidget {
   });
 
   @override
-  State<EventDetailScreen> createState() =>
-      _EventDetailScreenState();
+  State<EventDetailScreen> createState() => _EventDetailScreenState();
 }
 
-class _EventDetailScreenState
-    extends State<EventDetailScreen> {
-  final _commentaireController =
-      TextEditingController();
+class _EventDetailScreenState extends State<EventDetailScreen> {
+  final _commentaireController = TextEditingController();
+  final ImagePicker _imagePicker = ImagePicker();
+  File? _photoCommentaire;
 
   EventModel? _event;
   bool _chargementEvent = true;
@@ -116,9 +121,7 @@ class _EventDetailScreenState
       return;
     }
 
-    final nomMention = membre.prenom.isNotEmpty
-        ? membre.prenom
-        : membre.nom;
+    final nomMention = membre.prenom.isNotEmpty ? membre.prenom : membre.nom;
 
     final avant = texte.substring(0, _positionDebutMention);
     final apres = texte.substring(position);
@@ -126,11 +129,9 @@ class _EventDetailScreenState
     final insertion = '@$nomMention ';
 
     final nouveauTexte = '$avant$insertion$apres';
-    final nouvellePosition =
-        (avant + insertion).length;
+    final nouvellePosition = (avant + insertion).length;
 
-    _commentaireController.value =
-        TextEditingValue(
+    _commentaireController.value = TextEditingValue(
       text: nouveauTexte,
       selection: TextSelection.collapsed(
         offset: nouvellePosition,
@@ -160,11 +161,9 @@ class _EventDetailScreenState
 
     const insertion = '@all ';
     final nouveauTexte = '$avant$insertion$apres';
-    final nouvellePosition =
-        (avant + insertion).length;
+    final nouvellePosition = (avant + insertion).length;
 
-    _commentaireController.value =
-        TextEditingValue(
+    _commentaireController.value = TextEditingValue(
       text: nouveauTexte,
       selection: TextSelection.collapsed(
         offset: nouvellePosition,
@@ -188,17 +187,15 @@ class _EventDetailScreenState
     // Tente d'abord de trouver l'event déjà en mémoire (liste déjà chargée).
     final events = context.read<EventProvider>();
 
-    final existant = events.events
-        .where((e) => e.id == widget.eventId)
-        .toList();
+    final existant =
+        events.events.where((e) => e.id == widget.eventId).toList();
 
     if (existant.isNotEmpty) {
       _event = existant.first;
     }
 
     try {
-      final eventCharge =
-          await events.obtenirEvent(widget.eventId);
+      final eventCharge = await events.obtenirEvent(widget.eventId);
 
       if (eventCharge != null) {
         _event = eventCharge;
@@ -242,72 +239,108 @@ class _EventDetailScreenState
     }
   }
 
-  Future<void> _envoyerCommentaire() async {
-    final texte =
-        _commentaireController.text.trim();
+  Future<void> _choisirPhotoCommentaire() async {
+    try {
+      final image = await _imagePicker.pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 84,
+        maxWidth: 1600,
+        maxHeight: 1600,
+      );
+      if (image == null || !mounted) return;
 
-    if (texte.isEmpty) return;
-
-    setState(() {
-      _envoiCommentaire = true;
-    });
-
-    final events = context.read<EventProvider>();
-
-    final mentionAllPresente =
-        RegExp(r'(^|\s)@all(?=\s|$)', caseSensitive: false)
-            .hasMatch(texte);
-
-    final mentions = <CommentMentionModel>[
-      if (mentionAllPresente && _mentionAllSelectionnee)
-        const CommentMentionModel(
-          mentionType: 'all',
-        ),
-      ..._mentionsSelectionnees.values
-          .where(
-            (membre) => texte.contains('@${membre.prenom}'),
-          )
-          .map(
-            (membre) => CommentMentionModel(
-              userId: membre.userId,
-            ),
-          ),
-    ];
-
-    final succes =
-        await events.ajouterCommentaire(
-      widget.eventId,
-      texte,
-      parentCommentId:
-          _commentaireEnReponse?.id,
-      mentions: mentions,
-    );
-
-    if (!mounted) return;
-
-    setState(() {
-      _envoiCommentaire = false;
-    });
-
-    if (succes) {
-      _commentaireController.clear();
-
-      setState(() {
-        _commentaireEnReponse = null;
-        _mentionsSelectionnees.clear();
-        _mentionAllSelectionnee = false;
-        _afficherSuggestionsMention = false;
-        _rechercheMention = '';
-        _positionDebutMention = -1;
-      });
-    } else if (events.errorMessage != null) {
+      await HapticFeedback.selectionClick();
+      setState(() => _photoCommentaire = File(image.path));
+    } catch (_) {
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            events.errorMessage!,
-          ),
+        const SnackBar(
+          content: Text('Impossible de sélectionner cette photo.'),
         ),
       );
+    }
+  }
+
+  Future<void> _envoyerCommentaire() async {
+    final texte = _commentaireController.text.trim();
+    final photo = _photoCommentaire;
+    if ((texte.isEmpty && photo == null) || _envoiCommentaire) return;
+
+    setState(() => _envoiCommentaire = true);
+    final events = context.read<EventProvider>();
+
+    try {
+      String? imageUrl;
+      String? imageContentType;
+      int? imageSizeBytes;
+
+      if (photo != null) {
+        final response = await context.read<StorageService>().uploadFile(
+              '/events/${widget.eventId}/commentaires/upload',
+              file: photo,
+              fieldName: 'file',
+            ) as Map<String, dynamic>;
+
+        imageUrl = response['media_url']?.toString();
+        imageContentType = response['content_type']?.toString();
+        imageSizeBytes = (response['size_bytes'] as num?)?.toInt();
+
+        if (imageUrl == null ||
+            imageUrl.isEmpty ||
+            imageContentType == null ||
+            imageSizeBytes == null) {
+          throw const FormatException(
+            'Le serveur n’a pas retourné les références de la photo.',
+          );
+        }
+      }
+
+      final mentionAllPresente =
+          RegExp(r'(^|\s)@all(?=\s|$)', caseSensitive: false).hasMatch(texte);
+      final mentions = <CommentMentionModel>[
+        if (mentionAllPresente && _mentionAllSelectionnee)
+          const CommentMentionModel(mentionType: 'all'),
+        ..._mentionsSelectionnees.values
+            .where((membre) => texte.contains('@${membre.prenom}'))
+            .map((membre) => CommentMentionModel(userId: membre.userId)),
+      ];
+
+      final succes = await events.ajouterCommentaire(
+        widget.eventId,
+        texte,
+        parentCommentId: _commentaireEnReponse?.id,
+        mentions: mentions,
+        imageUrl: imageUrl,
+        imageContentType: imageContentType,
+        imageSizeBytes: imageSizeBytes,
+      );
+
+      if (!mounted) return;
+
+      if (succes) {
+        _commentaireController.clear();
+        setState(() {
+          _photoCommentaire = null;
+          _commentaireEnReponse = null;
+          _mentionsSelectionnees.clear();
+          _mentionAllSelectionnee = false;
+          _afficherSuggestionsMention = false;
+          _rechercheMention = '';
+          _positionDebutMention = -1;
+        });
+      } else if (events.errorMessage != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(events.errorMessage!)),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Envoi impossible : $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _envoiCommentaire = false);
     }
   }
 
@@ -321,12 +354,10 @@ class _EventDetailScreenState
         : membres.where((membre) {
             final prenom = membre.prenom.toLowerCase();
             final nom = membre.nom.toLowerCase();
-            return prenom.contains(terme) ||
-                nom.contains(terme);
+            return prenom.contains(terme) || nom.contains(terme);
           }).toList();
 
-    final afficherMentionAll =
-        terme.isEmpty || 'all'.contains(terme);
+    final afficherMentionAll = terme.isEmpty || 'all'.contains(terme);
 
     if (membresFiltres.isEmpty && !afficherMentionAll) {
       return const SizedBox.shrink();
@@ -358,8 +389,7 @@ class _EventDetailScreenState
         padding: const EdgeInsets.symmetric(
           vertical: 6,
         ),
-        itemCount: membresFiltres.length +
-            (afficherMentionAll ? 1 : 0),
+        itemCount: membresFiltres.length + (afficherMentionAll ? 1 : 0),
         separatorBuilder: (_, __) => Divider(
           height: 1,
           color: Colors.grey.withValues(alpha: 0.10),
@@ -393,8 +423,7 @@ class _EventDetailScreenState
             );
           }
 
-          final membre = membresFiltres[
-              afficherMentionAll ? index - 1 : index];
+          final membre = membresFiltres[afficherMentionAll ? index - 1 : index];
 
           return ListTile(
             dense: true,
@@ -425,8 +454,7 @@ class _EventDetailScreenState
   }
 
   Widget _avatarMembreMention(MembreGroupeModel membre) {
-    if (membre.avatarId != null &&
-        membre.avatarId!.isNotEmpty) {
+    if (membre.avatarId != null && membre.avatarId!.isNotEmpty) {
       return CircleAvatar(
         radius: 20,
         backgroundColor: AppColors.surfaceMuted,
@@ -436,8 +464,7 @@ class _EventDetailScreenState
       );
     }
 
-    if (membre.photoUrl != null &&
-        membre.photoUrl!.isNotEmpty) {
+    if (membre.photoUrl != null && membre.photoUrl!.isNotEmpty) {
       return CircleAvatar(
         radius: 20,
         backgroundColor: AppColors.surfaceMuted,
@@ -448,7 +475,7 @@ class _EventDetailScreenState
     }
 
     final initiales = '${membre.prenom.isNotEmpty ? membre.prenom[0] : ''}'
-        '${membre.nom.isNotEmpty ? membre.nom[0] : ''}'
+            '${membre.nom.isNotEmpty ? membre.nom[0] : ''}'
         .toUpperCase();
 
     return CircleAvatar(
@@ -464,10 +491,8 @@ class _EventDetailScreenState
     );
   }
 
-
   Widget _avatarAuteur(EventModel event) {
-    if (event.auteur.avatarId != null &&
-        event.auteur.avatarId!.isNotEmpty) {
+    if (event.auteur.avatarId != null && event.auteur.avatarId!.isNotEmpty) {
       return CircleAvatar(
         radius: 28,
         backgroundImage: AssetImage(
@@ -477,8 +502,7 @@ class _EventDetailScreenState
       );
     }
 
-    if (event.auteur.photoUrl != null &&
-        event.auteur.photoUrl!.isNotEmpty) {
+    if (event.auteur.photoUrl != null && event.auteur.photoUrl!.isNotEmpty) {
       return CircleAvatar(
         radius: 28,
         backgroundImage: NetworkImage(
@@ -490,12 +514,10 @@ class _EventDetailScreenState
 
     return CircleAvatar(
       radius: 28,
-      backgroundColor:
-          AppColors.primarySurface,
+      backgroundColor: AppColors.primarySurface,
       child: Text(
         event.auteur.prenom.isNotEmpty
-            ? event.auteur.prenom[0]
-                .toUpperCase()
+            ? event.auteur.prenom[0].toUpperCase()
             : '?',
         style: const TextStyle(
           color: AppColors.primaryDark,
@@ -537,19 +559,16 @@ class _EventDetailScreenState
   Future<void> _epinglerCommentaire(
     CommentModel commentaire,
   ) async {
-    final provider =
-        context.read<EventProvider>();
+    final provider = context.read<EventProvider>();
 
-    final succes =
-        await provider.toggleCommentEpingle(
+    final succes = await provider.toggleCommentEpingle(
       eventId: widget.eventId,
       commentId: commentaire.id,
     );
 
     if (!mounted) return;
 
-    if (!succes &&
-        provider.errorMessage != null) {
+    if (!succes && provider.errorMessage != null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -586,8 +605,7 @@ class _EventDetailScreenState
             maxLines: 5,
             minLines: 2,
             autofocus: true,
-            textCapitalization:
-                TextCapitalization.sentences,
+            textCapitalization: TextCapitalization.sentences,
             style: const TextStyle(
               color: AppColors.textPrimary,
             ),
@@ -597,19 +615,16 @@ class _EventDetailScreenState
           ),
           actions: [
             TextButton(
-              onPressed: () =>
-                  Navigator.of(dialogContext).pop(),
+              onPressed: () => Navigator.of(dialogContext).pop(),
               child: const Text('Annuler'),
             ),
             FilledButton(
               onPressed: () {
-                final value =
-                    controller.text.trim();
+                final value = controller.text.trim();
 
                 if (value.isEmpty) return;
 
-                Navigator.of(dialogContext)
-                    .pop(value);
+                Navigator.of(dialogContext).pop(value);
               },
               child: const Text('Enregistrer'),
             ),
@@ -624,11 +639,9 @@ class _EventDetailScreenState
       return;
     }
 
-    final provider =
-        context.read<EventProvider>();
+    final provider = context.read<EventProvider>();
 
-    final succes =
-        await provider.modifierCommentaire(
+    final succes = await provider.modifierCommentaire(
       eventId: widget.eventId,
       commentId: commentaire.id,
       texte: texte,
@@ -636,8 +649,7 @@ class _EventDetailScreenState
 
     if (!mounted) return;
 
-    if (!succes &&
-        provider.errorMessage != null) {
+    if (!succes && provider.errorMessage != null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -672,13 +684,11 @@ class _EventDetailScreenState
           ),
           actions: [
             TextButton(
-              onPressed: () =>
-                  Navigator.of(dialogContext).pop(false),
+              onPressed: () => Navigator.of(dialogContext).pop(false),
               child: const Text('Annuler'),
             ),
             FilledButton.icon(
-              onPressed: () =>
-                  Navigator.of(dialogContext).pop(true),
+              onPressed: () => Navigator.of(dialogContext).pop(true),
               icon: const Icon(
                 Icons.delete_outline,
               ),
@@ -693,19 +703,16 @@ class _EventDetailScreenState
       return;
     }
 
-    final provider =
-        context.read<EventProvider>();
+    final provider = context.read<EventProvider>();
 
-    final succes =
-        await provider.supprimerCommentaire(
+    final succes = await provider.supprimerCommentaire(
       eventId: widget.eventId,
       commentId: commentaire.id,
     );
 
     if (!mounted) return;
 
-    if (!succes &&
-        provider.errorMessage != null) {
+    if (!succes && provider.errorMessage != null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -719,22 +726,15 @@ class _EventDetailScreenState
   Future<void> _afficherActionsCommentaire(
     CommentModel commentaire,
   ) async {
-    final authProvider =
-        context.read<AuthProvider>();
+    final authProvider = context.read<AuthProvider>();
 
-    final groupProvider =
-        context.read<GroupProvider>();
+    final groupProvider = context.read<GroupProvider>();
 
-    final userId =
-        authProvider.currentUser?.id;
+    final userId = authProvider.currentUser?.id;
 
-    final estAuteur =
-        userId != null &&
-        commentaire.userId == userId;
+    final estAuteur = userId != null && commentaire.userId == userId;
 
-    final estAdmin =
-        groupProvider.groupeCourant?.estAdmin ??
-            false;
+    final estAdmin = groupProvider.groupeCourant?.estAdmin ?? false;
 
     await showModalBottomSheet<void>(
       context: context,
@@ -808,9 +808,7 @@ class _EventDetailScreenState
                     style: TextStyle(fontSize: 22),
                   ),
                   title: Text(
-                    commentaire.epingle
-                        ? 'Désépingler'
-                        : 'Épingler',
+                    commentaire.epingle ? 'Désépingler' : 'Épingler',
                     style: const TextStyle(
                       color: AppColors.textPrimary,
                       fontWeight: FontWeight.w700,
@@ -873,8 +871,7 @@ class _EventDetailScreenState
   Widget _avatarCommentaire(
     dynamic commentaire,
   ) {
-    if (commentaire.avatarId != null &&
-        commentaire.avatarId!.isNotEmpty) {
+    if (commentaire.avatarId != null && commentaire.avatarId!.isNotEmpty) {
       return CircleAvatar(
         radius: 21,
         backgroundImage: AssetImage(
@@ -883,8 +880,7 @@ class _EventDetailScreenState
       );
     }
 
-    if (commentaire.photoUrl != null &&
-        commentaire.photoUrl!.isNotEmpty) {
+    if (commentaire.photoUrl != null && commentaire.photoUrl!.isNotEmpty) {
       return CircleAvatar(
         radius: 21,
         backgroundImage: NetworkImage(
@@ -895,12 +891,10 @@ class _EventDetailScreenState
 
     return CircleAvatar(
       radius: 21,
-      backgroundColor:
-          AppColors.primarySurface,
+      backgroundColor: AppColors.primarySurface,
       child: Text(
         commentaire.prenom.isNotEmpty
-            ? commentaire.prenom[0]
-                .toUpperCase()
+            ? commentaire.prenom[0].toUpperCase()
             : '?',
         style: const TextStyle(
           color: AppColors.primaryDark,
@@ -913,8 +907,7 @@ class _EventDetailScreenState
   Future<void> _afficherPaletteReactions(
     CommentModel commentaire,
   ) async {
-    final provider =
-        context.read<EventProvider>();
+    final provider = context.read<EventProvider>();
 
     final reaction = await showModalBottomSheet<String>(
       context: context,
@@ -934,52 +927,41 @@ class _EventDetailScreenState
             ),
             decoration: BoxDecoration(
               color: Colors.white,
-              borderRadius:
-                  BorderRadius.circular(28),
+              borderRadius: BorderRadius.circular(28),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black
-                      .withValues(alpha: 0.15),
+                  color: Colors.black.withValues(alpha: 0.15),
                   blurRadius: 18,
                   offset: const Offset(0, 6),
                 ),
               ],
             ),
             child: Row(
-              mainAxisAlignment:
-                  MainAxisAlignment.spaceEvenly,
-              children:
-                  _reactionsDisponibles.map((emoji) {
-                final selectionne =
-                    commentaire.userReaction ==
-                        emoji;
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: _reactionsDisponibles.map((emoji) {
+                final selectionne = commentaire.userReaction == emoji;
 
                 return Material(
                   color: selectionne
                       ? AppColors.primarySurface
                       : Colors.transparent,
-                  borderRadius:
-                      BorderRadius.circular(18),
+                  borderRadius: BorderRadius.circular(18),
                   child: InkWell(
-                    borderRadius:
-                        BorderRadius.circular(18),
+                    borderRadius: BorderRadius.circular(18),
                     onTap: () {
-                      Navigator.of(context)
-                          .pop(emoji);
+                      Navigator.of(context).pop(emoji);
                     },
                     child: Container(
                       width: 44,
                       height: 44,
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
-                        borderRadius:
-                            BorderRadius.circular(
+                        borderRadius: BorderRadius.circular(
                           18,
                         ),
                         border: selectionne
                             ? Border.all(
-                                color:
-                                    AppColors.primary,
+                                color: AppColors.primary,
                                 width: 1.5,
                               )
                             : null,
@@ -1004,16 +986,13 @@ class _EventDetailScreenState
       return;
     }
 
-    final succes =
-        await provider.toggleCommentReaction(
+    final succes = await provider.toggleCommentReaction(
       eventId: widget.eventId,
       commentId: commentaire.id,
       reactionType: reaction,
     );
 
-    if (!succes &&
-        mounted &&
-        provider.errorMessage != null) {
+    if (!succes && mounted && provider.errorMessage != null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -1039,71 +1018,68 @@ class _EventDetailScreenState
       return const SizedBox.shrink();
     }
 
-    return Padding(
-      padding: const EdgeInsets.only(
-        top: 8,
-        left: 4,
-      ),
-      child: Wrap(
-        spacing: 5,
-        runSpacing: 5,
-        children: reactions.map((entry) {
-          final estMaReaction =
-              commentaire.userReaction ==
-                  entry.key;
+    final userId = context.read<AuthProvider>().currentUser?.id;
+    final estMonMessage = userId != null && commentaire.userId == userId;
 
-          return Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: 8,
-              vertical: 4,
-            ),
-            decoration: BoxDecoration(
-              color: estMaReaction
-                  ? AppColors.primarySurface
-                  : Colors.white,
-              borderRadius:
-                  BorderRadius.circular(14),
-              border: Border.all(
-                color: estMaReaction
-                    ? AppColors.primary
-                    : Colors.grey.withValues(
-                        alpha: 0.18,
-                      ),
-                width: estMaReaction ? 1.2 : 1,
+    return Align(
+      alignment: estMonMessage ? Alignment.centerRight : Alignment.centerLeft,
+      child: Padding(
+        padding: const EdgeInsets.only(top: 8, left: 4, right: 4),
+        child: Wrap(
+          spacing: 5,
+          runSpacing: 5,
+          children: reactions.map((entry) {
+            final estMaReaction = commentaire.userReaction == entry.key;
+
+            return Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 8,
+                vertical: 4,
               ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black
-                      .withValues(alpha: 0.04),
-                  blurRadius: 4,
-                  offset: const Offset(0, 1),
+              decoration: BoxDecoration(
+                color: estMaReaction ? AppColors.primarySurface : Colors.white,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: estMaReaction
+                      ? AppColors.primary
+                      : Colors.grey.withValues(
+                          alpha: 0.18,
+                        ),
+                  width: estMaReaction ? 1.2 : 1,
                 ),
-              ],
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  entry.key,
-                  style: const TextStyle(
-                    fontSize: 15,
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.04),
+                    blurRadius: 4,
+                    offset: const Offset(0, 1),
                   ),
-                ),
-                const SizedBox(width: 3),
-                Text(
-                  '${entry.value}',
-                  style: TextStyle(
-                    color: estMaReaction
-                        ? AppColors.primaryDark
-                        : AppColors.textPrimary,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
+                ],
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    entry.key,
+                    style: const TextStyle(
+                      fontSize: 15,
+                    ),
                   ),
-                ),
-              ],
-            ),
-          );
-        }).toList(),
+                  const SizedBox(width: 3),
+                  Text(
+                    '${entry.value}',
+                    style: TextStyle(
+                      color: estMaReaction
+                          ? AppColors.primaryDark
+                          : AppColors.textPrimary,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }).toList(),
+        ),
       ),
     );
   }
@@ -1119,8 +1095,7 @@ class _EventDetailScreenState
           height: 34,
           decoration: BoxDecoration(
             color: AppColors.primarySurface,
-            borderRadius:
-                BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(10),
           ),
           child: Icon(
             icon,
@@ -1142,8 +1117,7 @@ class _EventDetailScreenState
   }
 
   Widget _carteImage(EventModel event) {
-    if (event.imageUrl == null ||
-        event.imageUrl!.trim().isEmpty) {
+    if (event.imageUrl == null || event.imageUrl!.trim().isEmpty) {
       return const SizedBox.shrink();
     }
 
@@ -1152,73 +1126,24 @@ class _EventDetailScreenState
         bottom: AppSpacing.lg,
       ),
       decoration: BoxDecoration(
-        borderRadius:
-            BorderRadius.circular(AppRadius.card),
+        borderRadius: BorderRadius.circular(AppRadius.card),
         boxShadow: [
           BoxShadow(
-            color: Colors.black
-                .withValues(alpha: 0.10),
+            color: Colors.black.withValues(alpha: 0.10),
             blurRadius: 14,
             offset: const Offset(0, 5),
           ),
         ],
       ),
       child: ClipRRect(
-        borderRadius:
-            BorderRadius.circular(AppRadius.card),
+        borderRadius: BorderRadius.circular(AppRadius.card),
         child: AspectRatio(
           aspectRatio: 16 / 10,
-          child: Image.network(
-            event.imageUrl!,
+          child: CachedMediaImage(
+            imageUrl: event.imageUrl!,
             width: double.infinity,
+            height: double.infinity,
             fit: BoxFit.cover,
-            loadingBuilder: (
-              context,
-              child,
-              loadingProgress,
-            ) {
-              if (loadingProgress == null) {
-                return child;
-              }
-
-              return Container(
-                color: AppColors.surfaceMuted,
-                child: const Center(
-                  child:
-                      CircularProgressIndicator(),
-                ),
-              );
-            },
-            errorBuilder: (
-              context,
-              error,
-              stackTrace,
-            ) {
-              return Container(
-                color: AppColors.surfaceMuted,
-                child: const Column(
-                  mainAxisAlignment:
-                      MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      Icons
-                          .image_not_supported_outlined,
-                      size: 44,
-                      color: Colors.grey,
-                    ),
-                    SizedBox(height: 8),
-                    Text(
-                      'Image indisponible',
-                      style: TextStyle(
-                        color: Colors.grey,
-                        fontWeight:
-                            FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            },
           ),
         ),
       ),
@@ -1230,20 +1155,16 @@ class _EventDetailScreenState
     String dateFormatee,
   ) {
     return Container(
-      padding:
-          const EdgeInsets.all(AppSpacing.md),
+      padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius:
-            BorderRadius.circular(AppRadius.card),
+        borderRadius: BorderRadius.circular(AppRadius.card),
         border: Border.all(
-          color: Colors.grey
-              .withValues(alpha: 0.14),
+          color: Colors.grey.withValues(alpha: 0.14),
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black
-                .withValues(alpha: 0.05),
+            color: Colors.black.withValues(alpha: 0.05),
             blurRadius: 10,
             offset: const Offset(0, 3),
           ),
@@ -1255,27 +1176,23 @@ class _EventDetailScreenState
           const SizedBox(width: AppSpacing.md),
           Expanded(
             child: Column(
-              crossAxisAlignment:
-                  CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
                   'Publié par',
                   style: TextStyle(
                     color: Colors.grey,
                     fontSize: 13,
-                    fontWeight:
-                        FontWeight.w600,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
                 const SizedBox(height: 3),
                 Text(
                   event.auteur.nomComplet,
                   style: const TextStyle(
-                    color:
-                        AppColors.textPrimary,
+                    color: AppColors.textPrimary,
                     fontSize: 17,
-                    fontWeight:
-                        FontWeight.w800,
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
                 const SizedBox(height: 3),
@@ -1297,25 +1214,19 @@ class _EventDetailScreenState
   Widget _carteLien(EventModel event) {
     return InkWell(
       onTap: _ouvrirLien,
-      borderRadius:
-          BorderRadius.circular(AppRadius.card),
+      borderRadius: BorderRadius.circular(AppRadius.card),
       child: Container(
-        padding:
-            const EdgeInsets.all(AppSpacing.md),
+        padding: const EdgeInsets.all(AppSpacing.md),
         decoration: BoxDecoration(
-          color: AppColors.primarySurface
-              .withValues(alpha: 0.55),
-          borderRadius:
-              BorderRadius.circular(AppRadius.card),
+          color: AppColors.primarySurface.withValues(alpha: 0.55),
+          borderRadius: BorderRadius.circular(AppRadius.card),
           border: Border.all(
-            color: AppColors.primary
-                .withValues(alpha: 0.55),
+            color: AppColors.primary.withValues(alpha: 0.55),
             width: 1.2,
           ),
           boxShadow: [
             BoxShadow(
-              color: AppColors.primary
-                  .withValues(alpha: 0.10),
+              color: AppColors.primary.withValues(alpha: 0.10),
               blurRadius: 10,
               offset: const Offset(0, 3),
             ),
@@ -1328,8 +1239,7 @@ class _EventDetailScreenState
               height: 44,
               decoration: BoxDecoration(
                 color: AppColors.primary,
-                borderRadius:
-                    BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(12),
               ),
               child: const Icon(
                 Icons.link_rounded,
@@ -1342,16 +1252,13 @@ class _EventDetailScreenState
             ),
             Expanded(
               child: Column(
-                crossAxisAlignment:
-                    CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
                     'Lien de l\'événement',
                     style: TextStyle(
-                      color:
-                          AppColors.textPrimary,
-                      fontWeight:
-                          FontWeight.w800,
+                      color: AppColors.textPrimary,
+                      fontWeight: FontWeight.w800,
                       fontSize: 15,
                     ),
                   ),
@@ -1359,11 +1266,9 @@ class _EventDetailScreenState
                   Text(
                     event.lien,
                     maxLines: 2,
-                    overflow:
-                        TextOverflow.ellipsis,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      color:
-                          AppColors.primaryDark,
+                      color: AppColors.primaryDark,
                       fontSize: 13,
                     ),
                   ),
@@ -1373,19 +1278,15 @@ class _EventDetailScreenState
                       Text(
                         'Ouvrir le lien',
                         style: TextStyle(
-                          color:
-                              AppColors.primaryDark,
-                          fontWeight:
-                              FontWeight.w800,
+                          color: AppColors.primaryDark,
+                          fontWeight: FontWeight.w800,
                           fontSize: 13,
                         ),
                       ),
                       SizedBox(width: 4),
                       Icon(
-                        Icons
-                            .arrow_forward_rounded,
-                        color:
-                            AppColors.primaryDark,
+                        Icons.arrow_forward_rounded,
+                        color: AppColors.primaryDark,
                         size: 16,
                       ),
                     ],
@@ -1409,8 +1310,7 @@ class _EventDetailScreenState
       ),
       decoration: BoxDecoration(
         color: AppColors.surfaceMuted,
-        borderRadius:
-            BorderRadius.circular(AppRadius.card),
+        borderRadius: BorderRadius.circular(AppRadius.card),
       ),
       child: Row(
         children: [
@@ -1424,15 +1324,12 @@ class _EventDetailScreenState
           Container(
             width: 1,
             height: 34,
-            color: Colors.grey
-                .withValues(alpha: 0.20),
+            color: Colors.grey.withValues(alpha: 0.20),
           ),
           Expanded(
             child: _statistique(
-              icon:
-                  Icons.chat_bubble_outline_rounded,
-              valeur:
-                  '${event.nombreCommentaires}',
+              icon: Icons.chat_bubble_outline_rounded,
+              valeur: '${event.nombreCommentaires}',
               label: 'commentaires',
             ),
           ),
@@ -1447,8 +1344,7 @@ class _EventDetailScreenState
     required String label,
   }) {
     return Row(
-      mainAxisAlignment:
-          MainAxisAlignment.center,
+      mainAxisAlignment: MainAxisAlignment.center,
       children: [
         Icon(
           icon,
@@ -1457,16 +1353,13 @@ class _EventDetailScreenState
         ),
         const SizedBox(width: 6),
         Column(
-          crossAxisAlignment:
-              CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               valeur,
               style: const TextStyle(
-                color:
-                    AppColors.textPrimary,
-                fontWeight:
-                    FontWeight.w800,
+                color: AppColors.textPrimary,
+                fontWeight: FontWeight.w800,
                 fontSize: 14,
               ),
             ),
@@ -1489,15 +1382,13 @@ class _EventDetailScreenState
     final date = DateFormat(
       'dd/MM à HH:mm',
       'fr_FR',
-    ).format(
-      commentaire.createdAt.toLocal(),
-    );
+    ).format(commentaire.createdAt.toLocal());
 
-    final commentaires =
-        context.read<EventProvider>().commentaires;
+    final commentaires = context.read<EventProvider>().commentaires;
+    final userId = context.read<AuthProvider>().currentUser?.id;
+    final estMonMessage = userId != null && commentaire.userId == userId;
 
     CommentModel? parent;
-
     for (final element in commentaires) {
       if (element.id == commentaire.parentCommentId) {
         parent = element;
@@ -1505,187 +1396,294 @@ class _EventDetailScreenState
       }
     }
 
-    return Padding(
-      padding: const EdgeInsets.only(
-        bottom: AppSpacing.md,
-      ),
-      child: GestureDetector(
-        onLongPress: () =>
-            _afficherActionsCommentaire(
-          commentaire,
-        ),
-        onHorizontalDragEnd: (details) {
-          final velocity =
-              details.primaryVelocity ?? 0;
+    final couleurTexte = estMonMessage ? Colors.white : AppColors.textPrimary;
+    final couleurSecondaire = estMonMessage
+        ? Colors.white.withValues(alpha: 0.78)
+        : AppColors.textSecondary;
 
-          if (velocity > 250) {
-            _repondreAuCommentaire(
-              commentaire,
-            );
-          }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.md),
+      child: Dismissible(
+        key: ValueKey('comment-${commentaire.id}'),
+        direction: DismissDirection.startToEnd,
+        dismissThresholds: const {
+          DismissDirection.startToEnd: 0.32,
         },
-        child: Row(
-          crossAxisAlignment:
-              CrossAxisAlignment.start,
-          children: [
-            _avatarCommentaire(
-              commentaire,
-            ),
-            const SizedBox(
-              width: AppSpacing.sm,
-            ),
-            Expanded(
-              child: Column(
-                crossAxisAlignment:
-                    CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    padding:
-                        const EdgeInsets.all(
-                      AppSpacing.md,
-                    ),
-                    decoration:
-                        const BoxDecoration(
-                      color:
-                          AppColors.surfaceMuted,
-                      borderRadius:
-                          BorderRadius.only(
-                        topRight:
-                            Radius.circular(16),
-                        bottomLeft:
-                            Radius.circular(16),
-                        bottomRight:
-                            Radius.circular(16),
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment:
-                          CrossAxisAlignment.start,
-                      children: [
-                        if (parent != null) ...[
-                          Container(
-                            width: double.infinity,
-                            padding:
-                                const EdgeInsets.all(8),
-                            decoration:
-                                BoxDecoration(
-                              color: Colors.white
-                                  .withValues(
-                                alpha: 0.65,
+        background: Container(
+          alignment: Alignment.centerLeft,
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          decoration: BoxDecoration(
+            color: AppColors.primarySurface.withValues(alpha: 0.94),
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.reply_rounded, color: AppColors.primaryDark),
+              SizedBox(width: 8),
+              Text(
+                'Répondre',
+                style: TextStyle(
+                  color: AppColors.primaryDark,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+        ),
+        confirmDismiss: (_) async {
+          await HapticFeedback.selectionClick();
+          await _repondreAuCommentaire(commentaire);
+          return false;
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onLongPress: () => _afficherActionsCommentaire(commentaire),
+          child: Row(
+            mainAxisAlignment:
+                estMonMessage ? MainAxisAlignment.end : MainAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (!estMonMessage) ...[
+                _avatarCommentaire(commentaire),
+                const SizedBox(width: AppSpacing.sm),
+              ],
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: MediaQuery.sizeOf(context).width * 0.78,
+                ),
+                child: Column(
+                  crossAxisAlignment: estMonMessage
+                      ? CrossAxisAlignment.end
+                      : CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(AppSpacing.md),
+                      decoration: BoxDecoration(
+                        color: estMonMessage
+                            ? AppColors.primary
+                            : Colors.white.withValues(alpha: 0.94),
+                        borderRadius: BorderRadius.only(
+                          topLeft: Radius.circular(estMonMessage ? 16 : 5),
+                          topRight: Radius.circular(estMonMessage ? 5 : 16),
+                          bottomLeft: const Radius.circular(16),
+                          bottomRight: const Radius.circular(16),
+                        ),
+                        border: estMonMessage
+                            ? null
+                            : Border.all(
+                                color:
+                                    AppColors.primary.withValues(alpha: 0.08),
                               ),
-                              borderRadius:
-                                  BorderRadius.circular(
-                                10,
-                              ),
-                            ),
-                            child: Column(
-                              crossAxisAlignment:
-                                  CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  '↩️ ${parent.nomComplet}',
-                                  style:
-                                      const TextStyle(
-                                    color:
-                                        AppColors.primaryDark,
-                                    fontSize: 12,
-                                    fontWeight:
-                                        FontWeight.w800,
-                                  ),
-                                ),
-                                const SizedBox(
-                                  height: 3,
-                                ),
-                                Text(
-                                  parent.texte,
-                                  maxLines: 2,
-                                  overflow:
-                                      TextOverflow.ellipsis,
-                                  style:
-                                      const TextStyle(
-                                    color:
-                                        AppColors.textSecondary,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(
-                            height: 8,
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.07),
+                            blurRadius: 8,
+                            offset: const Offset(0, 2),
                           ),
                         ],
-                        Row(
-                          crossAxisAlignment:
-                              CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: Row(
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (parent != null) ...[
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: estMonMessage
+                                    ? Colors.white.withValues(alpha: 0.16)
+                                    : AppColors.primarySurface
+                                        .withValues(alpha: 0.78),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border(
+                                  left: BorderSide(
+                                    color: estMonMessage
+                                        ? Colors.white.withValues(alpha: 0.85)
+                                        : AppColors.primary,
+                                    width: 3,
+                                  ),
+                                ),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  if (commentaire.epingle)
-                                    const Padding(
-                                      padding:
-                                          EdgeInsets.only(
-                                        right: 5,
-                                      ),
-                                      child: Text(
-                                        '📌',
-                                        style:
-                                            TextStyle(
-                                          fontSize: 13,
-                                        ),
-                                      ),
+                                  Text(
+                                    '↩ ${parent.nomComplet}',
+                                    style: TextStyle(
+                                      color: estMonMessage
+                                          ? Colors.white
+                                          : AppColors.primaryDark,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
                                     ),
-                                  Expanded(
-                                    child: Text(
-                                      commentaire.nomComplet,
-                                      style:
-                                          const TextStyle(
-                                        color:
-                                            AppColors.textPrimary,
-                                        fontSize: 15,
-                                        fontWeight:
-                                            FontWeight.w800,
-                                      ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    parent.texte,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: couleurSecondaire,
+                                      fontSize: 12,
                                     ),
                                   ),
                                 ],
                               ),
                             ),
-                            const SizedBox(
-                              width: 8,
+                            const SizedBox(height: 9),
+                          ],
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              if (commentaire.epingle)
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 5),
+                                  child: Icon(
+                                    Icons.push_pin_rounded,
+                                    size: 13,
+                                    color: estMonMessage
+                                        ? Colors.white
+                                        : AppColors.primaryDark,
+                                  ),
+                                ),
+                              Expanded(
+                                child: Text(
+                                  estMonMessage
+                                      ? 'Vous'
+                                      : commentaire.nomComplet,
+                                  style: TextStyle(
+                                    color: estMonMessage
+                                        ? Colors.white
+                                        : AppColors.primaryDark,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                date,
+                                style: TextStyle(
+                                  color: couleurSecondaire,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 7),
+                          if (commentaire.imageUrl != null) ...[
+                            CachedCommentImage(
+                              imageUrl: commentaire.imageUrl!,
+                              width: 244,
+                              height: 204,
                             ),
+                            if (commentaire.texte.isNotEmpty)
+                              const SizedBox(height: 8),
+                          ],
+                          if (commentaire.texte.isNotEmpty)
                             Text(
-                              date,
-                              style:
-                                  const TextStyle(
-                                color: Colors.grey,
-                                fontSize: 11,
+                              commentaire.texte,
+                              style: TextStyle(
+                                color: couleurTexte,
+                                fontSize: 14,
+                                height: 1.4,
                               ),
                             ),
-                          ],
-                        ),
-                        const SizedBox(height: 7),
-                        Text(
-                          commentaire.texte,
-                          style:
-                              const TextStyle(
-                            color:
-                                AppColors.textPrimary,
-                            fontSize: 14,
-                            height: 1.4,
-                          ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                  _reactionsCommentaire(
-                    commentaire,
-                  ),
-                ],
+                    _reactionsCommentaire(commentaire),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _construireFilCommentaires(EventProvider provider) {
+    final Widget contenu;
+
+    if (provider.chargementCommentaires) {
+      contenu = const SizedBox(
+        height: 150,
+        child: Center(child: CircularProgressIndicator()),
+      );
+    } else if (provider.commentaires.isEmpty) {
+      contenu = Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: AppSpacing.lg,
+        ),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.78),
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: const Column(
+          children: [
+            Icon(
+              Icons.chat_bubble_outline_rounded,
+              size: 34,
+              color: AppColors.primaryDark,
+            ),
+            SizedBox(height: 8),
+            Text(
+              'Aucun message pour le moment.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: AppColors.textPrimary,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            SizedBox(height: 3),
+            Text(
+              'Lancez la conversation !',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 13,
               ),
             ),
           ],
+        ),
+      );
+    } else {
+      contenu = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: provider.commentaires
+            .map(_carteCommentaire)
+            .toList(growable: false),
+      );
+    }
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(22),
+      child: Container(
+        width: double.infinity,
+        decoration: const BoxDecoration(
+          image: DecorationImage(
+            image: AssetImage(
+              'assets/images/backgrounds/eventlink_conversation_wallpaper.jpeg',
+            ),
+            fit: BoxFit.cover,
+            // Centrer le cadrage évite de ne montrer que le haut très pâle
+            // du fond lorsque le fil est large et ne contient que peu de messages.
+            alignment: Alignment.center,
+          ),
+        ),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: AppColors.primarySurface.withValues(alpha: 0.04),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(AppSpacing.md),
+            child: contenu,
+          ),
         ),
       ),
     );
@@ -1701,8 +1699,7 @@ class _EventDetailScreenState
       builder: (dialogContext) {
         return StatefulBuilder(
           builder: (context, setDialogState) {
-            final raisonValide =
-                controller.text.trim().isNotEmpty;
+            final raisonValide = controller.text.trim().isNotEmpty;
 
             return AlertDialog(
               backgroundColor: AppColors.surface,
@@ -1717,8 +1714,7 @@ class _EventDetailScreenState
               content: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment:
-                      CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       'Cet événement appartient à '
@@ -1741,14 +1737,12 @@ class _EventDetailScreenState
                       maxLength: 500,
                       maxLines: 4,
                       minLines: 2,
-                      textCapitalization:
-                          TextCapitalization.sentences,
+                      textCapitalization: TextCapitalization.sentences,
                       style: const TextStyle(
                         color: AppColors.textPrimary,
                       ),
                       decoration: const InputDecoration(
-                        labelText:
-                            'Raison de la suppression',
+                        labelText: 'Raison de la suppression',
                         hintText:
                             'Expliquez pourquoi cet événement est supprimé...',
                         labelStyle: TextStyle(
@@ -1768,8 +1762,7 @@ class _EventDetailScreenState
               ),
               actions: [
                 TextButton(
-                  onPressed: () =>
-                      Navigator.of(dialogContext).pop(),
+                  onPressed: () => Navigator.of(dialogContext).pop(),
                   child: const Text('Annuler'),
                 ),
                 FilledButton.icon(
@@ -1802,23 +1795,16 @@ class _EventDetailScreenState
       return;
     }
 
-    final authProvider =
-        context.read<AuthProvider>();
-    final groupProvider =
-        context.read<GroupProvider>();
+    final authProvider = context.read<AuthProvider>();
+    final groupProvider = context.read<GroupProvider>();
 
-    final userId =
-        authProvider.currentUser?.id;
+    final userId = authProvider.currentUser?.id;
 
-    final estAuteur =
-        userId != null &&
-        event.auteur.userId == userId;
+    final estAuteur = userId != null && event.auteur.userId == userId;
 
-    final groupe =
-        groupProvider.groupeCourant;
+    final groupe = groupProvider.groupeCourant;
 
-    final estAdminOuProprietaire =
-        groupe?.estAdmin ?? false;
+    final estAdminOuProprietaire = groupe?.estAdmin ?? false;
 
     if (!estAuteur && !estAdminOuProprietaire) {
       return;
@@ -1848,13 +1834,11 @@ class _EventDetailScreenState
             ),
             actions: [
               TextButton(
-                onPressed: () =>
-                    Navigator.of(dialogContext).pop(false),
+                onPressed: () => Navigator.of(dialogContext).pop(false),
                 child: const Text('Annuler'),
               ),
               FilledButton.icon(
-                onPressed: () =>
-                    Navigator.of(dialogContext).pop(true),
+                onPressed: () => Navigator.of(dialogContext).pop(true),
                 icon: const Icon(
                   Icons.delete_outline,
                 ),
@@ -1871,9 +1855,7 @@ class _EventDetailScreenState
     } else {
       raison = await _demanderRaisonSuppression(event);
 
-      if (raison == null ||
-          raison.trim().isEmpty ||
-          !mounted) {
+      if (raison == null || raison.trim().isEmpty || !mounted) {
         return;
       }
     }
@@ -1882,11 +1864,9 @@ class _EventDetailScreenState
       _suppressionEnCours = true;
     });
 
-    final provider =
-        context.read<EventProvider>();
+    final provider = context.read<EventProvider>();
 
-    final success =
-        await provider.supprimerEvent(
+    final success = await provider.supprimerEvent(
       event.id,
       raison: raison,
     );
@@ -1905,8 +1885,7 @@ class _EventDetailScreenState
     }
 
     final message =
-        provider.errorMessage ??
-        'Impossible de supprimer cet événement.';
+        provider.errorMessage ?? 'Impossible de supprimer cet événement.';
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -1917,34 +1896,27 @@ class _EventDetailScreenState
 
   @override
   Widget build(BuildContext context) {
-    if (_chargementEvent &&
-        _event == null) {
+    if (_chargementEvent && _event == null) {
       return Scaffold(
         backgroundColor: Colors.white,
         appBar: AppBar(
           backgroundColor: Colors.white,
           elevation: 2,
-          shadowColor: Colors.black
-              .withValues(alpha: 0.12),
+          shadowColor: Colors.black.withValues(alpha: 0.12),
           surfaceTintColor: Colors.white,
           leading: IconButton(
             tooltip: 'Retour',
-            onPressed: () =>
-                Navigator.of(context)
-                    .maybePop(),
+            onPressed: () => Navigator.of(context).maybePop(),
             icon: Container(
               width: 38,
               height: 38,
               decoration: BoxDecoration(
-                color:
-                    AppColors.primarySurface,
-                borderRadius:
-                    BorderRadius.circular(12),
+                color: AppColors.primarySurface,
+                borderRadius: BorderRadius.circular(12),
               ),
               child: const Icon(
                 Icons.arrow_back_rounded,
-                color:
-                    AppColors.primaryDark,
+                color: AppColors.primaryDark,
                 size: 21,
               ),
             ),
@@ -1952,16 +1924,13 @@ class _EventDetailScreenState
           title: const Text(
             'Événement',
             style: TextStyle(
-              color:
-                  AppColors.textPrimary,
-              fontWeight:
-                  FontWeight.w800,
+              color: AppColors.textPrimary,
+              fontWeight: FontWeight.w800,
             ),
           ),
         ),
         body: const Center(
-          child:
-              CircularProgressIndicator(),
+          child: CircularProgressIndicator(),
         ),
       );
     }
@@ -1972,27 +1941,21 @@ class _EventDetailScreenState
         appBar: AppBar(
           backgroundColor: Colors.white,
           elevation: 2,
-          shadowColor: Colors.black
-              .withValues(alpha: 0.12),
+          shadowColor: Colors.black.withValues(alpha: 0.12),
           surfaceTintColor: Colors.white,
           leading: IconButton(
             tooltip: 'Retour',
-            onPressed: () =>
-                Navigator.of(context)
-                    .maybePop(),
+            onPressed: () => Navigator.of(context).maybePop(),
             icon: Container(
               width: 38,
               height: 38,
               decoration: BoxDecoration(
-                color:
-                    AppColors.primarySurface,
-                borderRadius:
-                    BorderRadius.circular(12),
+                color: AppColors.primarySurface,
+                borderRadius: BorderRadius.circular(12),
               ),
               child: const Icon(
                 Icons.arrow_back_rounded,
-                color:
-                    AppColors.primaryDark,
+                color: AppColors.primaryDark,
                 size: 21,
               ),
             ),
@@ -2000,16 +1963,13 @@ class _EventDetailScreenState
           title: const Text(
             'Événement',
             style: TextStyle(
-              color:
-                  AppColors.textPrimary,
-              fontWeight:
-                  FontWeight.w800,
+              color: AppColors.textPrimary,
+              fontWeight: FontWeight.w800,
             ),
           ),
         ),
         body: ErrorRetryView(
-          message: _erreur ??
-              'Événement introuvable.',
+          message: _erreur ?? 'Événement introuvable.',
           onRetry: _charger,
         ),
       );
@@ -2029,31 +1989,24 @@ class _EventDetailScreenState
       appBar: AppBar(
         automaticallyImplyLeading: true,
         backgroundColor: Colors.white,
-        foregroundColor:
-            AppColors.textPrimary,
+        foregroundColor: AppColors.textPrimary,
         elevation: 2,
-        shadowColor: Colors.black
-            .withValues(alpha: 0.12),
+        shadowColor: Colors.black.withValues(alpha: 0.12),
         surfaceTintColor: Colors.white,
         scrolledUnderElevation: 2,
         leading: IconButton(
           tooltip: 'Retour',
-          onPressed: () =>
-              Navigator.of(context)
-                  .maybePop(),
+          onPressed: () => Navigator.of(context).maybePop(),
           icon: Container(
             width: 40,
             height: 40,
             decoration: BoxDecoration(
-              color:
-                  AppColors.primarySurface,
-              borderRadius:
-                  BorderRadius.circular(12),
+              color: AppColors.primarySurface,
+              borderRadius: BorderRadius.circular(12),
             ),
             child: const Icon(
               Icons.arrow_back_rounded,
-              color:
-                  AppColors.primaryDark,
+              color: AppColors.primaryDark,
               size: 22,
             ),
           ),
@@ -2065,39 +2018,28 @@ class _EventDetailScreenState
               child: Text(
                 event.categorie.label,
                 maxLines: 1,
-                overflow:
-                    TextOverflow.ellipsis,
+                overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
-                  color:
-                      AppColors.textPrimary,
+                  color: AppColors.textPrimary,
                   fontSize: 18,
-                  fontWeight:
-                      FontWeight.w800,
+                  fontWeight: FontWeight.w800,
                 ),
               ),
             ),
           ],
         ),
         actions: (() {
-          final authProvider =
-              context.read<AuthProvider>();
-          final groupProvider =
-              context.read<GroupProvider>();
+          final authProvider = context.read<AuthProvider>();
+          final groupProvider = context.read<GroupProvider>();
 
-          final userId =
-              authProvider.currentUser?.id;
+          final userId = authProvider.currentUser?.id;
 
-          final estAuteur =
-              userId != null &&
-              event.auteur.userId == userId;
+          final estAuteur = userId != null && event.auteur.userId == userId;
 
           final estAdminOuProprietaire =
-              groupProvider.groupeCourant?.estAdmin ??
-                  false;
+              groupProvider.groupeCourant?.estAdmin ?? false;
 
-          final peutSupprimer =
-              estAuteur ||
-              estAdminOuProprietaire;
+          final peutSupprimer = estAuteur || estAdminOuProprietaire;
 
           if (!peutSupprimer) {
             return <Widget>[];
@@ -2119,11 +2061,10 @@ class _EventDetailScreenState
                     children: [
                       Icon(
                         Icons.delete_outline,
-                        color:
-                            AppColors.primaryDark,
+                        color: AppColors.primaryDark,
                       ),
-                       SizedBox(width: 12),
-                       Text('Supprimer'),
+                      SizedBox(width: 12),
+                      Text('Supprimer'),
                     ],
                   ),
                 ),
@@ -2142,8 +2083,7 @@ class _EventDetailScreenState
             children: [
               Expanded(
                 child: ListView(
-                  padding:
-                      const EdgeInsets.fromLTRB(
+                  padding: const EdgeInsets.fromLTRB(
                     AppSpacing.lg,
                     AppSpacing.lg,
                     AppSpacing.lg,
@@ -2151,188 +2091,129 @@ class _EventDetailScreenState
                   ),
                   children: [
                     _carteImage(event),
-
                     Align(
-                      alignment:
-                          Alignment.centerLeft,
+                      alignment: Alignment.centerLeft,
                       child: Container(
-                        padding:
-                            const EdgeInsets
-                                .symmetric(
+                        padding: const EdgeInsets.symmetric(
                           horizontal: 11,
                           vertical: 6,
                         ),
-                        decoration:
-                            BoxDecoration(
-                          color:
-                              AppColors
-                                  .primarySurface,
-                          borderRadius:
-                              BorderRadius
-                                  .circular(20),
+                        decoration: BoxDecoration(
+                          color: AppColors.primarySurface,
+                          borderRadius: BorderRadius.circular(20),
                         ),
                         child: Text(
                           event.categorie.label,
-                          style:
-                              const TextStyle(
-                            color:
-                                AppColors
-                                    .primaryDark,
+                          style: const TextStyle(
+                            color: AppColors.primaryDark,
                             fontSize: 12,
-                            fontWeight:
-                                FontWeight.w800,
+                            fontWeight: FontWeight.w800,
                           ),
                         ),
                       ),
                     ),
-
                     const SizedBox(
                       height: AppSpacing.md,
                     ),
-
                     _sectionTitre(
-                      icon:
-                          Icons.article_outlined,
-                      titre:
-                          'À propos de cet événement',
+                      icon: Icons.article_outlined,
+                      titre: 'À propos de cet événement',
                     ),
-
                     const SizedBox(
                       height: AppSpacing.sm,
                     ),
-
                     Container(
-                      padding:
-                          const EdgeInsets.all(
+                      padding: const EdgeInsets.all(
                         AppSpacing.md,
                       ),
-                      decoration:
-                          BoxDecoration(
+                      decoration: BoxDecoration(
                         color: Colors.white,
-                        borderRadius:
-                            BorderRadius
-                                .circular(
+                        borderRadius: BorderRadius.circular(
                           AppRadius.card,
                         ),
                         border: Border.all(
-                          color: Colors.grey
-                              .withValues(
+                          color: Colors.grey.withValues(
                             alpha: 0.14,
                           ),
                         ),
                       ),
                       child: Text(
                         event.description,
-                        style:
-                            const TextStyle(
-                          color:
-                              AppColors
-                                  .textPrimary,
+                        style: const TextStyle(
+                          color: AppColors.textPrimary,
                           fontSize: 15,
                           height: 1.55,
                         ),
                       ),
                     ),
-
                     const SizedBox(
                       height: AppSpacing.lg,
                     ),
-
                     _sectionTitre(
-                      icon:
-                          Icons.person_outline_rounded,
+                      icon: Icons.person_outline_rounded,
                       titre: 'Auteur',
                     ),
-
                     const SizedBox(
                       height: AppSpacing.sm,
                     ),
-
                     _carteAuteur(
                       event,
                       dateFormatee,
                     ),
-
                     const SizedBox(
                       height: AppSpacing.lg,
                     ),
-
                     _sectionTitre(
-                      icon:
-                          Icons.link_rounded,
+                      icon: Icons.link_rounded,
                       titre: 'Lien',
                     ),
-
                     const SizedBox(
                       height: AppSpacing.sm,
                     ),
-
                     _carteLien(event),
-
                     const SizedBox(
                       height: AppSpacing.lg,
                     ),
-
                     _sectionTitre(
-                      icon:
-                          Icons.event_available_outlined,
+                      icon: Icons.event_available_outlined,
                       titre: 'Mon statut',
                     ),
-
                     const SizedBox(
                       height: AppSpacing.sm,
                     ),
-
                     Container(
-                      padding:
-                          const EdgeInsets.all(
+                      padding: const EdgeInsets.all(
                         AppSpacing.sm,
                       ),
-                      decoration:
-                          BoxDecoration(
-                        color:
-                            AppColors
-                                .surfaceMuted,
-                        borderRadius:
-                            BorderRadius
-                                .circular(
+                      decoration: BoxDecoration(
+                        color: AppColors.surfaceMuted,
+                        borderRadius: BorderRadius.circular(
                           AppRadius.card,
                         ),
                       ),
                       child: Wrap(
                         spacing: 8,
                         runSpacing: 8,
-                        children:
-                            StatutPersonnel
-                                .values
-                                .map((s) {
-                          final selectionne =
-                              event.monStatut ==
-                                  s;
+                        children: StatutPersonnel.values.map((s) {
+                          final selectionne = event.monStatut == s;
 
                           return ChoiceChip(
                             label: Text(
                               '${s.emoji} ${s.label}',
                             ),
-                            selected:
-                                selectionne,
-                            onSelected:
-                                (_) async {
-                              final succes =
-                                  await provider
-                                      .changerStatut(
+                            selected: selectionne,
+                            onSelected: (_) async {
+                              final succes = await provider.changerStatut(
                                 event.id,
                                 s,
                               );
 
-                              if (!mounted ||
-                                  !succes) {
+                              if (!mounted || !succes) {
                                 return;
                               }
 
                               setState(() {
-                                _event =
-                                    event.copyWith(
+                                _event = event.copyWith(
                                   monStatut: s,
                                 );
                               });
@@ -2341,183 +2222,138 @@ class _EventDetailScreenState
                         }).toList(),
                       ),
                     ),
-
                     const SizedBox(
                       height: AppSpacing.lg,
                     ),
-
                     _sectionTitre(
-                      icon:
-                          Icons.insights_outlined,
+                      icon: Icons.insights_outlined,
                       titre: 'Statistiques',
                     ),
-
                     const SizedBox(
                       height: AppSpacing.sm,
                     ),
-
                     _carteStatistiques(event),
-
                     const SizedBox(
                       height: AppSpacing.xl,
                     ),
-
                     _sectionTitre(
-                      icon:
-                          Icons.chat_bubble_outline_rounded,
-                      titre: 'Commentaires',
+                      icon: Icons.chat_bubble_outline_rounded,
+                      titre: 'Discussion',
                     ),
-
                     const SizedBox(
                       height: AppSpacing.md,
                     ),
-
-                    if (provider
-                        .chargementCommentaires)
-                      const Padding(
-                        padding:
-                            EdgeInsets.symmetric(
-                          vertical:
-                              AppSpacing.lg,
-                        ),
-                        child: Center(
-                          child:
-                              CircularProgressIndicator(),
-                        ),
-                      )
-                    else if (provider
-                        .commentaires.isEmpty)
-                      Container(
-                        padding:
-                            const EdgeInsets
-                                .symmetric(
-                          horizontal:
-                              AppSpacing.md,
-                          vertical:
-                              AppSpacing.lg,
-                        ),
-                        decoration:
-                            BoxDecoration(
-                          color:
-                              AppColors
-                                  .surfaceMuted,
-                          borderRadius:
-                              BorderRadius
-                                  .circular(
-                            AppRadius.card,
-                          ),
-                        ),
-                        child: const Column(
-                          children: [
-                            Icon(
-                              Icons
-                                  .chat_bubble_outline_rounded,
-                              size: 34,
-                              color:
-                                  Colors.grey,
-                            ),
-                            SizedBox(
-                              height: 8,
-                            ),
-                            Text(
-                              'Aucun commentaire pour le moment.',
-                              textAlign:
-                                  TextAlign
-                                      .center,
-                              style:
-                                  TextStyle(
-                                color:
-                                    AppColors
-                                        .textPrimary,
-                                fontWeight:
-                                    FontWeight
-                                        .w700,
-                              ),
-                            ),
-                            SizedBox(
-                              height: 3,
-                            ),
-                            Text(
-                              'Soyez le premier à réagir !',
-                              textAlign:
-                                  TextAlign
-                                      .center,
-                              style:
-                                  TextStyle(
-                                color:
-                                    Colors.grey,
-                                fontSize: 13,
-                              ),
-                            ),
-                          ],
-                        ),
-                      )
-                    else
-                      ...provider.commentaires
-                          .map(
-                        (commentaire) =>
-                            _carteCommentaire(
-                          commentaire,
-                        ),
-                      ),
+                    _construireFilCommentaires(provider),
                   ],
                 ),
               ),
-
               SafeArea(
                 top: false,
                 child: Container(
-                  padding:
-                      const EdgeInsets.fromLTRB(
+                  padding: const EdgeInsets.fromLTRB(
                     AppSpacing.md,
                     AppSpacing.sm,
                     AppSpacing.md,
                     AppSpacing.md,
                   ),
-                  decoration:
-                      BoxDecoration(
+                  decoration: BoxDecoration(
                     color: Colors.white,
                     boxShadow: [
                       BoxShadow(
-                        color: Colors.black
-                            .withValues(
+                        color: Colors.black.withValues(
                           alpha: 0.08,
                         ),
                         blurRadius: 12,
-                        offset:
-                            const Offset(0, -3),
+                        offset: const Offset(0, -3),
                       ),
                     ],
                   ),
                   child: Row(
-                    crossAxisAlignment:
-                        CrossAxisAlignment.end,
+                    crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6, bottom: 3),
+                        child: IconButton(
+                          tooltip: 'Ajouter une photo',
+                          onPressed: _envoiCommentaire
+                              ? null
+                              : _choisirPhotoCommentaire,
+                          style: IconButton.styleFrom(
+                            foregroundColor: AppColors.primaryDark,
+                            backgroundColor: AppColors.primarySurface,
+                          ),
+                          icon: const Icon(Icons.add_photo_alternate_outlined),
+                        ),
+                      ),
                       Expanded(
                         child: Column(
-                          mainAxisSize:
-                              MainAxisSize.min,
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            if (_commentaireEnReponse !=
-                                null)
+                            if (_photoCommentaire != null)
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: Container(
+                                  width: 92,
+                                  height: 92,
+                                  margin: const EdgeInsets.only(bottom: 8),
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: AppColors.primary
+                                          .withValues(alpha: 0.24),
+                                    ),
+                                  ),
+                                  child: Stack(
+                                    children: [
+                                      Positioned.fill(
+                                        child: ClipRRect(
+                                          borderRadius:
+                                              BorderRadius.circular(13),
+                                          child: Image.file(
+                                            _photoCommentaire!,
+                                            fit: BoxFit.cover,
+                                          ),
+                                        ),
+                                      ),
+                                      Positioned(
+                                        top: 3,
+                                        right: 3,
+                                        child: IconButton.filledTonal(
+                                          tooltip: 'Retirer la photo',
+                                          visualDensity: VisualDensity.compact,
+                                          constraints:
+                                              const BoxConstraints.tightFor(
+                                            width: 28,
+                                            height: 28,
+                                          ),
+                                          padding: EdgeInsets.zero,
+                                          onPressed: _envoiCommentaire
+                                              ? null
+                                              : () => setState(
+                                                    () => _photoCommentaire =
+                                                        null,
+                                                  ),
+                                          icon:
+                                              const Icon(Icons.close, size: 16),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            if (_commentaireEnReponse != null)
                               Container(
                                 width: double.infinity,
-                                margin:
-                                    const EdgeInsets.only(
+                                margin: const EdgeInsets.only(
                                   bottom: 8,
                                 ),
-                                padding:
-                                    const EdgeInsets
-                                        .symmetric(
+                                padding: const EdgeInsets.symmetric(
                                   horizontal: 12,
                                   vertical: 8,
                                 ),
-                                decoration:
-                                    BoxDecoration(
-                                  color: AppColors
-                                      .primarySurface,
-                                  borderRadius:
-                                      BorderRadius.circular(
+                                decoration: BoxDecoration(
+                                  color: AppColors.primarySurface,
+                                  borderRadius: BorderRadius.circular(
                                     12,
                                   ),
                                 ),
@@ -2535,39 +2371,30 @@ class _EventDetailScreenState
                                     Expanded(
                                       child: Column(
                                         crossAxisAlignment:
-                                            CrossAxisAlignment
-                                                .start,
+                                            CrossAxisAlignment.start,
                                         children: [
                                           Text(
                                             'Réponse à '
                                             '${_commentaireEnReponse!.nomComplet}',
                                             maxLines: 1,
-                                            overflow:
-                                                TextOverflow
-                                                    .ellipsis,
-                                            style:
-                                                const TextStyle(
-                                              color:
-                                                  AppColors.primaryDark,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              color: AppColors.primaryDark,
                                               fontSize: 12,
-                                              fontWeight:
-                                                  FontWeight.w800,
+                                              fontWeight: FontWeight.w800,
                                             ),
                                           ),
                                           const SizedBox(
                                             height: 2,
                                           ),
                                           Text(
-                                            _commentaireEnReponse!
-                                                .texte,
+                                            _commentaireEnReponse!.texte.isEmpty
+                                                ? '📷 Photo'
+                                                : _commentaireEnReponse!.texte,
                                             maxLines: 1,
-                                            overflow:
-                                                TextOverflow
-                                                    .ellipsis,
-                                            style:
-                                                const TextStyle(
-                                              color:
-                                                  AppColors.textSecondary,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              color: AppColors.textSecondary,
                                               fontSize: 12,
                                             ),
                                           ),
@@ -2575,19 +2402,16 @@ class _EventDetailScreenState
                                       ),
                                     ),
                                     IconButton(
-                                      tooltip:
-                                          'Annuler',
+                                      tooltip: 'Annuler',
                                       onPressed: () {
                                         setState(() {
-                                          _commentaireEnReponse =
-                                              null;
+                                          _commentaireEnReponse = null;
                                         });
                                       },
                                       icon: const Icon(
                                         Icons.close,
                                         size: 19,
-                                        color:
-                                            AppColors.textSecondary,
+                                        color: AppColors.textSecondary,
                                       ),
                                     ),
                                   ],
@@ -2596,85 +2420,53 @@ class _EventDetailScreenState
                             if (_afficherSuggestionsMention)
                               _construireSuggestionsMention(),
                             TextField(
-                              controller:
-                                  _commentaireController,
-                          minLines: 1,
-                          maxLines: 4,
-                          style:
-                              const TextStyle(
-                            color:
-                                AppColors
-                                    .textPrimary,
-                            fontSize: 15,
-                          ),
-                          cursorColor:
-                              AppColors.primary,
-                          decoration:
-                              InputDecoration(
-                            hintText:
-                                'Ajouter un commentaire...',
-                            hintStyle:
-                                TextStyle(
-                              color: Colors
-                                  .grey
-                                  .shade600,
-                              fontSize: 14,
-                            ),
-                            filled: true,
-                            fillColor:
-                                AppColors
-                                    .surfaceMuted,
-                            contentPadding:
-                                const EdgeInsets
-                                    .symmetric(
-                              horizontal: 15,
-                              vertical: 12,
-                            ),
-                            border:
-                                OutlineInputBorder(
-                              borderRadius:
-                                  BorderRadius
-                                      .circular(
-                                22,
+                              controller: _commentaireController,
+                              minLines: 1,
+                              maxLines: 4,
+                              style: const TextStyle(
+                                color: AppColors.textPrimary,
+                                fontSize: 15,
                               ),
-                              borderSide:
-                                  BorderSide
-                                      .none,
-                            ),
-                            enabledBorder:
-                                OutlineInputBorder(
-                              borderRadius:
-                                  BorderRadius
-                                      .circular(
-                                22,
-                              ),
-                              borderSide:
-                                  BorderSide(
-                                color: Colors
-                                    .grey
-                                    .withValues(
-                                  alpha: 0.15,
+                              cursorColor: AppColors.primary,
+                              decoration: InputDecoration(
+                                hintText: 'Ajouter un commentaire...',
+                                hintStyle: TextStyle(
+                                  color: Colors.grey.shade600,
+                                  fontSize: 14,
+                                ),
+                                filled: true,
+                                fillColor: AppColors.surfaceMuted,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 15,
+                                  vertical: 12,
+                                ),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(
+                                    22,
+                                  ),
+                                  borderSide: BorderSide.none,
+                                ),
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(
+                                    22,
+                                  ),
+                                  borderSide: BorderSide(
+                                    color: Colors.grey.withValues(
+                                      alpha: 0.15,
+                                    ),
+                                  ),
+                                ),
+                                focusedBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(
+                                    22,
+                                  ),
+                                  borderSide: const BorderSide(
+                                    color: AppColors.primary,
+                                    width: 1.3,
+                                  ),
                                 ),
                               ),
-                            ),
-                            focusedBorder:
-                                OutlineInputBorder(
-                              borderRadius:
-                                  BorderRadius
-                                      .circular(
-                                22,
-                              ),
-                              borderSide:
-                                  const BorderSide(
-                                color:
-                                    AppColors
-                                        .primary,
-                                width: 1.3,
-                              ),
-                            ),
-                          ),
-                          onSubmitted: (_) =>
-                              _envoyerCommentaire(),
+                              onSubmitted: (_) => _envoyerCommentaire(),
                             ),
                           ],
                         ),
@@ -2685,21 +2477,14 @@ class _EventDetailScreenState
                       SizedBox(
                         width: 46,
                         height: 46,
-                        child:
-                            IconButton.filled(
+                        child: IconButton.filled(
                           onPressed:
-                              _envoiCommentaire
-                                  ? null
-                                  : _envoyerCommentaire,
-                          style:
-                              IconButton.styleFrom(
-                            backgroundColor:
-                                AppColors.primary,
-                            foregroundColor:
-                                Colors.white,
+                              _envoiCommentaire ? null : _envoyerCommentaire,
+                          style: IconButton.styleFrom(
+                            backgroundColor: AppColors.primary,
+                            foregroundColor: Colors.white,
                             disabledBackgroundColor:
-                                AppColors.primary
-                                    .withValues(
+                                AppColors.primary.withValues(
                               alpha: 0.45,
                             ),
                           ),
@@ -2707,16 +2492,13 @@ class _EventDetailScreenState
                               ? const SizedBox(
                                   width: 17,
                                   height: 17,
-                                  child:
-                                      CircularProgressIndicator(
+                                  child: CircularProgressIndicator(
                                     strokeWidth: 2,
-                                    color:
-                                        Colors.white,
+                                    color: Colors.white,
                                   ),
                                 )
                               : const Icon(
-                                  Icons
-                                      .send_rounded,
+                                  Icons.send_rounded,
                                   size: 21,
                                 ),
                         ),

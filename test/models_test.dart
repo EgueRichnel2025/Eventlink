@@ -1,10 +1,40 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:eventlink/models/comment_model.dart';
 import 'package:eventlink/models/event_model.dart';
 import 'package:eventlink/models/groupe_model.dart';
 import 'package:eventlink/models/user_model.dart';
 
 void main() {
+  group('CommentModel - photo partagée', () {
+    test('conserve la référence et les métadonnées, sans octets image', () {
+      final comment = CommentModel.fromJson({
+        '_id': 'c1',
+        'event_id': 'e1',
+        'user_id': 'u1',
+        'prenom': 'Richnel',
+        'nom': 'EGUE',
+        'texte': '',
+        'created_at': '2026-12-11T07:10:00Z',
+        'image_url': 'http://localhost:8001/uploads/messages/e1/photo.jpg',
+        'image_content_type': 'image/jpeg',
+        'image_size_bytes': 2048,
+        'parent_comment_id': null,
+        'epingle': false,
+        'mentions': <dynamic>[],
+        'reactions': <String, dynamic>{},
+        'user_reaction': null,
+      });
+
+      expect(comment.texte, isEmpty);
+      expect(comment.imageUrl, contains('/uploads/messages/'));
+      expect(comment.imageContentType, 'image/jpeg');
+      expect(comment.imageSizeBytes, 2048);
+      expect(comment.toJson()['image_url'], comment.imageUrl);
+      expect(comment.toJson().containsKey('image_bytes'), isFalse);
+    });
+  });
+
   group('UserModel', () {
     test('fromJson/toJson round-trip', () {
       final json = {'_id': 'u1', 'prenom': 'Richnel', 'nom': 'EGUE', 'photo_url': null, 'avatar_id': null, 'account_code': 'EL-TEST01', 'email': null};

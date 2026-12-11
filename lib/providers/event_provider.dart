@@ -177,6 +177,9 @@ class EventProvider extends ChangeNotifier {
     String texte, {
     String? parentCommentId,
     List<CommentMentionModel> mentions = const [],
+    String? imageUrl,
+    String? imageContentType,
+    int? imageSizeBytes,
   }) async {
     try {
       final commentaire =
@@ -185,6 +188,9 @@ class EventProvider extends ChangeNotifier {
         texte,
         parentCommentId: parentCommentId,
         mentions: mentions,
+        imageUrl: imageUrl,
+        imageContentType: imageContentType,
+        imageSizeBytes: imageSizeBytes,
       );
 
       commentaires = [
