@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 
 import '../config/theme.dart';
 import '../models/event_model.dart';
+import 'cached_media_image.dart';
 
 class EventCard extends StatelessWidget {
   final EventModel event;
@@ -60,12 +61,11 @@ class EventCard extends StatelessWidget {
                   child: SizedBox(
                     width: double.infinity,
                     height: 180,
-                    child: Image.network(
-                      event.imageUrl!,
+                    child: CachedMediaImage(
+                      imageUrl: event.imageUrl!,
                       width: double.infinity,
+                      height: 180,
                       fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) =>
-                          const SizedBox.shrink(),
                     ),
                   ),
                 ),
@@ -100,12 +100,10 @@ class EventCard extends StatelessWidget {
                             )
                           : CircleAvatar(
                               radius: 12,
-                              backgroundColor:
-                                  AppColors.primarySurface,
+                              backgroundColor: AppColors.primarySurface,
                               child: Text(
                                 event.auteur.prenom.isNotEmpty
-                                    ? event.auteur.prenom[0]
-                                        .toUpperCase()
+                                    ? event.auteur.prenom[0].toUpperCase()
                                     : '?',
                                 style: const TextStyle(
                                   fontSize: 11,

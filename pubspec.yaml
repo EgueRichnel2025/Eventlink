@@ -19,6 +19,8 @@ dependencies:
 
   # Réseau
   http: ^1.2.2
+  crypto: ^3.0.7
+  path_provider: ^2.1.6
 
   # Stockage sécurisé du token de session
   flutter_secure_storage: ^9.2.2

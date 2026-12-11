@@ -118,6 +118,50 @@ class ApiService {
     );
   }
 
+  /// Télécharge un média privé avec la session courante.
+  /// Le renouvellement du token d'accès est automatique en cas de 401.
+  Future<List<int>> getBytes(
+    Uri uri, {
+    bool auth = true,
+    bool isRetry = false,
+  }) async {
+    try {
+      final response = await _client
+          .get(uri, headers: await _headers(auth: auth))
+          .timeout(const Duration(seconds: 40));
+
+      if (response.statusCode == 401 && auth && !isRetry) {
+        final renouvele = await _tryRefreshToken();
+        if (renouvele) {
+          return await getBytes(uri, auth: auth, isRetry: true);
+        }
+        throw ApiException(
+          'Votre session a expiré. Merci de vous reconnecter.',
+          statusCode: 401,
+        );
+      }
+
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        return response.bodyBytes;
+      }
+
+      throw ApiException(
+        _messagePourErreur(response),
+        statusCode: response.statusCode,
+      );
+    } on SocketException {
+      throw ApiException(
+        'Impossible de joindre le serveur. Vérifiez votre connexion internet.',
+      );
+    } on ApiException {
+      rethrow;
+    } catch (_) {
+      throw ApiException(
+        'Le téléchargement du média a échoué. Réessayez.',
+      );
+    }
+  }
+
   // ---------------------------------------------------------------------
   // UPLOAD IMAGE
   // ---------------------------------------------------------------------
