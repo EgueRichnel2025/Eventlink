@@ -1,18 +1,25 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
+
 /// Configuration de connexion à l'API EventLink.
 ///
 /// En développement local :
-/// - Émulateur Android -> http://192.168.1.65:8000
-/// - iOS simulator / web / desktop -> http://127.0.0.1:8000
-/// - Appareil physique -> remplacer par l'IP locale de la machine hôte
+/// - Web / iOS simulator / desktop -> http://127.0.0.1:8000
+/// - Android (configuration réseau locale du projet) -> http://192.168.1.67:8000
+/// - Appareil physique iOS ou autre réseau -> définir l'hôte via API_BASE_URL.
 ///
 /// En production, définir cette valeur via `--dart-define=API_BASE_URL=...`.
 class ApiConfig {
   ApiConfig._();
 
-  static const String baseUrl = String.fromEnvironment(
+  static const String _configuredBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'http://192.168.1.67:8000',
   );
+
+  static final String baseUrl = _configuredBaseUrl.isNotEmpty
+      ? _configuredBaseUrl
+      : !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+          ? 'http://192.168.1.67:8000'
+          : 'http://127.0.0.1:8000';
 
   static const Duration timeout = Duration(seconds: 15);
 }
