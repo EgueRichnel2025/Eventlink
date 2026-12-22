@@ -39,3 +39,7 @@ backend/test_user_b.py
 
 # Local diagnostic output
 *.log
+
+# Local Akin design archives (not required by the Flutter application)
+/assets/agent/akin/
+/mockups/
