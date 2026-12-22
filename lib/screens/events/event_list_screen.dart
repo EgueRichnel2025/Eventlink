@@ -236,8 +236,7 @@ class _EventListScreenState extends State<EventListScreen> {
               });
             }
           },
-          itemBuilder: (BuildContext context) =>
-              <PopupMenuEntry<ViewMode>>[
+          itemBuilder: (BuildContext context) => <PopupMenuEntry<ViewMode>>[
             PopupMenuItem<ViewMode>(
               value: ViewMode.list,
               child: Row(
@@ -385,8 +384,7 @@ class _EventListScreenState extends State<EventListScreen> {
             });
           }
         },
-        itemBuilder: (BuildContext context) =>
-            <PopupMenuEntry<ViewMode>>[
+        itemBuilder: (BuildContext context) => <PopupMenuEntry<ViewMode>>[
           PopupMenuItem<ViewMode>(
             value: ViewMode.list,
             child: Row(
@@ -595,13 +593,11 @@ class _EventListScreenState extends State<EventListScreen> {
                         '${_jourSelectionne.day.toString().padLeft(2, '0')}/'
                         '${_jourSelectionne.month.toString().padLeft(2, '0')}/'
                         '${_jourSelectionne.year}',
-                        style: Theme.of(context)
-                            .textTheme
-                            .titleMedium
-                            ?.copyWith(
-                              fontWeight: FontWeight.bold,
-                              color: AppColors.textPrimary,
-                            ),
+                        style:
+                            Theme.of(context).textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.bold,
+                                  color: AppColors.textPrimary,
+                                ),
                       ),
                     ),
                   ],
@@ -624,13 +620,11 @@ class _EventListScreenState extends State<EventListScreen> {
                         const SizedBox(height: AppSpacing.sm),
                         Text(
                           'Aucun événement ce jour',
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleMedium
-                              ?.copyWith(
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.textPrimary,
-                              ),
+                          style:
+                              Theme.of(context).textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                    color: AppColors.textPrimary,
+                                  ),
                         ),
                         const SizedBox(height: 4),
                         Text(
@@ -664,8 +658,7 @@ class _EventListScreenState extends State<EventListScreen> {
                             arguments: event.id,
                           );
                         },
-                        onChangerStatut: (statut) =>
-                            provider.changerStatut(
+                        onChangerStatut: (statut) => provider.changerStatut(
                           event.id,
                           statut,
                         ),
@@ -720,6 +713,22 @@ class _EventListScreenState extends State<EventListScreen> {
           ),
         _viewModeButton(compact: compact),
         _actionButton(
+          icon: Icons.workspace_premium_outlined,
+          label: 'Opportunités',
+          tooltip: 'Explorer les opportunités publiques',
+          compact: compact,
+          onPressed: () => Navigator.of(context).pushNamed(
+            AppRoutes.opportunities,
+          ),
+        ),
+        _actionButton(
+          icon: Icons.smart_toy_rounded,
+          label: 'Akin',
+          tooltip: 'Ouvrir l’agent Akin',
+          compact: compact,
+          onPressed: () => Navigator.of(context).pushNamed(AppRoutes.agent),
+        ),
+        _actionButton(
           icon: Icons.groups_2_rounded,
           label: 'Membres',
           tooltip: 'Voir les membres du groupe',
@@ -753,6 +762,22 @@ class _EventListScreenState extends State<EventListScreen> {
       ),
       _viewModeButton(compact: compact),
       _actionButton(
+        icon: Icons.workspace_premium_outlined,
+        label: 'Opportunités',
+        tooltip: 'Explorer les opportunités publiques',
+        compact: compact,
+        onPressed: () => Navigator.of(context).pushNamed(
+          AppRoutes.opportunities,
+        ),
+      ),
+      _actionButton(
+        icon: Icons.smart_toy_rounded,
+        label: 'Akin',
+        tooltip: 'Ouvrir l’agent Akin',
+        compact: compact,
+        onPressed: () => Navigator.of(context).pushNamed(AppRoutes.agent),
+      ),
+      _actionButton(
         icon: Icons.groups_2_rounded,
         label: 'Membres',
         tooltip: 'Voir les membres du groupe',
@@ -769,8 +794,7 @@ class _EventListScreenState extends State<EventListScreen> {
   Widget build(BuildContext context) {
     final groupe = context.watch<GroupProvider>().groupeCourant;
 
-    final bool calendrierActif =
-        _viewMode == ViewMode.calendar;
+    final bool calendrierActif = _viewMode == ViewMode.calendar;
 
     return Scaffold(
       extendBodyBehindAppBar: false,
@@ -780,7 +804,6 @@ class _EventListScreenState extends State<EventListScreen> {
         elevation: 3,
         shadowColor: Colors.black.withValues(alpha: 0.15),
         surfaceTintColor: Colors.transparent,
-
         leading: Padding(
           padding: const EdgeInsets.only(left: 6),
           child: IconButton(
@@ -806,7 +829,6 @@ class _EventListScreenState extends State<EventListScreen> {
             ),
           ),
         ),
-
         title: calendrierActif
             ? const Row(
                 children: [
@@ -859,21 +881,18 @@ class _EventListScreenState extends State<EventListScreen> {
                       fontWeight: FontWeight.bold,
                     ),
                   ),
-
         actions: calendrierActif
             ? [
                 Builder(
                   builder: (context) {
-                    final largeur =
-                        MediaQuery.sizeOf(context).width;
+                    final largeur = MediaQuery.sizeOf(context).width;
 
                     if (largeur < 500) {
                       return Padding(
                         padding: const EdgeInsets.only(right: 8),
                         child: IconButton(
                           onPressed: () {
-                            final aujourdHui =
-                                DateTime.now();
+                            final aujourdHui = DateTime.now();
 
                             setState(() {
                               _jourSelectionne = aujourdHui;
@@ -886,26 +905,20 @@ class _EventListScreenState extends State<EventListScreen> {
                             size: 20,
                           ),
                           style: IconButton.styleFrom(
-                            backgroundColor:
-                                AppColors.primarySurface,
-                            foregroundColor:
-                                AppColors.textPrimary,
-                            minimumSize:
-                                const Size(42, 42),
-                            maximumSize:
-                                const Size(42, 42),
+                            backgroundColor: AppColors.primarySurface,
+                            foregroundColor: AppColors.textPrimary,
+                            minimumSize: const Size(42, 42),
+                            maximumSize: const Size(42, 42),
                           ),
                         ),
                       );
                     }
 
                     return Padding(
-                      padding:
-                          const EdgeInsets.only(right: 8),
+                      padding: const EdgeInsets.only(right: 8),
                       child: TextButton.icon(
                         onPressed: () {
-                          final aujourdHui =
-                              DateTime.now();
+                          final aujourdHui = DateTime.now();
 
                           setState(() {
                             _jourSelectionne = aujourdHui;
@@ -920,10 +933,8 @@ class _EventListScreenState extends State<EventListScreen> {
                           'Aujourd’hui',
                         ),
                         style: TextButton.styleFrom(
-                          foregroundColor:
-                              AppColors.textPrimary,
-                          backgroundColor:
-                              AppColors.primarySurface,
+                          foregroundColor: AppColors.textPrimary,
+                          backgroundColor: AppColors.primarySurface,
                         ),
                       ),
                     );
@@ -933,8 +944,7 @@ class _EventListScreenState extends State<EventListScreen> {
             : [
                 Builder(
                   builder: (context) {
-                    final largeur =
-                        MediaQuery.sizeOf(context).width;
+                    final largeur = MediaQuery.sizeOf(context).width;
 
                     final compact = largeur < 700;
 
@@ -948,7 +958,6 @@ class _EventListScreenState extends State<EventListScreen> {
                 ),
               ],
       ),
-
       body: Container(
         decoration: BoxDecoration(
           gradient: LinearGradient(
@@ -966,15 +975,13 @@ class _EventListScreenState extends State<EventListScreen> {
               return _buildCalendarView(provider);
             }
 
-            if (provider.isLoading &&
-                provider.events.isEmpty) {
+            if (provider.isLoading && provider.events.isEmpty) {
               return const Center(
                 child: CircularProgressIndicator(),
               );
             }
 
-            if (provider.errorMessage != null &&
-                provider.events.isEmpty) {
+            if (provider.errorMessage != null && provider.events.isEmpty) {
               return ErrorRetryView(
                 message: provider.errorMessage!,
                 onRetry: _charger,
@@ -982,10 +989,9 @@ class _EventListScreenState extends State<EventListScreen> {
             }
 
             if (provider.events.isEmpty) {
-              final filtresActifs =
-                  provider.filtreCategorie != null ||
-                      provider.filtreStatut != null ||
-                      provider.recherche.isNotEmpty;
+              final filtresActifs = provider.filtreCategorie != null ||
+                  provider.filtreStatut != null ||
+                  provider.recherche.isNotEmpty;
 
               return EmptyState(
                 emoji: filtresActifs ? '🔍' : '🔗',
@@ -1017,12 +1023,10 @@ class _EventListScreenState extends State<EventListScreen> {
           },
         ),
       ),
-
       floatingActionButton: calendrierActif
           ? null
           : FloatingActionButton(
-              onPressed: () =>
-                  Navigator.of(context).pushNamed(
+              onPressed: () => Navigator.of(context).pushNamed(
                 AppRoutes.createEvent,
               ),
               child: const Icon(Icons.add_rounded),
@@ -1041,8 +1045,7 @@ class _EventListScreenState extends State<EventListScreen> {
             AppSpacing.xl,
           ),
           itemCount: provider.events.length,
-          separatorBuilder: (_, __) =>
-              const SizedBox(height: AppSpacing.md),
+          separatorBuilder: (_, __) => const SizedBox(height: AppSpacing.md),
           itemBuilder: (context, index) {
             final event = provider.events[index];
 
@@ -1060,8 +1063,7 @@ class _EventListScreenState extends State<EventListScreen> {
                   arguments: event.id,
                 );
               },
-              onChangerStatut: (statut) =>
-                  provider.changerStatut(
+              onChangerStatut: (statut) => provider.changerStatut(
                 event.id,
                 statut,
               ),
@@ -1090,13 +1092,11 @@ class _EventListScreenState extends State<EventListScreen> {
                 AppSpacing.lg,
                 AppSpacing.xl,
               ),
-              gridDelegate:
-                  SliverGridDelegateWithFixedCrossAxisCount(
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: colonnes,
                 crossAxisSpacing: AppSpacing.md,
                 mainAxisSpacing: AppSpacing.md,
-                childAspectRatio:
-                    colonnes == 1 ? 1.35 : 0.82,
+                childAspectRatio: colonnes == 1 ? 1.35 : 0.82,
               ),
               itemCount: provider.events.length,
               itemBuilder: (context, index) {
@@ -1105,8 +1105,7 @@ class _EventListScreenState extends State<EventListScreen> {
                 return EventCard(
                   event: event,
                   onTap: () async {
-                    final navigator =
-                        Navigator.of(context);
+                    final navigator = Navigator.of(context);
 
                     await provider.incrVues(event.id);
 
@@ -1117,8 +1116,7 @@ class _EventListScreenState extends State<EventListScreen> {
                       arguments: event.id,
                     );
                   },
-                  onChangerStatut: (statut) =>
-                      provider.changerStatut(
+                  onChangerStatut: (statut) => provider.changerStatut(
                     event.id,
                     statut,
                   ),

@@ -16,8 +16,7 @@ class GroupesScreen extends StatefulWidget {
 }
 
 class _GroupesScreenState extends State<GroupesScreen> {
-  final TextEditingController _rechercheController =
-      TextEditingController();
+  final TextEditingController _rechercheController = TextEditingController();
 
   @override
   void initState() {
@@ -41,6 +40,16 @@ class _GroupesScreenState extends State<GroupesScreen> {
     );
   }
 
+  void _ouvrirOpportunites() {
+    Navigator.of(context).pushNamed(
+      AppRoutes.opportunities,
+    );
+  }
+
+  void _ouvrirAkin() {
+    Navigator.of(context).pushNamed(AppRoutes.agent);
+  }
+
   void _ouvrirGroupeChoice() {
     Navigator.of(context).pushNamed(
       AppRoutes.groupeChoice,
@@ -55,8 +64,7 @@ class _GroupesScreenState extends State<GroupesScreen> {
   }
 
   List<dynamic> _filtrerGroupes(List<dynamic> groupes) {
-    final recherche =
-        _rechercheController.text.trim().toLowerCase();
+    final recherche = _rechercheController.text.trim().toLowerCase();
 
     if (recherche.isEmpty) {
       return groupes;
@@ -116,6 +124,100 @@ class _GroupesScreenState extends State<GroupesScreen> {
                     actions: [
                       Padding(
                         padding: const EdgeInsets.only(
+                          right: AppSpacing.xs,
+                        ),
+                        child: MediaQuery.sizeOf(context).width < 560
+                            ? IconButton(
+                                onPressed: _ouvrirOpportunites,
+                                tooltip: 'Explorer les opportunités',
+                                icon: const Icon(
+                                  Icons.workspace_premium_outlined,
+                                  color: Colors.white,
+                                ),
+                                style: IconButton.styleFrom(
+                                  backgroundColor:
+                                      Colors.black.withValues(alpha: 0.35),
+                                ),
+                              )
+                            : TextButton.icon(
+                                onPressed: _ouvrirOpportunites,
+                                icon: const Icon(
+                                  Icons.workspace_premium_outlined,
+                                  color: Colors.white,
+                                  size: 20,
+                                ),
+                                label: const Text(
+                                  'Opportunités',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                                style: TextButton.styleFrom(
+                                  backgroundColor:
+                                      Colors.black.withValues(alpha: 0.35),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: AppSpacing.md,
+                                    vertical: AppSpacing.sm,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(
+                                      AppRadius.button,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.only(
+                          right: AppSpacing.xs,
+                        ),
+                        child: MediaQuery.sizeOf(context).width < 560
+                            ? IconButton(
+                                onPressed: _ouvrirAkin,
+                                tooltip: 'Discuter avec Akin',
+                                icon: const Icon(
+                                  Icons.smart_toy_rounded,
+                                  color: Colors.white,
+                                ),
+                                style: IconButton.styleFrom(
+                                  backgroundColor:
+                                      Colors.black.withValues(alpha: 0.35),
+                                ),
+                              )
+                            : TextButton.icon(
+                                onPressed: _ouvrirAkin,
+                                icon: const Icon(
+                                  Icons.smart_toy_rounded,
+                                  color: Colors.white,
+                                  size: 20,
+                                ),
+                                label: const Text(
+                                  'Akin',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                                style: TextButton.styleFrom(
+                                  backgroundColor:
+                                      Colors.black.withValues(alpha: 0.35),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: AppSpacing.md,
+                                    vertical: AppSpacing.sm,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(
+                                      AppRadius.button,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.only(
                           right: AppSpacing.sm,
                         ),
                         child: TextButton.icon(
@@ -171,25 +273,23 @@ class _GroupesScreenState extends State<GroupesScreen> {
                             Icons.search_rounded,
                             color: AppColors.primary,
                           ),
-                          suffixIcon:
-                              _rechercheController.text.isNotEmpty
-                                  ? IconButton(
-                                      onPressed: () {
-                                        _rechercheController.clear();
-                                        setState(() {});
-                                      },
-                                      icon: const Icon(
-                                        Icons.clear_rounded,
-                                      ),
-                                      tooltip: 'Effacer',
-                                    )
-                                  : null,
+                          suffixIcon: _rechercheController.text.isNotEmpty
+                              ? IconButton(
+                                  onPressed: () {
+                                    _rechercheController.clear();
+                                    setState(() {});
+                                  },
+                                  icon: const Icon(
+                                    Icons.clear_rounded,
+                                  ),
+                                  tooltip: 'Effacer',
+                                )
+                              : null,
                           filled: true,
                           fillColor: Colors.white.withValues(
                             alpha: 0.95,
                           ),
-                          contentPadding:
-                              const EdgeInsets.symmetric(
+                          contentPadding: const EdgeInsets.symmetric(
                             horizontal: AppSpacing.md,
                             vertical: AppSpacing.md,
                           ),
@@ -222,8 +322,7 @@ class _GroupesScreenState extends State<GroupesScreen> {
                   SliverToBoxAdapter(
                     child: Consumer<GroupProvider>(
                       builder: (context, provider, _) {
-                        if (provider.isLoading &&
-                            provider.groupes.isEmpty) {
+                        if (provider.isLoading && provider.groupes.isEmpty) {
                           return const Center(
                             child: Padding(
                               padding: EdgeInsets.all(AppSpacing.lg),
@@ -236,15 +335,13 @@ class _GroupesScreenState extends State<GroupesScreen> {
                             provider.groupes.isEmpty) {
                           return ErrorRetryView(
                             message: provider.errorMessage!,
-                            onRetry: () =>
-                                provider.chargerMesGroupes(),
+                            onRetry: () => provider.chargerMesGroupes(),
                           );
                         }
 
                         if (provider.groupes.isEmpty) {
                           return Padding(
-                            padding:
-                                const EdgeInsets.all(AppSpacing.lg),
+                            padding: const EdgeInsets.all(AppSpacing.lg),
                             child: EmptyState(
                               emoji: '👥',
                               titre: 'Aucun groupe pour l\'instant',
@@ -259,8 +356,7 @@ class _GroupesScreenState extends State<GroupesScreen> {
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: AppColors.primary,
                                   foregroundColor: Colors.white,
-                                  padding:
-                                      const EdgeInsets.symmetric(
+                                  padding: const EdgeInsets.symmetric(
                                     horizontal: AppSpacing.lg,
                                     vertical: AppSpacing.md,
                                   ),
@@ -275,8 +371,7 @@ class _GroupesScreenState extends State<GroupesScreen> {
 
                         if (groupesFiltres.isEmpty) {
                           return Padding(
-                            padding:
-                                const EdgeInsets.all(AppSpacing.lg),
+                            padding: const EdgeInsets.all(AppSpacing.lg),
                             child: EmptyState(
                               emoji: '🔍',
                               titre: 'Aucun groupe trouvé',
@@ -290,17 +385,14 @@ class _GroupesScreenState extends State<GroupesScreen> {
                           children: [
                             ListView.separated(
                               shrinkWrap: true,
-                              physics:
-                                  const NeverScrollableScrollPhysics(),
+                              physics: const NeverScrollableScrollPhysics(),
                               padding: EdgeInsets.zero,
                               itemCount: groupesFiltres.length,
-                              separatorBuilder: (_, __) =>
-                                  const SizedBox(
+                              separatorBuilder: (_, __) => const SizedBox(
                                 height: AppSpacing.md,
                               ),
                               itemBuilder: (context, index) {
-                                final groupe =
-                                    groupesFiltres[index];
+                                final groupe = groupesFiltres[index];
 
                                 return GroupCard(
                                   groupe: groupe,
@@ -316,8 +408,7 @@ class _GroupesScreenState extends State<GroupesScreen> {
                             ),
                             const SizedBox(height: AppSpacing.lg),
                             Padding(
-                              padding:
-                                  const EdgeInsets.all(AppSpacing.lg),
+                              padding: const EdgeInsets.all(AppSpacing.lg),
                               child: SizedBox(
                                 width: double.infinity,
                                 child: ElevatedButton.icon(
@@ -327,11 +418,9 @@ class _GroupesScreenState extends State<GroupesScreen> {
                                     'Ajouter / rejoindre un groupe',
                                   ),
                                   style: ElevatedButton.styleFrom(
-                                    backgroundColor:
-                                        AppColors.primary,
+                                    backgroundColor: AppColors.primary,
                                     foregroundColor: Colors.white,
-                                    padding:
-                                        const EdgeInsets.symmetric(
+                                    padding: const EdgeInsets.symmetric(
                                       vertical: AppSpacing.lg,
                                     ),
                                   ),

@@ -55,6 +55,10 @@ class _GroupeChoiceScreenState extends State<GroupeChoiceScreen> {
     }
   }
 
+  void _ouvrirAkin() {
+    Navigator.of(context).pushNamed(AppRoutes.agent);
+  }
+
   Future<void> _ouvrirCreerGroupe(BuildContext context) async {
     final groupeCree = await showModalBottomSheet<bool>(
       context: context,
@@ -111,35 +115,70 @@ class _GroupeChoiceScreenState extends State<GroupeChoiceScreen> {
                 padding: const EdgeInsets.all(AppSpacing.lg),
                 child: Column(
                   children: [
-                    if (widget.depuisGroupesScreen)
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextButton.icon(
-                          onPressed: () => Navigator.of(context).pop(),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        if (widget.depuisGroupesScreen)
+                          TextButton.icon(
+                            onPressed: () => Navigator.of(context).pop(),
+                            icon: const Icon(
+                              Icons.arrow_back_rounded,
+                              color: Colors.white,
+                            ),
+                            label: const Text(
+                              'Retour',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            style: TextButton.styleFrom(
+                              backgroundColor:
+                                  Colors.black.withValues(alpha: 0.25),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: AppSpacing.md,
+                                vertical: AppSpacing.sm,
+                              ),
+                            ),
+                          )
+                        else
+                          const SizedBox(width: 72),
+                        TextButton.icon(
+                          onPressed: _ouvrirAkin,
                           icon: const Icon(
-                            Icons.arrow_back_rounded,
-                            color: Colors.white,
+                            Icons.smart_toy_rounded,
+                            color: AppColors.primary,
+                            size: 19,
                           ),
                           label: const Text(
-                            'Retour',
+                            'Discuter avec Akin',
                             style: TextStyle(
-                              color: Colors.white,
+                              color: AppColors.textPrimary,
                               fontWeight: FontWeight.w600,
                             ),
                           ),
-                          style: IconButton.styleFrom(
+                          style: TextButton.styleFrom(
                             backgroundColor:
-                                Colors.black.withValues(alpha: 0.25),
+                                Colors.white.withValues(alpha: 0.96),
+                            foregroundColor: AppColors.textPrimary,
+                            elevation: 0,
                             padding: const EdgeInsets.symmetric(
                               horizontal: AppSpacing.md,
                               vertical: AppSpacing.sm,
                             ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(
+                                AppRadius.button,
+                              ),
+                              side: const BorderSide(
+                                color: AppColors.divider,
+                              ),
+                            ),
                           ),
                         ),
-                      ),
-
+                      ],
+                    ),
                     const Spacer(),
-
                     Container(
                       width: 100,
                       height: 100,
@@ -169,9 +208,7 @@ class _GroupeChoiceScreenState extends State<GroupeChoiceScreen> {
                         ),
                       ),
                     ),
-
                     const SizedBox(height: AppSpacing.lg),
-
                     Text(
                       'Que souhaitez-vous faire ?',
                       style:
@@ -181,20 +218,15 @@ class _GroupeChoiceScreenState extends State<GroupeChoiceScreen> {
                               ),
                       textAlign: TextAlign.center,
                     ),
-
                     const SizedBox(height: AppSpacing.sm),
-
                     Text(
                       'Créez un groupe pour votre communauté, ou rejoignez-en un avec un code d\'invitation.',
-                      style:
-                          Theme.of(context).textTheme.bodyMedium?.copyWith(
-                                color: Colors.white.withValues(alpha: 0.9),
-                              ),
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            color: Colors.white.withValues(alpha: 0.9),
+                          ),
                       textAlign: TextAlign.center,
                     ),
-
                     const SizedBox(height: AppSpacing.xl),
-
                     Column(
                       children: [
                         SizedBox(
@@ -238,9 +270,7 @@ class _GroupeChoiceScreenState extends State<GroupeChoiceScreen> {
                         ),
                       ],
                     ),
-
                     const Spacer(),
-
                     if (widget.depuisGroupesScreen)
                       TextButton(
                         onPressed: () => Navigator.of(context).pop(),
