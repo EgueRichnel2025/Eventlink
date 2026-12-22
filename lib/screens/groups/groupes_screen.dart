@@ -171,53 +171,6 @@ class _GroupesScreenState extends State<GroupesScreen> {
                       ),
                       Padding(
                         padding: const EdgeInsets.only(
-                          right: AppSpacing.xs,
-                        ),
-                        child: MediaQuery.sizeOf(context).width < 560
-                            ? IconButton(
-                                onPressed: _ouvrirAkin,
-                                tooltip: 'Discuter avec Akin',
-                                icon: const Icon(
-                                  Icons.smart_toy_rounded,
-                                  color: Colors.white,
-                                ),
-                                style: IconButton.styleFrom(
-                                  backgroundColor:
-                                      Colors.black.withValues(alpha: 0.35),
-                                ),
-                              )
-                            : TextButton.icon(
-                                onPressed: _ouvrirAkin,
-                                icon: const Icon(
-                                  Icons.smart_toy_rounded,
-                                  color: Colors.white,
-                                  size: 20,
-                                ),
-                                label: const Text(
-                                  'Akin',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 14,
-                                  ),
-                                ),
-                                style: TextButton.styleFrom(
-                                  backgroundColor:
-                                      Colors.black.withValues(alpha: 0.35),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: AppSpacing.md,
-                                    vertical: AppSpacing.sm,
-                                  ),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(
-                                      AppRadius.button,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.only(
                           right: AppSpacing.sm,
                         ),
                         child: TextButton.icon(
@@ -251,6 +204,81 @@ class _GroupesScreenState extends State<GroupesScreen> {
                         ),
                       ),
                     ],
+                  ),
+
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        AppSpacing.lg,
+                        AppSpacing.md,
+                        AppSpacing.lg,
+                        AppSpacing.xs,
+                      ),
+                      child: Material(
+                        color: Colors.white.withValues(alpha: 0.96),
+                        borderRadius: BorderRadius.circular(AppRadius.card),
+                        child: InkWell(
+                          onTap: _ouvrirAkin,
+                          borderRadius: BorderRadius.circular(AppRadius.card),
+                          child: Padding(
+                            padding: const EdgeInsets.all(AppSpacing.md),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 48,
+                                  height: 48,
+                                  decoration: BoxDecoration(
+                                    color: AppColors.primary.withValues(
+                                      alpha: 0.12,
+                                    ),
+                                    borderRadius: BorderRadius.circular(
+                                      AppRadius.button,
+                                    ),
+                                  ),
+                                  child: const Icon(
+                                    Icons.smart_toy_rounded,
+                                    color: AppColors.primary,
+                                    size: 26,
+                                  ),
+                                ),
+                                const SizedBox(width: AppSpacing.md),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Discuter avec Akin',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .titleMedium
+                                            ?.copyWith(
+                                              color: AppColors.textPrimary,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                      ),
+                                      const SizedBox(height: AppSpacing.xs),
+                                      Text(
+                                        'Trouvez des opportunités adaptées à votre profil.',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall
+                                            ?.copyWith(
+                                              color: AppColors.textSecondary,
+                                            ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const Icon(
+                                  Icons.arrow_forward_rounded,
+                                  color: AppColors.primary,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
 
                   // Barre de recherche
