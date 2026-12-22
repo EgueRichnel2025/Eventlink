@@ -1209,12 +1209,6 @@ class _AkinWelcomeCard extends StatelessWidget {
                       ),
                     ),
                   ),
-                  const Spacer(),
-                  const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CustomPaint(painter: _AkinArrowPainter()),
-                  ),
                 ],
               ),
               const SizedBox(height: 12),
@@ -1333,30 +1327,6 @@ class _AkinSuggestionIconPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _AkinSuggestionIconPainter oldDelegate) =>
       oldDelegate.kind != kind;
-}
-
-class _AkinArrowPainter extends CustomPainter {
-  const _AkinArrowPainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final scale = size.width / 20;
-    canvas.save();
-    canvas.scale(scale, scale);
-    final paint = Paint()
-      ..color = const Color(0xFFFF6B1A)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.7
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-    canvas.drawLine(const Offset(4, 16), const Offset(16, 4), paint);
-    canvas.drawLine(const Offset(8, 4), const Offset(16, 4), paint);
-    canvas.drawLine(const Offset(16, 4), const Offset(16, 12), paint);
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(covariant _AkinArrowPainter oldDelegate) => false;
 }
 
 class _AkinBackdropPainter extends CustomPainter {
