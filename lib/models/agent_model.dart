@@ -1,0 +1,308 @@
+class AgentChatMessage {
+  final String id;
+  final String role;
+  final String content;
+  final DateTime? createdAt;
+  final String? executionId;
+
+  const AgentChatMessage({
+    required this.id,
+    required this.role,
+    required this.content,
+    this.createdAt,
+    this.executionId,
+  });
+
+  bool get isUser => role == 'user';
+
+  factory AgentChatMessage.fromJson(Map<String, dynamic> json) {
+    return AgentChatMessage(
+      id: (json['id'] ?? '').toString(),
+      role: (json['role'] ?? 'assistant').toString(),
+      content: (json['content'] ?? '').toString(),
+      createdAt: DateTime.tryParse((json['created_at'] ?? '').toString()),
+      executionId: json['execution_id']?.toString(),
+    );
+  }
+}
+
+class AgentExecutionStep {
+  final String id;
+  final String title;
+  final String detail;
+  final String? tool;
+  final String status;
+
+  const AgentExecutionStep({
+    required this.id,
+    required this.title,
+    required this.detail,
+    required this.status,
+    this.tool,
+  });
+
+  factory AgentExecutionStep.fromJson(Map<String, dynamic> json) {
+    return AgentExecutionStep(
+      id: (json['id'] ?? '').toString(),
+      title: (json['title'] ?? '').toString(),
+      detail: (json['detail'] ?? '').toString(),
+      tool: json['tool']?.toString(),
+      status: (json['status'] ?? 'pending').toString(),
+    );
+  }
+}
+
+class AgentExecution {
+  final String id;
+  final String status;
+  final String intent;
+  final String planningMode;
+  final DateTime? startedAt;
+  final DateTime? completedAt;
+  final List<AgentExecutionStep> steps;
+  final List<String> toolsUsed;
+  final int resultCount;
+  final List<AgentOpportunityResult> results;
+  final Map<String, dynamic> resultSummary;
+
+  const AgentExecution({
+    required this.id,
+    required this.status,
+    required this.intent,
+    this.planningMode = 'rules',
+    required this.steps,
+    required this.toolsUsed,
+    required this.resultCount,
+    this.results = const [],
+    this.resultSummary = const {},
+    this.startedAt,
+    this.completedAt,
+  });
+
+  factory AgentExecution.fromJson(Map<String, dynamic> json) {
+    final rawSteps = json['steps'];
+    final rawTools = json['tools_used'];
+    final rawResults = json['results'];
+    final rawSummary = json['result_summary'];
+    return AgentExecution(
+      id: (json['id'] ?? '').toString(),
+      status: (json['status'] ?? 'unknown').toString(),
+      intent: (json['intent'] ?? '').toString(),
+      planningMode: (json['planning_mode'] ?? 'rules').toString(),
+      startedAt: DateTime.tryParse((json['started_at'] ?? '').toString()),
+      completedAt: DateTime.tryParse((json['completed_at'] ?? '').toString()),
+      steps: rawSteps is List
+          ? rawSteps
+              .whereType<Map>()
+              .map((item) =>
+                  AgentExecutionStep.fromJson(Map<String, dynamic>.from(item)))
+              .toList()
+          : const [],
+      toolsUsed: rawTools is List
+          ? rawTools.map((item) => item.toString()).toList()
+          : const [],
+      resultCount: (json['result_count'] as num?)?.toInt() ?? 0,
+      results: rawResults is List
+          ? rawResults
+              .whereType<Map>()
+              .map((item) => AgentOpportunityResult.fromJson(
+                  Map<String, dynamic>.from(item)))
+              .toList()
+          : const [],
+      resultSummary: rawSummary is Map<String, dynamic> ? rawSummary : const {},
+    );
+  }
+}
+
+class AgentOpportunityResult {
+  final String title;
+  final String? externalId;
+  final String? agency;
+  final String? publicationUrl;
+  final String? publishedAt;
+  final String? closeDate;
+  final String? opportunityType;
+  final String? targetAudience;
+  final List<String> audienceSegments;
+  final String? studentRelevance;
+  final int? studentRelevanceScore;
+  final String? internationalEligibility;
+  final String? fundingCoverage;
+  final String? confidence;
+  final List<Map<String, dynamic>> evidence;
+  final List<String> applicantTypes;
+  final String? attribution;
+
+  const AgentOpportunityResult({
+    required this.title,
+    required this.audienceSegments,
+    required this.evidence,
+    required this.applicantTypes,
+    this.externalId,
+    this.agency,
+    this.publicationUrl,
+    this.publishedAt,
+    this.closeDate,
+    this.opportunityType,
+    this.targetAudience,
+    this.studentRelevance,
+    this.studentRelevanceScore,
+    this.internationalEligibility,
+    this.fundingCoverage,
+    this.confidence,
+    this.attribution,
+  });
+
+  factory AgentOpportunityResult.fromJson(Map<String, dynamic> json) {
+    List<String> strings(Object? value) => value is List
+        ? value.map((item) => item.toString()).toList()
+        : const <String>[];
+    final rawEvidence = json['evidence'];
+    return AgentOpportunityResult(
+      title: (json['title'] ?? 'Opportunité sans titre').toString(),
+      externalId: json['external_id']?.toString(),
+      agency: json['agency']?.toString(),
+      publicationUrl: json['publication_url']?.toString(),
+      publishedAt: json['published_at']?.toString(),
+      closeDate: json['close_date']?.toString(),
+      opportunityType: json['opportunity_type']?.toString(),
+      targetAudience: json['target_audience']?.toString(),
+      audienceSegments: strings(json['audience_segments']),
+      studentRelevance: json['student_relevance']?.toString(),
+      studentRelevanceScore: (json['student_relevance_score'] as num?)?.toInt(),
+      internationalEligibility:
+          json['international_individual_eligibility']?.toString(),
+      fundingCoverage: json['funding_coverage']?.toString(),
+      confidence: json['confidence']?.toString(),
+      evidence: rawEvidence is List
+          ? rawEvidence
+              .whereType<Map>()
+              .map((item) => Map<String, dynamic>.from(item))
+              .toList()
+          : const [],
+      applicantTypes: strings(json['applicant_types']),
+      attribution: json['attribution']?.toString(),
+    );
+  }
+}
+
+class AgentTurnResponse {
+  final String conversationId;
+  final String userMessage;
+  final String assistantMessage;
+  final String animationState;
+  final AgentExecution execution;
+  final List<AgentOpportunityResult> results;
+  final Map<String, dynamic> resultSummary;
+
+  const AgentTurnResponse({
+    required this.conversationId,
+    required this.userMessage,
+    required this.assistantMessage,
+    required this.animationState,
+    required this.execution,
+    required this.results,
+    required this.resultSummary,
+  });
+
+  factory AgentTurnResponse.fromJson(Map<String, dynamic> json) {
+    final rawResults = json['results'];
+    final rawSummary = json['result_summary'];
+    return AgentTurnResponse(
+      conversationId: (json['conversation_id'] ?? '').toString(),
+      userMessage: (json['user_message'] ?? '').toString(),
+      assistantMessage: (json['assistant_message'] ?? '').toString(),
+      animationState: (json['animation_state'] ?? 'speaking').toString(),
+      execution: AgentExecution.fromJson(
+        Map<String, dynamic>.from(json['execution'] as Map? ?? const {}),
+      ),
+      results: rawResults is List
+          ? rawResults
+              .whereType<Map>()
+              .map((item) => AgentOpportunityResult.fromJson(
+                  Map<String, dynamic>.from(item)))
+              .toList()
+          : const [],
+      resultSummary: rawSummary is Map<String, dynamic> ? rawSummary : const {},
+    );
+  }
+}
+
+class AgentConversationSummary {
+  final String id;
+  final String title;
+  final DateTime? updatedAt;
+  final int messageCount;
+
+  const AgentConversationSummary({
+    required this.id,
+    required this.title,
+    required this.messageCount,
+    this.updatedAt,
+  });
+
+  factory AgentConversationSummary.fromJson(Map<String, dynamic> json) {
+    return AgentConversationSummary(
+      id: (json['id'] ?? '').toString(),
+      title: (json['title'] ?? 'Nouvelle conversation').toString(),
+      updatedAt: DateTime.tryParse((json['updated_at'] ?? '').toString()),
+      messageCount: (json['message_count'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class AgentConversationDetail extends AgentConversationSummary {
+  final List<AgentChatMessage> messages;
+  final List<AgentExecution> executions;
+  final List<AgentOpportunityResult> latestResults;
+
+  const AgentConversationDetail({
+    required super.id,
+    required super.title,
+    required super.messageCount,
+    required this.messages,
+    required this.executions,
+    required this.latestResults,
+    super.updatedAt,
+  });
+
+  factory AgentConversationDetail.fromJson(Map<String, dynamic> json) {
+    final rawMessages = json['messages'];
+    final rawExecutions = json['executions'];
+    final messages = rawMessages is List
+        ? rawMessages
+            .whereType<Map>()
+            .map((item) =>
+                AgentChatMessage.fromJson(Map<String, dynamic>.from(item)))
+            .toList()
+        : <AgentChatMessage>[];
+    final executions = rawExecutions is List
+        ? rawExecutions
+            .whereType<Map>()
+            .map((item) =>
+                AgentExecution.fromJson(Map<String, dynamic>.from(item)))
+            .toList()
+        : <AgentExecution>[];
+    final lastExecution = rawExecutions is List && rawExecutions.isNotEmpty
+        ? Map<String, dynamic>.from(rawExecutions.last as Map)
+        : const <String, dynamic>{};
+    final rawResults = lastExecution['results'];
+    final latestResults = rawResults is List
+        ? rawResults
+            .whereType<Map>()
+            .map((item) => AgentOpportunityResult.fromJson(
+                Map<String, dynamic>.from(item)))
+            .toList()
+        : <AgentOpportunityResult>[];
+
+    return AgentConversationDetail(
+      id: (json['id'] ?? '').toString(),
+      title: (json['title'] ?? 'Nouvelle conversation').toString(),
+      updatedAt: DateTime.tryParse((json['updated_at'] ?? '').toString()),
+      messageCount: (json['message_count'] as num?)?.toInt() ?? messages.length,
+      messages: messages,
+      executions: executions,
+      latestResults: latestResults,
+    );
+  }
+}

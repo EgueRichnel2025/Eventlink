@@ -4,6 +4,8 @@ import '../screens/events/calendar_screen.dart';
 import '../screens/events/create_event_screen.dart';
 import '../screens/events/event_detail_screen.dart';
 import '../screens/events/event_list_screen.dart';
+import '../screens/opportunities/opportunity_list_screen.dart';
+import '../screens/agent/akin_agent_screen.dart';
 import '../screens/groups/group_administrators_screen.dart';
 import '../screens/groups/group_leave_screen.dart';
 import '../screens/groups/group_manage_members_screen.dart';
@@ -65,8 +67,7 @@ class AppRouter {
         );
 
       case AppRoutes.passwordRecoveryCode:
-        final email =
-            settings.arguments as String;
+        final email = settings.arguments as String;
 
         return _page(
           PasswordRecoveryCodeScreen(
@@ -75,8 +76,7 @@ class AppRouter {
         );
 
       case AppRoutes.passwordRecoveryNewPassword:
-        final resetToken =
-            settings.arguments as String;
+        final resetToken = settings.arguments as String;
 
         return _page(
           PasswordRecoveryNewPasswordScreen(
@@ -85,8 +85,7 @@ class AppRouter {
         );
 
       case AppRoutes.groupeChoice:
-        final depuisGroupes =
-            settings.arguments as bool? ?? false;
+        final depuisGroupes = settings.arguments as bool? ?? false;
 
         return _page(
           GroupeChoiceScreen(
@@ -104,9 +103,22 @@ class AppRouter {
           const EventListScreen(),
         );
 
+      case AppRoutes.opportunities:
+        final arguments = settings.arguments;
+        return _page(
+          OpportunityListScreen(
+            navigationArgs:
+                arguments is OpportunityListNavigationArgs ? arguments : null,
+          ),
+        );
+
+      case AppRoutes.agent:
+        return _page(
+          const AkinAgentScreen(),
+        );
+
       case AppRoutes.eventDetail:
-        final eventId =
-            settings.arguments as String;
+        final eventId = settings.arguments as String;
 
         return _page(
           EventDetailScreen(

@@ -11,20 +11,21 @@ class AppRoutes {
 
   static const accountSelection = '/account-selection';
 
-  static const passwordRecoveryEmail =
-      '/password-recovery/email';
+  static const passwordRecoveryEmail = '/password-recovery/email';
 
-  static const passwordRecoveryCode =
-      '/password-recovery/code';
+  static const passwordRecoveryCode = '/password-recovery/code';
 
-  static const passwordRecoveryNewPassword =
-      '/password-recovery/new-password';
+  static const passwordRecoveryNewPassword = '/password-recovery/new-password';
 
   static const groupeChoice = '/groupe-choice';
 
   static const groupesScreen = '/groupes';
 
   static const eventList = '/events';
+
+  static const opportunities = '/opportunities';
+
+  static const agent = '/agent';
 
   static const eventDetail = '/events/detail';
 
@@ -38,14 +39,11 @@ class AppRoutes {
 
   static const groupSettings = '/groupes/settings';
 
-  static const groupManageMembers =
-      '/groupes/membres/gestion';
+  static const groupManageMembers = '/groupes/membres/gestion';
 
-  static const groupAdministrators =
-      '/groupes/membres/administrateurs';
+  static const groupAdministrators = '/groupes/membres/administrateurs';
 
-  static const groupLeave =
-      '/groupes/membres/quitter';
+  static const groupLeave = '/groupes/membres/quitter';
 
   static const calendar = '/calendar';
 }

@@ -1,0 +1,1039 @@
+import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../../config/theme.dart';
+import '../../models/agent_model.dart';
+import '../../models/opportunity_model.dart';
+import '../../services/api_exception.dart';
+import '../../services/opportunity_service.dart';
+
+class OpportunityListNavigationArgs {
+  final String? initialQuery;
+  final List<AgentOpportunityResult> akinResults;
+
+  const OpportunityListNavigationArgs({
+    this.initialQuery,
+    this.akinResults = const [],
+  });
+}
+
+class OpportunityListScreen extends StatefulWidget {
+  final OpportunityListNavigationArgs? navigationArgs;
+
+  const OpportunityListScreen({
+    super.key,
+    this.navigationArgs,
+  });
+
+  @override
+  State<OpportunityListScreen> createState() => _OpportunityListScreenState();
+}
+
+class _OpportunityListScreenState extends State<OpportunityListScreen> {
+  final _searchController = TextEditingController();
+  final _service = OpportunityService();
+
+  final List<OpportunityModel> _items = [];
+  late final List<AgentOpportunityResult> _akinResults;
+  String? _akinPrompt;
+  bool _showAkinResults = false;
+
+  bool _isLoading = false;
+  bool _isLoadingMore = false;
+  bool _hasMore = false;
+  String? _errorMessage;
+  int _nextOffset = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    final arguments = widget.navigationArgs;
+    _akinResults = arguments?.akinResults ?? const [];
+    _akinPrompt = arguments?.initialQuery;
+    _showAkinResults = _akinResults.isNotEmpty;
+
+    if (!_showAkinResults) {
+      final query = _akinPrompt?.trim() ?? '';
+      if (query.isNotEmpty) _searchController.text = query;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    }
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load({bool reset = true}) async {
+    if (_isLoading || _isLoadingMore) return;
+
+    if (reset) {
+      setState(() {
+        _isLoading = true;
+        _errorMessage = null;
+        _showAkinResults = false;
+      });
+    } else {
+      setState(() {
+        _isLoadingMore = true;
+        _errorMessage = null;
+      });
+    }
+
+    try {
+      final page = await _service.lister(
+        recherche: _searchController.text,
+        offset: reset ? 0 : _nextOffset,
+        limit: 20,
+      );
+
+      if (!mounted) return;
+
+      setState(() {
+        if (reset) {
+          _items
+            ..clear()
+            ..addAll(page.items);
+        } else {
+          _items.addAll(page.items);
+        }
+        _nextOffset = _items.length;
+        _hasMore = page.hasMore;
+      });
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _errorMessage = error.message);
+    } on FormatException {
+      if (!mounted) return;
+      setState(() => _errorMessage = 'La réponse du catalogue est invalide.');
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = 'Impossible de charger les opportunités. Réessayez.';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _isLoadingMore = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _openOfficialNotice(OpportunityModel opportunity) async {
+    final rawUrl = opportunity.publicationUrl;
+    if (rawUrl == null) return;
+
+    final uri = Uri.tryParse(rawUrl);
+    if (uri == null || !{'http', 'https'}.contains(uri.scheme)) return;
+
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Impossible d’ouvrir l’annonce officielle.'),
+        ),
+      );
+    }
+  }
+
+  Widget _buildAttributionNotice() {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(
+        AppSpacing.md,
+        AppSpacing.sm,
+        AppSpacing.md,
+        AppSpacing.sm,
+      ),
+      padding: const EdgeInsets.all(AppSpacing.md),
+      decoration: BoxDecoration(
+        color: AppColors.primarySurface,
+        borderRadius: BorderRadius.circular(AppRadius.button),
+        border: Border.all(
+          color: AppColors.primaryLight.withValues(alpha: 0.75),
+        ),
+      ),
+      child: const Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            Icons.info_outline_rounded,
+            color: AppColors.primaryDark,
+            size: 19,
+          ),
+          SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Text(
+              'This product uses the Grants.gov API but is not endorsed or '
+              'certified by the U.S. Department of Health and Human Services.',
+              style: TextStyle(
+                color: AppColors.textPrimary,
+                fontSize: 12,
+                height: 1.4,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSearchField() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.md,
+        AppSpacing.xs,
+        AppSpacing.md,
+        AppSpacing.sm,
+      ),
+      child: TextField(
+        controller: _searchController,
+        textInputAction: TextInputAction.search,
+        onSubmitted: (_) => _load(),
+        decoration: InputDecoration(
+          hintText: 'Rechercher une bourse, une formation, un appel…',
+          prefixIcon: const Icon(Icons.search_rounded),
+          suffixIcon: IconButton(
+            tooltip: 'Lancer la recherche',
+            onPressed: _isLoading ? null : _load,
+            icon: const Icon(Icons.arrow_forward_rounded),
+          ),
+          filled: true,
+          fillColor: AppColors.surfaceMuted,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(AppRadius.button),
+            borderSide: const BorderSide(color: AppColors.divider),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(AppRadius.button),
+            borderSide: const BorderSide(color: AppColors.divider),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(AppRadius.button),
+            borderSide: const BorderSide(
+              color: AppColors.primary,
+              width: 1.4,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEmptyState() {
+    final hasSearch = _searchController.text.trim().isNotEmpty;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpacing.xl),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              hasSearch
+                  ? Icons.search_off_rounded
+                  : Icons.travel_explore_rounded,
+              size: 48,
+              color: AppColors.textSecondary,
+            ),
+            const SizedBox(height: AppSpacing.md),
+            Text(
+              hasSearch
+                  ? 'Aucun résultat pour cette recherche'
+                  : 'Aucune opportunité disponible pour le moment',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: AppColors.textPrimary,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            const Text(
+              'Les annonces sont récupérées depuis Grants.gov. '
+              'Vérifiez toujours les conditions sur la fiche officielle.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: AppColors.textSecondary,
+                height: 1.4,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildErrorState() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpacing.xl),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.cloud_off_rounded,
+              size: 42,
+              color: AppColors.textSecondary,
+            ),
+            const SizedBox(height: AppSpacing.md),
+            Text(
+              _errorMessage ?? 'Le catalogue est indisponible.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: AppColors.textPrimary,
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            OutlinedButton.icon(
+              onPressed: _load,
+              icon: const Icon(Icons.refresh_rounded),
+              label: const Text('Réessayer'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEligibilitySection(OpportunityModel opportunity) {
+    final classification = opportunity.classification;
+    final eligibility = opportunity.eligibilite;
+    final applicantTypes = opportunity.typesCandidats;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(AppSpacing.sm),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceMuted,
+        borderRadius: BorderRadius.circular(AppRadius.button),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Pertinence et éligibilité',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: AppColors.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 7),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              _metadataChip(
+                classification.opportunityTypeLabel,
+                icon: Icons.category_outlined,
+              ),
+              _metadataChip(
+                classification.targetAudienceLabel,
+                icon: Icons.people_alt_outlined,
+              ),
+              _metadataChip(
+                classification.studentRelevanceLabel,
+                icon: Icons.school_outlined,
+              ),
+              if (classification.studentRelevanceScore != null)
+                _metadataChip(
+                  'Indice étudiant indicatif : '
+                  '${classification.studentRelevanceScore}/100',
+                  icon: Icons.insights_outlined,
+                ),
+              _metadataChip(
+                classification.fundingCoverageLabel,
+                icon: Icons.payments_outlined,
+              ),
+              if (opportunity.partageDesCouts == true)
+                _metadataChip(
+                  'Partage des coûts exigé',
+                  icon: Icons.account_balance_wallet_outlined,
+                ),
+            ],
+          ),
+          const SizedBox(height: 9),
+          if (classification.targetAudience == 'INDIVIDUALS' ||
+              classification.targetAudience ==
+                  'INDIVIDUALS_AND_ORGANIZATIONS' ||
+              classification.targetAudience == 'UNRESTRICTED_ENTITY_TYPES')
+            _classificationStatusLine(
+              'Candidats individuels hors États-Unis',
+              classification.individualEligibilityLabel,
+            ),
+          if (classification.targetAudience == 'ORGANIZATIONS' ||
+              classification.targetAudience ==
+                  'INDIVIDUALS_AND_ORGANIZATIONS' ||
+              classification.targetAudience == 'UNRESTRICTED_ENTITY_TYPES') ...[
+            const SizedBox(height: 5),
+            _classificationStatusLine(
+              'Organisations étrangères',
+              classification.organizationEligibilityLabel,
+            ),
+          ],
+          if (classification.foreignComponentsAllowed == true) ...[
+            const SizedBox(height: 5),
+            _classificationStatusLine(
+              'Composantes étrangères',
+              'Certaines composantes peuvent être autorisées. Cela ne rend pas '
+                  'automatiquement une organisation étrangère admissible.',
+            ),
+          ],
+          if (eligibility != null && eligibility.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: const EdgeInsets.only(bottom: AppSpacing.xs),
+              visualDensity: VisualDensity.compact,
+              title: Text(
+                eligibility,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 12,
+                  height: 1.4,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+              subtitle: const Text(
+                'Déplier pour lire les conditions intégrales de la source',
+                style: TextStyle(fontSize: 10),
+              ),
+              children: [
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    eligibility,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      height: 1.45,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          if (applicantTypes.isNotEmpty) ...[
+            const SizedBox(height: 3),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: const EdgeInsets.only(bottom: AppSpacing.xs),
+              visualDensity: VisualDensity.compact,
+              title: Text(
+                'Types de demandeurs indiqués (${applicantTypes.length})',
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.primaryDark,
+                ),
+              ),
+              children: [
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: applicantTypes
+                        .map(
+                          (type) => _metadataChip(
+                            type,
+                            icon: Icons.person_outline_rounded,
+                          ),
+                        )
+                        .toList(growable: false),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          if (classification.evidence.isNotEmpty) ...[
+            const SizedBox(height: 3),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: const EdgeInsets.only(bottom: AppSpacing.xs),
+              visualDensity: VisualDensity.compact,
+              title: Text(
+                'Pourquoi ce classement ? (${classification.evidence.length} indices)',
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.primaryDark,
+                ),
+              ),
+              children: classification.evidence
+                  .map(
+                    (item) => Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(
+                            Icons.check_circle_outline_rounded,
+                            size: 14,
+                            color: AppColors.primaryDark,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              item.explanation,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                height: 1.35,
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                  .toList(growable: false),
+            ),
+          ],
+          const SizedBox(height: 3),
+          Text(
+            'Classement ${classification.classifierVersion} · '
+            '${classification.confidenceLabel}. '
+            'Ces repères reposent sur les champs publiés par la source ; '
+            'ils ne constituent pas une décision d’éligibilité ni une garantie '
+            'de financement. Vérifiez toujours l’annonce officielle.',
+            style: const TextStyle(
+              fontSize: 10,
+              height: 1.35,
+              color: AppColors.textSecondary,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _classificationStatusLine(String label, String value) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Icon(
+          Icons.public_outlined,
+          size: 15,
+          color: AppColors.primaryDark,
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: RichText(
+            text: TextSpan(
+              style: const TextStyle(
+                fontSize: 11,
+                height: 1.35,
+                color: AppColors.textSecondary,
+              ),
+              children: [
+                TextSpan(
+                  text: '$label : ',
+                  style: const TextStyle(
+                    color: AppColors.textPrimary,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                TextSpan(text: value),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildOpportunityCard(OpportunityModel opportunity) {
+    final fundingCategories = opportunity.categoriesFinancement;
+    final awardFloor = opportunity.montantMinimum;
+    final awardCeiling = opportunity.montantMaximum;
+
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpacing.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: AppColors.primarySurface,
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: const Icon(
+                    Icons.workspace_premium_outlined,
+                    color: AppColors.primaryDark,
+                    size: 20,
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        opportunity.titreAffiche,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          height: 1.3,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                      if (opportunity.agency != null) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          opportunity.agency!,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            if (fundingCategories.isNotEmpty) ...[
+              const SizedBox(height: AppSpacing.sm),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: fundingCategories
+                    .take(3)
+                    .map(
+                      (category) => _metadataChip(
+                        category,
+                        icon: Icons.category_outlined,
+                      ),
+                    )
+                    .toList(growable: false),
+              ),
+            ],
+            const SizedBox(height: AppSpacing.md),
+            if (opportunity.dateLimite != null)
+              _detailLine(
+                icon: Icons.event_busy_outlined,
+                label: 'Date limite',
+                value: opportunity.dateLimite!,
+              ),
+            const SizedBox(height: AppSpacing.sm),
+            _buildEligibilitySection(opportunity),
+            if (awardFloor != null || awardCeiling != null) ...[
+              const SizedBox(height: AppSpacing.sm),
+              _detailLine(
+                icon: Icons.payments_outlined,
+                label: 'Montant indicatif',
+                value: [
+                  if (awardFloor != null) 'Min. $awardFloor',
+                  if (awardCeiling != null) 'Max. $awardCeiling',
+                ].join(' · '),
+              ),
+            ],
+            const SizedBox(height: AppSpacing.md),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: opportunity.publicationUrl == null
+                    ? null
+                    : () => _openOfficialNotice(opportunity),
+                icon: const Icon(Icons.open_in_new_rounded, size: 17),
+                label: const Text('Voir l’annonce officielle'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _metadataChip(String label, {required IconData icon}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceMuted,
+        borderRadius: BorderRadius.circular(AppRadius.chip),
+        border: Border.all(color: AppColors.divider),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13, color: AppColors.textSecondary),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontSize: 11,
+                color: AppColors.textSecondary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _detailLine({
+    required IconData icon,
+    required String label,
+    required String value,
+  }) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 17, color: AppColors.primaryDark),
+        const SizedBox(width: 7),
+        Text(
+          '$label : ',
+          style: const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            color: AppColors.textPrimary,
+          ),
+        ),
+        Expanded(
+          child: Text(
+            value,
+            style: const TextStyle(
+              fontSize: 12,
+              color: AppColors.textSecondary,
+              height: 1.35,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  String _agentOpportunityTypeLabel(String? value) => switch (value) {
+        'SCHOLARSHIP' => 'Bourse',
+        'FELLOWSHIP' => 'Fellowship',
+        'INTERNSHIP' => 'Stage',
+        'TRAINING' => 'Formation',
+        'RESEARCH_FUNDING' => 'Financement de recherche',
+        _ => 'Opportunité',
+      };
+
+  String _agentEligibilityLabel(String? value) => switch (value) {
+        'EXPLICITLY_ALLOWED' =>
+          'Les candidats internationaux sont explicitement autorisés.',
+        'EXPLICITLY_RESTRICTED' =>
+          'La source indique une restriction de nationalité ou de résidence.',
+        'CONFLICTING_SIGNALS' =>
+          'La source contient des indications contradictoires.',
+        _ =>
+          'L’éligibilité internationale reste à confirmer auprès de la source.',
+      };
+
+  String _agentFundingLabel(String? value) => switch (value) {
+        'FULLY_FUNDED_EXPLICIT' => 'Financement intégral annoncé',
+        'PARTIAL_FUNDING_EXPLICIT' => 'Financement partiel annoncé',
+        'COST_SHARING_REQUIRED' => 'Cofinancement exigé',
+        'AWARD_AMOUNT_PUBLISHED' => 'Montant de financement publié',
+        'NO_COST_SHARING_REPORTED' => 'Aucun cofinancement signalé',
+        _ => 'Financement non précisé',
+      };
+
+  Future<void> _openAgentNotice(String? rawUrl) async {
+    if (rawUrl == null || rawUrl.trim().isEmpty) return;
+    final uri = Uri.tryParse(rawUrl);
+    if (uri == null || !{'http', 'https'}.contains(uri.scheme)) return;
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Impossible d’ouvrir l’annonce officielle.'),
+        ),
+      );
+    }
+  }
+
+  Widget _buildAkinResultCard(AgentOpportunityResult result) {
+    final typeLabel = _agentOpportunityTypeLabel(result.opportunityType);
+    final evidence = result.evidence
+        .where(
+            (item) => (item['explanation'] ?? '').toString().trim().isNotEmpty)
+        .take(5)
+        .toList(growable: false);
+
+    return Card(
+      margin: EdgeInsets.zero,
+      child: ExpansionTile(
+        tilePadding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: AppSpacing.xs,
+        ),
+        childrenPadding: const EdgeInsets.fromLTRB(
+          AppSpacing.md,
+          0,
+          AppSpacing.md,
+          AppSpacing.md,
+        ),
+        leading: Container(
+          width: 38,
+          height: 38,
+          decoration: BoxDecoration(
+            color: AppColors.primarySurface,
+            borderRadius: BorderRadius.circular(11),
+          ),
+          child: const Icon(
+            Icons.workspace_premium_outlined,
+            color: AppColors.primaryDark,
+            size: 20,
+          ),
+        ),
+        title: Text(
+          result.title,
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            color: AppColors.textPrimary,
+            fontSize: 14,
+            height: 1.3,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        subtitle: Padding(
+          padding: const EdgeInsets.only(top: 5),
+          child: Text(
+            [
+              typeLabel,
+              if (result.agency?.isNotEmpty == true) result.agency!,
+            ].join(' · '),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 11,
+              height: 1.35,
+            ),
+          ),
+        ),
+        children: [
+          if (result.closeDate?.isNotEmpty == true)
+            _detailLine(
+              icon: Icons.event_busy_outlined,
+              label: 'Date limite',
+              value: result.closeDate!,
+            ),
+          if (result.targetAudience?.isNotEmpty == true) ...[
+            const SizedBox(height: AppSpacing.sm),
+            _detailLine(
+              icon: Icons.people_outline_rounded,
+              label: 'Public cible',
+              value: result.targetAudience!,
+            ),
+          ],
+          const SizedBox(height: AppSpacing.sm),
+          _detailLine(
+            icon: Icons.public_rounded,
+            label: 'Éligibilité internationale',
+            value: _agentEligibilityLabel(result.internationalEligibility),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          _detailLine(
+            icon: Icons.payments_outlined,
+            label: 'Financement',
+            value: _agentFundingLabel(result.fundingCoverage),
+          ),
+          if (result.studentRelevance?.isNotEmpty == true) ...[
+            const SizedBox(height: AppSpacing.sm),
+            _detailLine(
+              icon: Icons.school_outlined,
+              label: 'Pertinence étudiante',
+              value: result.studentRelevance!,
+            ),
+          ],
+          if (evidence.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.md),
+            const Text(
+              'Éléments vérifiés dans la source',
+              style: TextStyle(
+                color: AppColors.textPrimary,
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            ...evidence.map(
+              (item) => Padding(
+                padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                child: Text(
+                  '• ${item['explanation']}',
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 11,
+                    height: 1.4,
+                  ),
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: AppSpacing.md),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: result.publicationUrl == null
+                  ? null
+                  : () => _openAgentNotice(result.publicationUrl),
+              icon: const Icon(Icons.open_in_new_rounded, size: 17),
+              label: const Text('Consulter l’annonce officielle'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAkinResultsContent() {
+    return ListView.separated(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.md,
+        AppSpacing.md,
+        AppSpacing.md,
+        AppSpacing.xl,
+      ),
+      itemCount: _akinResults.length + 2,
+      separatorBuilder: (_, __) => const SizedBox(height: AppSpacing.md),
+      itemBuilder: (context, index) {
+        if (index == 0) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Résultats trouvés par Akin',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              if (_akinPrompt?.isNotEmpty == true) ...[
+                const SizedBox(height: AppSpacing.xs),
+                Text(
+                  'Recherche : $_akinPrompt',
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                '${_akinResults.length} opportunité(s). Ouvre chaque fiche pour consulter les critères, le financement et la source.',
+                style: const TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 12,
+                  height: 1.45,
+                ),
+              ),
+            ],
+          );
+        }
+        if (index == _akinResults.length + 1) {
+          return OutlinedButton.icon(
+            onPressed: () => _load(),
+            icon: const Icon(Icons.travel_explore_rounded),
+            label: const Text('Explorer tout le catalogue'),
+          );
+        }
+        return _buildAkinResultCard(_akinResults[index - 1]);
+      },
+    );
+  }
+
+  Widget _buildContent() {
+    if (_isLoading && _items.isEmpty) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    if (_errorMessage != null && _items.isEmpty) {
+      return _buildErrorState();
+    }
+
+    if (_items.isEmpty) {
+      return _buildEmptyState();
+    }
+
+    return RefreshIndicator(
+      onRefresh: () => _load(),
+      child: ListView.separated(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.md,
+          AppSpacing.sm,
+          AppSpacing.md,
+          AppSpacing.xl,
+        ),
+        itemCount: _items.length + (_hasMore ? 1 : 0),
+        separatorBuilder: (_, __) => const SizedBox(height: AppSpacing.md),
+        itemBuilder: (context, index) {
+          if (index == _items.length) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+                child: OutlinedButton.icon(
+                  onPressed: _isLoadingMore ? null : () => _load(reset: false),
+                  icon: _isLoadingMore
+                      ? const SizedBox(
+                          width: 15,
+                          height: 15,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.expand_more_rounded),
+                  label: Text(
+                    _isLoadingMore ? 'Chargement…' : 'Afficher plus',
+                  ),
+                ),
+              ),
+            );
+          }
+          return _buildOpportunityCard(_items[index]);
+        },
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text(
+          'Opportunités',
+          style: TextStyle(fontWeight: FontWeight.w700),
+        ),
+        actions: [
+          IconButton(
+            tooltip: 'Actualiser',
+            onPressed: _isLoading ? null : _load,
+            icon: const Icon(Icons.refresh_rounded),
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          _buildAttributionNotice(),
+          _buildSearchField(),
+          Expanded(
+            child:
+                _showAkinResults ? _buildAkinResultsContent() : _buildContent(),
+          ),
+        ],
+      ),
+    );
+  }
+}

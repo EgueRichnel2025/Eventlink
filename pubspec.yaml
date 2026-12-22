@@ -4,7 +4,7 @@ publish_to: "none"
 version: 1.0.0+1
 
 environment:
-  sdk: ">=3.3.0 <4.0.0"
+  sdk: ">=3.13.0 <4.0.0"
 
 dependencies:
   flutter:
@@ -19,6 +19,7 @@ dependencies:
 
   # Réseau
   http: ^1.2.2
+  html: ^0.15.7
   crypto: ^3.0.7
   path_provider: ^2.1.6
 
@@ -53,6 +54,7 @@ flutter:
     - assets/images/avatars/
     - assets/images/backgrounds/
     - assets/images/onboarding/
+    - assets/agent/akin/akin_chat_avatar.webp
 
 flutter_launcher_icons:
   android: true
