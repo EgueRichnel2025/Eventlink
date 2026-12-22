@@ -36,3 +36,6 @@ backend/check_users.py
 backend/find_event.py
 backend/test_fcm.py
 backend/test_user_b.py
+
+# Local diagnostic output
+*.log
