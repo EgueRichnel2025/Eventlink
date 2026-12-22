@@ -1,0 +1,166 @@
+# Akin — moteur de conversation et d’exécution (v1)
+
+## Objectif
+
+Donner à l’espace Agent d’EventLink une première boucle d’exécution réelle :
+
+1. recevoir une instruction utilisateur ;
+2. détecter l’intention et les critères ;
+3. appeler un outil interne ;
+4. filtrer les résultats à partir des informations publiées ;
+5. retourner un compte rendu, les étapes exécutées et les références sources ;
+6. conserver la conversation dans MongoDB.
+
+La planification utilise les règles locales par défaut (`AKIN_LLM_PROVIDER=none`). Un fournisseur Gemini peut être activé explicitement pour interpréter les demandes en filtres structurés ; il ne déclenche jamais directement d’action et ne rédige pas les annonces. L’exécution des outils, la lecture du catalogue et les contrôles d’éligibilité restent déterministes et sourcés. L’adaptateur est isolé dans `app/services/llm_provider.py`, séparément des outils et des contrats API.
+
+## Architecture
+
+```text
+Flutter — AkinAgentScreen
+        |
+        | JWT EventLink
+        v
+POST /agent/messages
+        |
+        v
+agent_routes.py
+        |
+        +---- MongoDB: agent_conversations
+        |
+        v
+agent_service.execute_instruction()
+        |
+        +---- plan_instruction()
+        |
+        +---- opportunity_catalog.list
+        |
+        +---- opportunity_catalog.filter
+        |
+        v
+Opportunity Agent — GET /api/v1/opportunities
+        |
+        v
+Grants.gov cache + classification + evidence
+```
+
+## Planification et confidentialité
+
+Sans clé Gemini, Akin utilise le planificateur local. Pour activer Gemini, configure le fournisseur dans le fichier privé `~/.config/eventlink/backend.env` et stocke la clé séparément dans `~/.config/eventlink/gemini-api.key` (permissions 600). Le script `backend/scripts/configure_akin_gemini.py` effectue cette configuration avec une saisie masquée. Vérifie les conditions d’utilisation et de conservation des données du fournisseur avant d’y envoyer des messages.
+
+Le modèle ne reçoit pas de droit d’exécuter des outils : sa sortie est validée et réduite à une liste de filtres autorisés. Les appels au catalogue et les règles d’éligibilité restent gérés par le backend.
+
+## Routes disponibles
+
+- `GET /agent/conversations?limit=20` : conversations de l’utilisateur courant.
+- `GET /agent/conversations/{conversation_id}` : messages et exécutions d’une conversation appartenant à l’utilisateur courant.
+- `POST /agent/messages` : exécute une instruction et la rattache à une conversation nouvelle ou existante.
+
+Toutes les routes exigent un JWT d’accès EventLink. Les recherches et lectures MongoDB incluent systématiquement `user_id` afin qu’un utilisateur ne puisse pas consulter la conversation d’un autre.
+
+### Exemple de requête
+
+```json
+{
+  "message": "Trouve les bourses pour les étudiants",
+  "conversation_id": null
+}
+```
+
+La réponse contient :
+- l’identifiant de conversation ;
+- le message d’Akin ;
+- l’état d’animation à afficher ;
+- l’intention retenue ;
+- la liste des étapes d’exécution ;
+- les outils utilisés ;
+- les résultats sourcés et leurs éléments d’éligibilité ;
+- un résumé des filtres appliqués.
+
+## Outils v1
+
+### `opportunity_catalog.list`
+
+Lit jusqu’à 50 annonces depuis le service interne Opportunity Agent.
+
+### `opportunity_catalog.filter`
+
+Applique les filtres détectés :
+- catégorie de programme (bourse, fellowship, stage, formation) ;
+- public individuel ou organisationnel ;
+- éligibilité internationale explicitement autorisée ;
+- mots-clés présents dans les champs de la source ;
+- disponibilité d’informations de financement publiées.
+
+Un statut international `NOT_STATED` ne devient jamais une autorisation. Seule la valeur du classificateur `EXPLICITLY_ALLOWED` est retenue par le filtre international. Les valeurs `EXPLICITLY_RESTRICTED`, `CONFLICTING_SIGNALS` et `NOT_STATED` ne sont pas considérées comme une preuve d’ouverture.
+
+Les programmes dont le candidat est une université ou une organisation ne sont pas requalifiés en bourses directement accessibles à un étudiant. La cible et les éléments de preuve sont restitués à l’interface.
+
+## Persistance
+
+La collection MongoDB `agent_conversations` conserve :
+- `user_id` propriétaire ;
+- titre, dates de création et de mise à jour ;
+- les 100 derniers messages ;
+- les 50 dernières traces d’exécution, avec les résultats et les résumés.
+
+Un index composé `(user_id, updated_at)` est créé au démarrage.
+
+## Interface Flutter
+
+- `lib/models/agent_model.dart` : contrats de conversation, exécution et résultat.
+- `lib/services/agent_service.dart` : client API authentifié.
+- `lib/screens/agent/akin_agent_screen.dart` : personnage 3D, conversation, étapes et espace résultats.
+
+Les états 3D sont liés au cycle de la requête :
+- réception : `Akin_Listening` ;
+- requête en cours : `Akin_Thinking` ;
+- réponse : `Akin_Speaking` ;
+- résultats obtenus : `Akin_Success` ;
+- attente : `Akin_Idle`.
+
+## Limites connues de la v1
+
+- La planification d’instruction utilise des règles et synonymes français/anglais ; elle ne remplace pas un LLM.
+- Le seul domaine métier branché est, pour l’instant, le catalogue d’opportunités.
+- Les étapes d’exécution sont renvoyées dans la réponse ; il n’y a pas encore de flux SSE/WebSocket d’événements temps réel.
+- La saisie est textuelle. La voix, la transcription et la synchronisation phonème-visème ne sont pas encore branchées.
+- Les actions externes (envoyer une candidature, modifier un compte, etc.) ne sont pas disponibles et devront exiger une confirmation explicite.
+
+## Tests
+
+- `backend/tests/test_agent_service.py` : planification, filtres, refus de déduire l’éligibilité internationale et résultats sourcés.
+- `backend/tests/test_agent_routes.py` : authentification, persistance et isolation des conversations.
+- `test/agent_model_test.dart` : décodage des réponses et restauration d’une conversation.
+
+
+## Couche de raisonnement configurable (Akin)
+
+Le backend EventLink possède maintenant un adaptateur de planification Gemini facultatif (`app/services/llm_provider.py`). Le modèle sert uniquement à interpréter le langage naturel et à produire un plan JSON borné. Il ne reçoit jamais l'autorisation d'exécuter directement du code ou d'appeler des outils arbitraires. Le plan est validé par une liste blanche, puis transmis aux outils déterministes existants (catalogue, filtres et preuves).
+
+Configuration conservée sur le disque interne dans `~/.config/eventlink/backend.env` (permissions `600`) :
+
+```dotenv
+AKIN_LLM_PROVIDER=gemini
+AKIN_LLM_MODEL=gemini-3.5-flash-lite
+GEMINI_API_KEY_FILE=~/.config/eventlink/gemini-api.key
+AKIN_LLM_TIMEOUT_SECONDS=20
+```
+
+Sans ces paramètres, `AKIN_LLM_PROVIDER=none` conserve le planificateur par règles existant. Aucun appel à un fournisseur externe n'est effectué dans ce mode. Une demande réellement ambiguë peut être renvoyée à l'utilisateur pour clarification avant tout appel d'outil. Les clés restent exclusivement côté backend et ne doivent jamais être exposées à Flutter.
+
+
+### Choix du modèle et précautions de coût
+
+Le modèle préparé par défaut est `gemini-3.5-flash-lite`, présenté dans la documentation Google comme un modèle économique destiné notamment aux tâches agentiques légères. La page tarifaire indique actuellement un tarif Free Tier de 0 USD pour les jetons d'entrée et de sortie. L'accès gratuit reste toutefois soumis à l'éligibilité du projet et à ses quotas propres : il faut vérifier l'état Free Tier dans AI Studio avant d'activer le fournisseur. Ne pas activer la facturation pour ce projet sans décision explicite.
+
+Attention à la confidentialité : Google indique que les données traitées sur le niveau gratuit peuvent être utilisées pour améliorer ses produits. Ne pas envoyer de données personnelles, confidentielles ou sensibles dans les prompts tant que le projet reste sur ce niveau.
+
+### Installation locale de la clé sans l'exposer
+
+Après avoir créé une clé dans [Google AI Studio](https://aistudio.google.com/apikey) et vérifié que le projet est éligible au Free Tier sans facturation activée, exécuter depuis le dossier du dépôt :
+
+```bash
+python3 backend/scripts/configure_akin_gemini.py
+```
+
+Le script demande une confirmation, saisit la clé sans l'afficher et la stocke dans `~/.config/eventlink/gemini-api.key` avec les permissions `600`. La configuration est conservée dans `~/.config/eventlink/backend.env`, également protégée. Le backend refuse de charger une clé depuis un fichier dont les permissions sont trop ouvertes. Ne jamais coller la clé dans le chat, dans Flutter ou dans un fichier suivi par Git. Redémarrer ensuite l'API avec `bash backend/scripts/run_local_api.sh`. Le fichier `backend/.env` sur le disque externe ne contient plus de secrets.

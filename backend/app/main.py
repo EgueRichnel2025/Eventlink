@@ -15,7 +15,14 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config.settings import settings
 from app.database.mongodb import close_mongo_connection, connect_to_mongo
-from app.routes import auth_routes, event_routes, groupe_routes, notification_routes
+from app.routes import (
+    auth_routes,
+    agent_routes,
+    event_routes,
+    groupe_routes,
+    notification_routes,
+    opportunity_routes,
+)
 from app.services.notification_service import init_firebase
 
 logging.basicConfig(level=logging.INFO)
@@ -78,9 +85,11 @@ app.mount(
 
 
 app.include_router(auth_routes.router)
+app.include_router(agent_routes.router)
 app.include_router(groupe_routes.router)
 app.include_router(event_routes.router)
 app.include_router(notification_routes.router)
+app.include_router(opportunity_routes.router)
 
 
 @app.get("/", tags=["Santé"])

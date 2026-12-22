@@ -144,3 +144,6 @@ async def _ensure_indexes(
         "expires_at",
         expireAfterSeconds=0,
     )
+    await db.agent_conversations.create_index(
+        [("user_id", 1), ("updated_at", -1)]
+    )

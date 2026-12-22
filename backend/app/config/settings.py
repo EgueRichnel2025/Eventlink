@@ -6,11 +6,32 @@ lues ici, jamais codées en dur ailleurs dans le projet.
 """
 
 import os
+from pathlib import Path
 from functools import lru_cache
 
 from dotenv import load_dotenv
 
 load_dotenv()
+
+
+def _load_gemini_api_key() -> str:
+    """Read Gemini credentials from the environment or a private local key file."""
+    direct_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if direct_key:
+        return direct_key
+
+    key_path = Path(
+        os.getenv(
+            "GEMINI_API_KEY_FILE",
+            "~/.config/eventlink/gemini-api.key",
+        )
+    ).expanduser()
+    try:
+        if key_path.stat().st_mode & 0o077:
+            return ""
+        return key_path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
 
 
 class Settings:
@@ -60,6 +81,23 @@ class Settings:
     )
     SUPABASE_STORAGE_TIMEOUT_SECONDS: float = float(
         os.getenv("SUPABASE_STORAGE_TIMEOUT_SECONDS", "30")
+    )
+
+    # Opportunity Agent (internal server-to-server proxy)
+    OPPORTUNITY_AGENT_BASE_URL: str = os.getenv(
+        "OPPORTUNITY_AGENT_BASE_URL",
+        "http://127.0.0.1:8100",
+    ).rstrip("/")
+    OPPORTUNITY_AGENT_TIMEOUT_SECONDS: float = float(
+        os.getenv("OPPORTUNITY_AGENT_TIMEOUT_SECONDS", "8")
+    )
+
+    # Akin reasoning provider (disabled by default; no key or paid API required)
+    AKIN_LLM_PROVIDER: str = os.getenv("AKIN_LLM_PROVIDER", "none").strip().lower()
+    AKIN_LLM_MODEL: str = os.getenv("AKIN_LLM_MODEL", "gemini-3.5-flash-lite").strip()
+    GEMINI_API_KEY: str = _load_gemini_api_key()
+    AKIN_LLM_TIMEOUT_SECONDS: float = float(
+        os.getenv("AKIN_LLM_TIMEOUT_SECONDS", "20")
     )
 
     # Firebase Cloud Messaging (optionnel)

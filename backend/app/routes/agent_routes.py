@@ -1,0 +1,198 @@
+"""Authenticated conversation and execution routes for Akin."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any
+from uuid import uuid4
+
+from bson import ObjectId
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from motor.motor_asyncio import AsyncIOMotorDatabase
+
+from app.database.mongodb import get_database
+from app.schemas.agent_schemas import (
+    AgentConversationDetailPublic,
+    AgentConversationSummaryPublic,
+    AgentMessagePublic,
+    AgentMessageRequest,
+)
+from app.services.agent_service import execute_instruction
+from app.utils.dependencies import get_current_user_id
+
+router = APIRouter(prefix="/agent", tags=["Agent IA Akin"])
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _to_summary(document: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": str(document["_id"]),
+        "title": document.get("title", "Nouvelle conversation"),
+        "updated_at": document.get("updated_at", _utc_now()),
+        "message_count": len(document.get("messages", [])),
+    }
+
+
+@router.get(
+    "/conversations",
+    response_model=list[AgentConversationSummaryPublic],
+)
+async def lister_conversations(
+    limit: int = Query(default=20, ge=1, le=50),
+    user_id: str = Depends(get_current_user_id),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> list[dict[str, Any]]:
+    cursor = (
+        db.agent_conversations.find({"user_id": user_id})
+        .sort("updated_at", -1)
+        .limit(limit)
+    )
+    documents = await cursor.to_list(length=limit)
+    return [_to_summary(document) for document in documents]
+
+
+@router.get(
+    "/conversations/{conversation_id}",
+    response_model=AgentConversationDetailPublic,
+)
+async def lire_conversation(
+    conversation_id: str,
+    user_id: str = Depends(get_current_user_id),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> dict[str, Any]:
+    if not ObjectId.is_valid(conversation_id):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation introuvable.",
+        )
+
+    document = await db.agent_conversations.find_one(
+        {"_id": ObjectId(conversation_id), "user_id": user_id}
+    )
+    if document is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation introuvable.",
+        )
+
+    return {
+        **_to_summary(document),
+        "messages": document.get("messages", []),
+        "executions": document.get("executions", []),
+    }
+
+
+@router.post(
+    "/messages",
+    response_model=AgentMessagePublic,
+    status_code=status.HTTP_200_OK,
+)
+async def envoyer_message(
+    payload: AgentMessageRequest,
+    user_id: str = Depends(get_current_user_id),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> dict[str, Any]:
+    message = payload.message.strip()
+    if not message:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Le message ne peut pas être vide.",
+        )
+
+    now = _utc_now()
+    collection = db.agent_conversations
+
+    if payload.conversation_id is None:
+        conversation_id = ObjectId()
+        document = {
+            "_id": conversation_id,
+            "user_id": user_id,
+            "title": message[:72],
+            "messages": [],
+            "executions": [],
+            "created_at": now,
+            "updated_at": now,
+        }
+        await collection.insert_one(document)
+    else:
+        if not ObjectId.is_valid(payload.conversation_id):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Conversation introuvable.",
+            )
+        conversation_id = ObjectId(payload.conversation_id)
+        document = await collection.find_one(
+            {"_id": conversation_id, "user_id": user_id}
+        )
+        if document is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Conversation introuvable.",
+            )
+
+    try:
+        execution = await execute_instruction(message)
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+
+    user_message_id = str(uuid4())
+    assistant_message_id = str(uuid4())
+    completed_at = _utc_now()
+    stored_user_message = {
+        "id": user_message_id,
+        "role": "user",
+        "content": message,
+        "created_at": now,
+    }
+    stored_assistant_message = {
+        "id": assistant_message_id,
+        "role": "assistant",
+        "content": execution["assistant_message"],
+        "created_at": completed_at,
+        "execution_id": execution["id"],
+    }
+    stored_execution = {
+        key: value
+        for key, value in execution.items()
+        if key not in {"assistant_message", "animation_state"}
+    }
+
+    await collection.update_one(
+        {"_id": conversation_id, "user_id": user_id},
+        {
+            "$push": {
+                "messages": {
+                    "$each": [stored_user_message, stored_assistant_message],
+                    "$slice": -100,
+                },
+                "executions": {
+                    "$each": [stored_execution],
+                    "$slice": -50,
+                },
+            },
+            "$set": {"updated_at": completed_at},
+        },
+    )
+
+    return {
+        "conversation_id": str(conversation_id),
+        "user_message": message,
+        "assistant_message": execution["assistant_message"],
+        "animation_state": execution["animation_state"],
+        "execution": {
+            key: value
+            for key, value in execution.items()
+            if key not in {"assistant_message", "animation_state", "results", "result_summary"}
+        },
+        "results": execution["results"],
+        "result_summary": execution["result_summary"],
+    }
+
+
+__all__ = ["router"]

@@ -1,0 +1,172 @@
+"""Tests for Akin's optional Gemini planning adapter."""
+
+import pytest
+
+from app.config.settings import _load_gemini_api_key, settings
+from app.services import llm_provider
+
+
+@pytest.mark.asyncio
+async def test_planner_returns_none_when_disabled(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "AKIN_LLM_PROVIDER", "none")
+    assert await llm_provider.plan_with_gemini("Trouve des bourses") is None
+
+
+def test_validate_plan_only_keeps_allowlisted_categories() -> None:
+    plan = llm_provider._validate_plan({
+        "categories": ["SCHOLARSHIP", "DELETE_DATABASE", "INTERNSHIP"],
+        "international_only": True,
+        "student_only": True,
+        "compare": False,
+        "funding_request": True,
+        "query_terms": ["Intelligence artificielle", "étudiants", "!!!"],
+        "clarifying_question": "",
+    })
+
+    assert plan["categories"] == ["SCHOLARSHIP", "INTERNSHIP"]
+    assert plan["international_only"] is True
+    assert plan["student_only"] is True
+    assert plan["query_terms"] == ["intelligence", "artificielle", "etudiants"]
+    assert plan["planning_mode"] == "gemini"
+
+
+@pytest.mark.asyncio
+async def test_gemini_planner_sends_bounded_structured_request(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "AKIN_LLM_PROVIDER", "gemini")
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr(settings, "AKIN_LLM_MODEL", "test-model")
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "candidates": [{
+                    "content": {"parts": [{"text": (
+                        '{"categories":["SCHOLARSHIP"],'
+                        '"international_only":true,"student_only":true,'
+                        '"compare":false,"funding_request":true,'
+                        '"query_terms":["intelligence artificielle"],'
+                        '"clarifying_question":""}'
+                    )}]}
+                }]
+            }
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            self.options = kwargs
+            self.request = None
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def post(self, url, *, headers, json):
+            self.request = {"url": url, "headers": headers, "json": json}
+            assert url.endswith("/models/test-model:generateContent")
+            assert headers["x-goog-api-key"] == "test-key"
+            assert json["generationConfig"]["maxOutputTokens"] == 512
+            assert json["generationConfig"]["responseMimeType"] == "application/json"
+            return FakeResponse()
+
+    monkeypatch.setattr(llm_provider.httpx, "AsyncClient", FakeClient)
+
+    plan = await llm_provider.plan_with_gemini(
+        "Trouve des bourses en intelligence artificielle accessibles aux étudiants béninois"
+    )
+
+    assert plan is not None
+    assert plan["categories"] == ["SCHOLARSHIP"]
+    assert plan["international_only"] is True
+    assert plan["planning_mode"] == "gemini"
+
+
+@pytest.mark.asyncio
+async def test_gemini_provider_requires_key_and_model(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "AKIN_LLM_PROVIDER", "gemini")
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "")
+    monkeypatch.setattr(settings, "AKIN_LLM_MODEL", "")
+
+    with pytest.raises(RuntimeError, match="GEMINI_API_KEY"):
+        await llm_provider.plan_with_gemini("Bonjour Akin")
+
+
+def test_gemini_key_loads_only_from_private_local_file(tmp_path, monkeypatch) -> None:
+    key_file = tmp_path / "gemini-api.key"
+    key_file.write_text("private-test-key", encoding="utf-8")
+    key_file.chmod(0o600)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY_FILE", str(key_file))
+
+    assert _load_gemini_api_key() == "private-test-key"
+
+
+def test_gemini_key_rejects_world_readable_file(tmp_path, monkeypatch) -> None:
+    key_file = tmp_path / "gemini-api.key"
+    key_file.write_text("private-test-key", encoding="utf-8")
+    key_file.chmod(0o644)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY_FILE", str(key_file))
+
+    assert _load_gemini_api_key() == ""
+
+
+@pytest.mark.asyncio
+async def test_gemini_planner_retries_one_transient_server_error(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "AKIN_LLM_PROVIDER", "gemini")
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr(settings, "AKIN_LLM_MODEL", "test-model")
+
+    class FakeResponse:
+        def __init__(self, status_code: int, body: dict | None = None):
+            self.status_code = status_code
+            self.body = body or {}
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                import httpx
+                request = httpx.Request("POST", "https://example.test")
+                response = httpx.Response(self.status_code, request=request)
+                raise httpx.HTTPStatusError("temporary failure", request=request, response=response)
+
+        def json(self):
+            return self.body
+
+    structured = {
+        "categories": ["SCHOLARSHIP"],
+        "international_only": True,
+        "student_only": True,
+        "compare": False,
+        "funding_request": False,
+        "query_terms": ["IA"],
+        "clarifying_question": "",
+    }
+    ok_body = {"candidates": [{"content": {"parts": [{"text": __import__("json").dumps(structured)}]}}]}
+
+    class FakeClient:
+        calls = 0
+        def __init__(self, **kwargs):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            return None
+        async def post(self, *args, **kwargs):
+            self.__class__.calls += 1
+            if self.__class__.calls == 1:
+                return FakeResponse(503)
+            return FakeResponse(200, ok_body)
+
+    monkeypatch.setattr(llm_provider.httpx, "AsyncClient", FakeClient)
+    monkeypatch.setattr(llm_provider.asyncio, "sleep", lambda _: _instant_sleep())
+
+    plan = await llm_provider.plan_with_gemini("Trouve des bourses internationales")
+    assert FakeClient.calls == 2
+    assert plan["planning_mode"] == "gemini"
+
+
+async def _instant_sleep() -> None:
+    return None

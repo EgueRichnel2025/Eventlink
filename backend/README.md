@@ -16,16 +16,43 @@ API du backend d'EventLink : centraliser les liens et opportunités partagés au
 python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env   # puis renseigner MONGODB_URI, JWT_SECRET_KEY, etc.
+mkdir -p ~/.config/eventlink
+chmod 700 ~/.config/eventlink
+cp .env.example ~/.config/eventlink/backend.env
+chmod 600 ~/.config/eventlink/backend.env
+# renseigner MONGODB_URI, JWT_SECRET_KEY, etc. dans ce fichier privé
 ```
 
 ## Lancement
 
 ```bash
-uvicorn app.main:app --reload --port 8000
+bash scripts/run_local_api.sh
 ```
 
 Documentation interactive : http://localhost:8000/docs
+
+## Catalogue d'opportunités publiques
+
+Le mobile EventLink ne contacte pas directement les fournisseurs. Il appelle le proxy
+authentifié `GET /opportunities`, qui utilise la session JWT EventLink puis lit le
+catalogue mis en cache par `eventlink-opportunity-agent`.
+
+Variables de configuration côté backend :
+
+- `OPPORTUNITY_AGENT_BASE_URL` : URL interne de l'API agent (par défaut
+  `http://127.0.0.1:8100` lorsque les deux services tournent sur le même hôte).
+- `OPPORTUNITY_AGENT_TIMEOUT_SECONDS` : délai maximal du proxy (8 s par défaut).
+
+Le service agent doit avoir l'approbation source explicite `REDISTRIBUTE_CONTENT`
+avant que le proxy renvoie des données. Les réponses conservent les métadonnées
+d'éligibilité fournies par la source, le lien vers l'annonce originale et l'avis HHS
+de non-approbation. Chaque fiche inclut également une classification déterministe
+versionnée : type de programme, public visé, indice étudiant indicatif, éligibilité
+internationale séparée pour les personnes et les organisations, modalités de
+financement et explications liées aux champs source. Les données calculées ne sont
+pas persistées et ne remplacent pas l'annonce officielle. L'interface ne déduit
+jamais l'éligibilité d'un pays à partir de la seule présence d'une annonce dans le
+catalogue, ni le financement intégral à partir d'un montant publié.
 
 ## Tests
 
@@ -82,3 +109,6 @@ simplement désactivées (loggées en warning) — jamais de crash.
 ## Routes principales
 
 Voir la documentation interactive `/docs`, ou le détail dans le message de présentation de l'architecture.
+
+
+La configuration locale et les secrets sont conservés sur le disque interne dans `~/.config/eventlink/backend.env` (permissions 600). Le fichier `backend/.env` du dépôt externe ne doit contenir aucun secret. Pour Akin, lance `python3 scripts/configure_akin_gemini.py` après vérification du Free Tier dans Google AI Studio. La clé est enregistrée séparément dans `~/.config/eventlink/gemini-api.key`.
