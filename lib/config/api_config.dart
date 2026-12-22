@@ -1,4 +1,5 @@
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 
 /// Configuration de connexion à l'API EventLink.
 ///
@@ -18,8 +19,8 @@ class ApiConfig {
   static final String baseUrl = _configuredBaseUrl.isNotEmpty
       ? _configuredBaseUrl
       : !kIsWeb && defaultTargetPlatform == TargetPlatform.android
-          ? 'http://192.168.1.67:8000'
-          : 'http://127.0.0.1:8000';
+      ? 'http://192.168.1.67:8000'
+      : 'http://127.0.0.1:8000';
 
   static const Duration timeout = Duration(seconds: 15);
 }
