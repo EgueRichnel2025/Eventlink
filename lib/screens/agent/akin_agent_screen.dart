@@ -571,19 +571,19 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
             .toDouble();
         final suggestions = <_AkinWelcomeSuggestion>[
           _AkinWelcomeSuggestion(
-            icon: Icons.account_balance_outlined,
+            kind: _AkinSuggestionKind.scholarship,
             title: 'Je cherche une bourse',
             detail: 'Financement, études, mobilité',
             prompt: 'Trouve-moi des bourses entièrement financées accessibles aux étudiants béninois.',
           ),
           _AkinWelcomeSuggestion(
-            icon: Icons.work_outline_rounded,
+            kind: _AkinSuggestionKind.internship,
             title: 'Je veux un stage',
             detail: 'Recherche ou expérience professionnelle',
             prompt: 'Je cherche un stage de recherche en intelligence artificielle ou machine learning.',
           ),
           _AkinWelcomeSuggestion(
-            icon: Icons.auto_stories_outlined,
+            kind: _AkinSuggestionKind.training,
             title: 'Je veux me former',
             detail: 'Programmes, bootcamps, cours',
             prompt: 'Montre-moi des formations et bootcamps gratuits en intelligence artificielle.',
@@ -1140,14 +1140,16 @@ class _WelcomeTag extends StatelessWidget {
   }
 }
 
+enum _AkinSuggestionKind { scholarship, internship, training }
+
 class _AkinWelcomeSuggestion {
-  final IconData icon;
+  final _AkinSuggestionKind kind;
   final String title;
   final String detail;
   final String prompt;
 
   const _AkinWelcomeSuggestion({
-    required this.icon,
+    required this.kind,
     required this.title,
     required this.detail,
     required this.prompt,
@@ -1187,24 +1189,31 @@ class _AkinWelcomeCard extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  Container(
-                    width: 35,
-                    height: 35,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFFF0E7),
-                      borderRadius: BorderRadius.circular(11),
-                    ),
-                    child: Icon(
-                      suggestion.icon,
-                      color: const Color(0xFFD87948),
-                      size: 18,
+                  Semantics(
+                    label: switch (suggestion.kind) {
+                      _AkinSuggestionKind.scholarship => 'Bourse',
+                      _AkinSuggestionKind.internship => 'Stage',
+                      _AkinSuggestionKind.training => 'Formation',
+                    },
+                    child: Container(
+                      width: 35,
+                      height: 35,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFF0E7),
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                      alignment: Alignment.center,
+                      child: CustomPaint(
+                        size: const Size(22, 22),
+                        painter: _AkinSuggestionIconPainter(suggestion.kind),
+                      ),
                     ),
                   ),
                   const Spacer(),
-                  const Icon(
-                    Icons.north_east_rounded,
-                    color: AppColors.primary,
-                    size: 17,
+                  const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CustomPaint(painter: _AkinArrowPainter()),
                   ),
                 ],
               ),
@@ -1232,6 +1241,122 @@ class _AkinWelcomeCard extends StatelessWidget {
       ),
     );
   }
+}
+
+class _AkinSuggestionIconPainter extends CustomPainter {
+  final _AkinSuggestionKind kind;
+
+  const _AkinSuggestionIconPainter(this.kind);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final scale = size.width / 24;
+    canvas.save();
+    canvas.scale(scale, scale);
+    final stroke = Paint()
+      ..color = const Color(0xFFD87948)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.75
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    switch (kind) {
+      case _AkinSuggestionKind.scholarship:
+        final roof = Path()
+          ..moveTo(3, 8)
+          ..lineTo(12, 3)
+          ..lineTo(21, 8);
+        canvas.drawPath(roof, stroke);
+        canvas.drawLine(const Offset(3, 9), const Offset(21, 9), stroke);
+        for (final x in const [6.0, 10.0, 14.0, 18.0]) {
+          canvas.drawLine(Offset(x, 10), Offset(x, 17), stroke);
+        }
+        canvas.drawLine(const Offset(3, 18), const Offset(21, 18), stroke);
+        canvas.drawLine(const Offset(2.5, 21), const Offset(21.5, 21), stroke);
+        break;
+      case _AkinSuggestionKind.internship:
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            const Rect.fromLTRB(3.5, 8, 20.5, 20),
+            const Radius.circular(2.2),
+          ),
+          stroke,
+        );
+        final handle = Path()
+          ..moveTo(8.5, 8)
+          ..lineTo(8.5, 5.5)
+          ..quadraticBezierTo(8.5, 4, 10, 4)
+          ..lineTo(14, 4)
+          ..quadraticBezierTo(15.5, 4, 15.5, 5.5)
+          ..lineTo(15.5, 8);
+        canvas.drawPath(handle, stroke);
+        canvas.drawLine(
+          const Offset(3.5, 12.5),
+          const Offset(20.5, 12.5),
+          stroke,
+        );
+        canvas.drawLine(
+          const Offset(10.5, 12.5),
+          const Offset(13.5, 12.5),
+          stroke,
+        );
+        break;
+      case _AkinSuggestionKind.training:
+        final leftPage = Path()
+          ..moveTo(3, 5.5)
+          ..quadraticBezierTo(7.5, 5, 11.5, 8)
+          ..lineTo(11.5, 20)
+          ..quadraticBezierTo(7.5, 17, 3, 17.5)
+          ..close();
+        final rightPage = Path()
+          ..moveTo(21, 5.5)
+          ..quadraticBezierTo(16.5, 5, 12.5, 8)
+          ..lineTo(12.5, 20)
+          ..quadraticBezierTo(16.5, 17, 21, 17.5)
+          ..close();
+        canvas.drawPath(leftPage, stroke);
+        canvas.drawPath(rightPage, stroke);
+        canvas.drawLine(const Offset(12, 8), const Offset(12, 20), stroke);
+        canvas.drawLine(const Offset(5.5, 9.5), const Offset(9, 10.5), stroke);
+        canvas.drawLine(const Offset(5.5, 13), const Offset(9, 14), stroke);
+        canvas.drawLine(
+          const Offset(15, 10.5),
+          const Offset(18.5, 9.5),
+          stroke,
+        );
+        canvas.drawLine(const Offset(15, 14), const Offset(18.5, 13), stroke);
+        break;
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _AkinSuggestionIconPainter oldDelegate) =>
+      oldDelegate.kind != kind;
+}
+
+class _AkinArrowPainter extends CustomPainter {
+  const _AkinArrowPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final scale = size.width / 20;
+    canvas.save();
+    canvas.scale(scale, scale);
+    final paint = Paint()
+      ..color = const Color(0xFFFF6B1A)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.7
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    canvas.drawLine(const Offset(4, 16), const Offset(16, 4), paint);
+    canvas.drawLine(const Offset(8, 4), const Offset(16, 4), paint);
+    canvas.drawLine(const Offset(16, 4), const Offset(16, 12), paint);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _AkinArrowPainter oldDelegate) => false;
 }
 
 class _AkinBackdropPainter extends CustomPainter {
