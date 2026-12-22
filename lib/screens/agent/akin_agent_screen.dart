@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../config/theme.dart';
 import '../../models/agent_model.dart';
@@ -9,10 +10,7 @@ import '../opportunities/opportunity_list_screen.dart';
 class AkinAgentScreen extends StatefulWidget {
   final bool previewMode;
 
-  const AkinAgentScreen({
-    super.key,
-    this.previewMode = false,
-  });
+  const AkinAgentScreen({super.key, this.previewMode = false});
 
   @override
   State<AkinAgentScreen> createState() => _AkinAgentScreenState();
@@ -154,7 +152,7 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
 
   Widget _buildHistoryPanel({required bool inDrawer}) {
     return Container(
-      color: const Color(0xF5FFF4EC),
+      color: const Color(0xF4FFF5EF),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -236,113 +234,113 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
                     ),
                   )
                 : _conversations.isEmpty
-                    ? Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 20),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.start,
-                          children: [
-                            const SizedBox(height: 24),
-                            Icon(
-                              _historyUnavailable
-                                  ? Icons.cloud_off_outlined
-                                  : Icons.chat_bubble_outline_rounded,
-                              size: 27,
-                              color: AppColors.textSecondary.withValues(
-                                alpha: 0.55,
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            Text(
-                              _historyUnavailable
-                                  ? 'Impossible de charger l’historique pour le moment.'
-                                  : 'Tes conversations apparaîtront ici.',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: AppColors.textSecondary,
-                                fontSize: 11,
-                                height: 1.5,
-                              ),
-                            ),
-                          ],
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.start,
+                      children: [
+                        const SizedBox(height: 24),
+                        Icon(
+                          _historyUnavailable
+                              ? Icons.cloud_off_outlined
+                              : Icons.chat_bubble_outline_rounded,
+                          size: 27,
+                          color: AppColors.textSecondary.withValues(
+                            alpha: 0.55,
+                          ),
                         ),
-                      )
-                    : ListView.builder(
-                        padding: const EdgeInsets.fromLTRB(9, 0, 9, 16),
-                        itemCount: _conversations.length,
-                        itemBuilder: (context, index) {
-                          final conversation = _conversations[index];
-                          final selected = conversation.id == _conversationId;
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: 4),
-                            child: Material(
-                              color: selected
-                                  ? const Color(0xFFFFE9DB)
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(11),
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(11),
-                                onTap: _isSending
-                                    ? null
-                                    : () {
-                                        if (inDrawer) {
-                                          Navigator.of(context).pop();
-                                        }
-                                        _openConversation(conversation.id);
-                                      },
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 11,
+                        const SizedBox(height: 10),
+                        Text(
+                          _historyUnavailable
+                              ? 'Impossible de charger l’historique pour le moment.'
+                              : 'Tes conversations apparaîtront ici.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: AppColors.textSecondary,
+                            fontSize: 11,
+                            height: 1.5,
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                : ListView.builder(
+                    padding: const EdgeInsets.fromLTRB(9, 0, 9, 16),
+                    itemCount: _conversations.length,
+                    itemBuilder: (context, index) {
+                      final conversation = _conversations[index];
+                      final selected = conversation.id == _conversationId;
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Material(
+                          color: selected
+                              ? const Color(0xFFFFE8D9)
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(11),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(11),
+                            onTap: _isSending
+                                ? null
+                                : () {
+                                    if (inDrawer) {
+                                      Navigator.of(context).pop();
+                                    }
+                                    _openConversation(conversation.id);
+                                  },
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 11,
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.chat_bubble_outline_rounded,
+                                    size: 16,
+                                    color: selected
+                                        ? const Color(0xFFAD633D)
+                                        : const Color(0xFFB28A74),
                                   ),
-                                  child: Row(
-                                    children: [
-                                      Icon(
-                                        Icons.chat_bubble_outline_rounded,
-                                        size: 16,
-                                        color: selected
-                                            ? const Color(0xFFAD633D)
-                                            : const Color(0xFFB28A74),
-                                      ),
-                                      const SizedBox(width: 10),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              conversation.title,
-                                              maxLines: 2,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                color: AppColors.textPrimary,
-                                                fontSize: 11,
-                                                height: 1.35,
-                                                fontWeight: selected
-                                                    ? FontWeight.w700
-                                                    : FontWeight.w500,
-                                              ),
-                                            ),
-                                            const SizedBox(height: 4),
-                                            Text(
-                                              _historyDateLabel(
-                                                conversation.updatedAt,
-                                              ),
-                                              style: const TextStyle(
-                                                color: AppColors.textSecondary,
-                                                fontSize: 9,
-                                              ),
-                                            ),
-                                          ],
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          conversation.title,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: AppColors.textPrimary,
+                                            fontSize: 11,
+                                            height: 1.35,
+                                            fontWeight: selected
+                                                ? FontWeight.w700
+                                                : FontWeight.w500,
+                                          ),
                                         ),
-                                      ),
-                                    ],
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          _historyDateLabel(
+                                            conversation.updatedAt,
+                                          ),
+                                          style: const TextStyle(
+                                            color: AppColors.textSecondary,
+                                            fontSize: 9,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
-                                ),
+                                ],
                               ),
                             ),
-                          );
-                        },
-                      ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
           ),
         ],
       ),
@@ -354,12 +352,10 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
       children: [
         Expanded(
           child: _isOpeningConversation
-              ? const Center(
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
+              ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
               : _messages.isEmpty
-                  ? _buildWelcome()
-                  : _buildConversation(),
+              ? _buildWelcome()
+              : _buildConversation(),
         ),
         _buildComposer(),
       ],
@@ -400,22 +396,27 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
           : response.conversationId;
 
       setState(() {
-        _messages.add(_AkinMessage.assistant(
-          content: _assistantSummary(response),
-          prompt: message,
-          response: response,
-        ));
+        _messages.add(
+          _AkinMessage.assistant(
+            content: _assistantSummary(response),
+            prompt: message,
+            response: response,
+          ),
+        );
         _isSending = false;
       });
       _scrollToLatest();
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _messages.add(_AkinMessage.assistant(
-          content: 'Je n’arrive pas à joindre le moteur Akin pour le moment. '
-              'Vérifie ta connexion et réessaie.',
-          prompt: message,
-        ));
+        _messages.add(
+          _AkinMessage.assistant(
+            content:
+                'Je n’arrive pas à joindre le moteur Akin pour le moment. '
+                'Vérifie ta connexion et réessaie.',
+            prompt: message,
+          ),
+        );
         _isSending = false;
       });
       _scrollToLatest();
@@ -469,17 +470,17 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
       drawer: compact
           ? Drawer(
               width: 300,
-              backgroundColor: const Color(0xFFFFF4EC),
-              child: SafeArea(
-                child: _buildHistoryPanel(inDrawer: true),
-              ),
+              backgroundColor: const Color(0xFFFFF5EF),
+              child: SafeArea(child: _buildHistoryPanel(inDrawer: true)),
             )
           : null,
       appBar: AppBar(
-        backgroundColor: const Color(0xEFFFF8F3),
+        toolbarHeight: 62,
+        backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
-        leadingWidth: compact ? 88 : null,
+        automaticallyImplyLeading: false,
+        leadingWidth: compact ? 92 : 52,
         leading: compact
             ? Builder(
                 builder: (scaffoldContext) => Row(
@@ -488,7 +489,7 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
                     IconButton(
                       tooltip: 'Retour',
                       padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints.tightFor(width: 42),
+                      constraints: const BoxConstraints.tightFor(width: 44),
                       onPressed: Navigator.of(context).canPop()
                           ? () => Navigator.of(context).pop()
                           : null,
@@ -497,7 +498,7 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
                     IconButton(
                       tooltip: 'Historique',
                       padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints.tightFor(width: 42),
+                      constraints: const BoxConstraints.tightFor(width: 44),
                       onPressed: () =>
                           Scaffold.of(scaffoldContext).openDrawer(),
                       icon: const Icon(Icons.menu_rounded, size: 21),
@@ -505,33 +506,24 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
                   ],
                 ),
               )
-            : null,
-        titleSpacing: AppSpacing.md,
-        title: Row(
-          children: [
-            const Icon(
-              Icons.travel_explore_outlined,
-              color: AppColors.primary,
-              size: 21,
-            ),
-            const SizedBox(width: AppSpacing.sm),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Akin',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 17),
-                ),
-                Text(
-                  'EventLink · Opportunités',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        fontSize: 10,
-                      ),
-                ),
-              ],
-            ),
-          ],
+            : IconButton(
+                tooltip: 'Retour',
+                onPressed: Navigator.of(context).canPop()
+                    ? () => Navigator.of(context).pop()
+                    : null,
+                icon: const Icon(Icons.arrow_back_rounded, size: 20),
+              ),
+        titleSpacing: 0,
+        title: const Text(
+          'Akin',
+          style: TextStyle(
+            color: Color(0xFF493A32),
+            fontSize: 18,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.35,
+          ),
         ),
+        actions: const [],
       ),
       body: Stack(
         fit: StackFit.expand,
@@ -539,11 +531,10 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
           Image.asset(
             'assets/images/backgrounds/akin_fullpage_background.jpeg',
             fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) => const CustomPaint(
-              painter: _AkinBackdropPainter(),
-            ),
+            errorBuilder: (_, __, ___) =>
+                const CustomPaint(painter: _AkinBackdropPainter()),
           ),
-          const ColoredBox(color: Color(0x45FFFFFF)),
+          const ColoredBox(color: Color(0x10FFFFFF)),
           SafeArea(
             child: Padding(
               padding: const EdgeInsets.only(top: kToolbarHeight),
@@ -552,13 +543,13 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
                   : Row(
                       children: [
                         SizedBox(
-                          width: 270,
+                          width: 264,
                           child: _buildHistoryPanel(inDrawer: false),
                         ),
                         const VerticalDivider(
                           width: 1,
                           thickness: 1,
-                          color: Color(0xFFEEDCD0),
+                          color: Color(0x66EBCDB9),
                         ),
                         Expanded(child: _buildChatWorkspace()),
                       ],
@@ -574,242 +565,166 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = constraints.maxWidth < 600;
-        final horizontalPadding = compact ? 18.0 : 32.0;
+        final horizontalPadding = compact ? 18.0 : 34.0;
+        final contentWidth = (constraints.maxWidth - horizontalPadding * 2)
+            .clamp(0.0, 880.0)
+            .toDouble();
         final suggestions = <_AkinWelcomeSuggestion>[
           _AkinWelcomeSuggestion(
             icon: Icons.account_balance_outlined,
-            title: 'Financer mes études',
-            detail: 'Bourses et programmes financés',
-            prompt: 'Trouve des bourses en intelligence artificielle',
+            title: 'Je cherche une bourse',
+            detail: 'Financement, études, mobilité',
+            prompt: 'Trouve-moi des bourses entièrement financées accessibles aux étudiants béninois.',
           ),
           _AkinWelcomeSuggestion(
             icon: Icons.work_outline_rounded,
-            title: 'Trouver un stage',
-            detail: 'Stages et expériences de recherche',
-            prompt: 'Je cherche un stage de recherche en IA',
+            title: 'Je veux un stage',
+            detail: 'Recherche ou expérience professionnelle',
+            prompt: 'Je cherche un stage de recherche en intelligence artificielle ou machine learning.',
           ),
           _AkinWelcomeSuggestion(
             icon: Icons.auto_stories_outlined,
-            title: 'Développer mes compétences',
-            detail: 'Formations et certifications gratuites',
-            prompt: 'Quelles formations gratuites sont disponibles ?',
+            title: 'Je veux me former',
+            detail: 'Programmes, bootcamps, cours',
+            prompt: 'Montre-moi des formations et bootcamps gratuits en intelligence artificielle.',
           ),
         ];
 
         return SingleChildScrollView(
           padding: EdgeInsets.fromLTRB(
             horizontalPadding,
-            compact ? 22 : 30,
+            compact ? 22 : 32,
             horizontalPadding,
-            26,
+            28,
           ),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 850),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SizedBox(height: compact ? 8 : 12),
-                  Container(
-                    width: double.infinity,
-                    clipBehavior: Clip.antiAlias,
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [
-                          Color(0xFFFFF3EA),
-                          Color(0xFFFFFCF9),
-                          Color(0xFFFFF7F1),
-                        ],
-                        stops: [0, 0.58, 1],
-                      ),
-                      borderRadius: BorderRadius.circular(26),
-                      border: Border.all(
-                        color: AppColors.primaryLight.withValues(alpha: 0.48),
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: AppColors.primaryDark.withValues(alpha: 0.07),
-                          blurRadius: 28,
-                          offset: const Offset(0, 12),
-                        ),
-                      ],
+          child: SizedBox(
+            width: contentWidth,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
                     ),
-                    child: Stack(
+                    decoration: BoxDecoration(
+                      color: const Color(0xEFFFFAF6),
+                      borderRadius: BorderRadius.circular(30),
+                      border: Border.all(color: const Color(0xFFEBD4C4)),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Padding(
-                          padding: EdgeInsets.all(compact ? 22 : 34),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 11,
-                                  vertical: 7,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withValues(alpha: 0.78),
-                                  borderRadius: BorderRadius.circular(30),
-                                  border: Border.all(
-                                    color: AppColors.primaryLight.withValues(
-                                      alpha: 0.58,
-                                    ),
-                                  ),
-                                ),
-                                child: const Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.search_rounded,
-                                      size: 13,
-                                      color: AppColors.primaryDark,
-                                    ),
-                                    SizedBox(width: 7),
-                                    Text(
-                                      'RECHERCHE D’OPPORTUNITÉS',
-                                      style: TextStyle(
-                                        color: AppColors.primaryDark,
-                                        fontSize: 9,
-                                        fontWeight: FontWeight.w800,
-                                        letterSpacing: 0.9,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(height: 20),
-                              Text(
-                                'Bourses, stages et formations.',
-                                style: TextStyle(
-                                  color: AppColors.textPrimary,
-                                  fontSize: compact ? 27 : 35,
-                                  height: 1.16,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: -0.65,
-                                ),
-                              ),
-                              const SizedBox(height: 14),
-                              ConstrainedBox(
-                                constraints:
-                                    const BoxConstraints(maxWidth: 510),
-                                child: Text(
-                                  'Précisez votre domaine, votre niveau d’études '
-                                  'ou vos critères. Akin vous aide à repérer les '
-                                  'offres et programmes correspondant à votre recherche.',
-                                  style: TextStyle(
-                                    color: AppColors.textSecondary,
-                                    fontSize: compact ? 12 : 13,
-                                    height: 1.7,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 20),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: const [
-                                  _WelcomeTag(label: 'Bourses'),
-                                  _WelcomeTag(label: 'Stages'),
-                                  _WelcomeTag(label: 'Formations'),
-                                  _WelcomeTag(label: 'Hackathons'),
-                                ],
-                              ),
-                            ],
+                        Icon(
+                          Icons.auto_awesome_rounded,
+                          size: 14,
+                          color: Color(0xFFD97843),
+                        ),
+                        SizedBox(width: 8),
+                        Text(
+                          'BOURSES · STAGES · FORMATIONS',
+                          style: TextStyle(
+                            color: Color(0xFF9C6547),
+                            fontSize: 9,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.9,
                           ),
                         ),
                       ],
                     ),
                   ),
-                  SizedBox(height: compact ? 25 : 31),
+                ),
+                const SizedBox(height: 19),
+                Text(
+                  'Bourses, stages et formations.',
+                  style: TextStyle(
+                    color: const Color(0xFF44362F),
+                    fontSize: compact ? 29 : 38,
+                    height: 1.14,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -1.15,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 620),
+                  child: Text(
+                    'Décris ce que tu recherches. Akin t’aide à repérer les programmes et les occasions qui correspondent à ton parcours.',
+                    style: TextStyle(
+                      color: const Color(0xFF76665D),
+                      fontSize: compact ? 12 : 13,
+                      height: 1.75,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 19),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: const [
+                    _WelcomeTag(label: 'Bourses'),
+                    _WelcomeTag(label: 'Stages'),
+                    _WelcomeTag(label: 'Formations'),
+                    _WelcomeTag(label: 'Hackathons'),
+                  ],
+                ),
+                SizedBox(height: compact ? 28 : 38),
+                Text(
+                  'Qu’est-ce que tu recherches aujourd’hui ?',
+                  style: TextStyle(
+                    color: const Color(0xFF493A32),
+                    fontSize: compact ? 17 : 20,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.35,
+                  ),
+                ),
+                const SizedBox(height: 7),
+                const Text(
+                  'Choisis une piste ou écris directement ta demande.',
+                  style: TextStyle(color: Color(0xFF927F73), fontSize: 11),
+                ),
+                const SizedBox(height: 16),
+                if (compact)
+                  ...suggestions.map(
+                    (suggestion) => Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: _AkinWelcomeCard(
+                        suggestion: suggestion,
+                        onTap: () => _sendMessage(suggestion.prompt),
+                      ),
+                    ),
+                  )
+                else
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Container(
-                        width: 34,
-                        height: 34,
-                        decoration: BoxDecoration(
-                          color: AppColors.primarySurface,
-                          borderRadius: BorderRadius.circular(11),
+                      for (var i = 0; i < suggestions.length; i++) ...[
+                        if (i > 0) const SizedBox(width: 12),
+                        Expanded(
+                          child: _AkinWelcomeCard(
+                            suggestion: suggestions[i],
+                            onTap: () => _sendMessage(suggestions[i].prompt),
+                          ),
                         ),
-                        child: const Icon(
-                          Icons.explore_outlined,
-                          color: AppColors.primaryDark,
-                          size: 18,
-                        ),
-                      ),
-                      const SizedBox(width: 11),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'POUR COMMENCER',
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .labelSmall
-                                  ?.copyWith(
-                                    color: AppColors.primaryDark,
-                                    letterSpacing: 1.15,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              'Qu’est-ce que tu recherches ?',
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .titleLarge
-                                  ?.copyWith(
-                                    color: AppColors.textPrimary,
-                                    fontSize: compact ? 18 : 21,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                            ),
-                          ],
-                        ),
-                      ),
+                      ],
                     ],
                   ),
-                  const SizedBox(height: 15),
-                  if (compact)
-                    ...suggestions.map(
-                      (suggestion) => Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: _AkinWelcomeCard(
-                          suggestion: suggestion,
-                          onTap: () => _sendMessage(suggestion.prompt),
-                        ),
-                      ),
-                    )
-                  else
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        for (var i = 0; i < suggestions.length; i++) ...[
-                          if (i > 0) const SizedBox(width: 12),
-                          Expanded(
-                            child: _AkinWelcomeCard(
-                              suggestion: suggestions[i],
-                              onTap: () => _sendMessage(suggestions[i].prompt),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  const SizedBox(height: 15),
-                  Center(
-                    child: Text(
-                      'Les fiches détaillées restent accessibles dans Opportunités.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: AppColors.textSecondary.withValues(alpha: 0.82),
-                        fontSize: 10,
-                        height: 1.4,
-                      ),
+                const SizedBox(height: 18),
+                const Center(
+                  child: Text(
+                    'Les conditions et les dates sont à confirmer auprès des organismes.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Color(0xFFA18F84),
+                      fontSize: 9,
+                      height: 1.5,
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         );
@@ -877,35 +792,64 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
     );
   }
 
+  Future<void> _copyAssistantMessage(_AkinMessage message) async {
+    await Clipboard.setData(ClipboardData(text: message.content));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Réponse copiée.'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
   Widget _buildAssistantMessage(_AkinMessage message) {
     final results =
         message.response?.results ?? const <AgentOpportunityResult>[];
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const _AkinAvatar(size: 76),
+        const _AkinAvatar(size: 84),
         const SizedBox(width: AppSpacing.sm),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Padding(
-                padding: EdgeInsets.only(top: 3, bottom: 6),
-                child: Text(
-                  'Akin',
-                  style: TextStyle(
-                    color: AppColors.textPrimary,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                  ),
+              Padding(
+                padding: const EdgeInsets.only(top: 3, bottom: 7),
+                child: Row(
+                  children: [
+                    const Text(
+                      'Akin',
+                      style: TextStyle(
+                        color: Color(0xFF493A32),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(width: 9),
+                    const Text(
+                      'vient de répondre',
+                      style: TextStyle(color: Color(0xFF9A887D), fontSize: 10),
+                    ),
+                    const SizedBox(width: 6),
+                    Container(
+                      width: 5,
+                      height: 5,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFF70A982),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ],
                 ),
               ),
               Text(
                 message.content,
                 style: const TextStyle(
-                  color: AppColors.textPrimary,
+                  color: Color(0xFF594A41),
                   fontSize: 13,
-                  height: 1.6,
+                  height: 1.7,
                 ),
               ),
               if (results.isNotEmpty) ...[
@@ -917,24 +861,45 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
                     child: Text(
                       '${results.length - 3} autre(s) opportunité(s)',
                       style: const TextStyle(
-                        color: AppColors.textSecondary,
-                        fontSize: 11,
+                        color: Color(0xFF927F73),
+                        fontSize: 10,
                       ),
                     ),
                   ),
                 const SizedBox(height: AppSpacing.md),
                 OutlinedButton.icon(
                   onPressed: () => _openOpportunities(message),
-                  icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                  label: const Text('Voir les résultats dans Opportunités'),
+                  icon: const Icon(Icons.arrow_outward_rounded, size: 15),
+                  label: const Text('Voir les opportunités dans EventLink'),
                   style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFFB7653B),
+                    backgroundColor: const Color(0xFFFFF8F2),
+                    side: const BorderSide(color: Color(0xFFE9C4AA)),
                     padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.md,
-                      vertical: 12,
+                      horizontal: 13,
+                      vertical: 10,
+                    ),
+                    textStyle: const TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
                 ),
               ],
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: () => _copyAssistantMessage(message),
+                  icon: const Icon(Icons.copy_rounded, size: 13),
+                  label: const Text('Copier'),
+                  style: TextButton.styleFrom(
+                    foregroundColor: const Color(0xFF9A8173),
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    textStyle: const TextStyle(fontSize: 10),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ),
+              ),
             ],
           ),
         ),
@@ -952,55 +917,72 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
     };
     return Container(
       width: double.infinity,
-      margin: const EdgeInsets.only(bottom: AppSpacing.xs),
-      padding: const EdgeInsets.all(AppSpacing.md),
+      margin: const EdgeInsets.only(bottom: 7),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: AppColors.surfaceMuted,
-        borderRadius: BorderRadius.circular(AppRadius.button),
-        border: Border.all(color: AppColors.divider),
+        color: const Color(0xF8FFFFFF),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFEEDDD1)),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
         children: [
-          Text(
-            result.title,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: AppColors.textPrimary,
-              fontWeight: FontWeight.w700,
-              fontSize: 12,
-              height: 1.35,
+          Container(
+            width: 29,
+            height: 29,
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFF0E7),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: const Icon(
+              Icons.auto_awesome_rounded,
+              color: Color(0xFFD87948),
+              size: 15,
             ),
           ),
-          if (result.agency?.isNotEmpty == true) ...[
-            const SizedBox(height: AppSpacing.xs),
-            Text(
-              result.agency!,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: AppColors.textSecondary,
-                fontSize: 11,
-              ),
-            ),
-          ],
-          const SizedBox(height: AppSpacing.sm),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(
-                color: AppColors.primarySurface,
-                borderRadius: BorderRadius.circular(AppRadius.chip),
-              ),
-              child: Text(
-                type,
-                style: const TextStyle(
-                  color: AppColors.primaryDark,
-                  fontSize: 10,
-                  fontWeight: FontWeight.w600,
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  result.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Color(0xFF514239),
+                    fontWeight: FontWeight.w700,
+                    fontSize: 11,
+                    height: 1.35,
+                  ),
                 ),
+                if (result.agency?.isNotEmpty == true) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    result.agency!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Color(0xFF9A887D),
+                      fontSize: 9,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(width: 9),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFF0E7),
+              borderRadius: BorderRadius.circular(AppRadius.chip),
+            ),
+            child: Text(
+              type,
+              style: const TextStyle(
+                color: Color(0xFFAE6845),
+                fontSize: 9,
+                fontWeight: FontWeight.w700,
               ),
             ),
           ),
@@ -1013,83 +995,112 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 17),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 850),
             child: Container(
               decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    Color(0xFFFFF5EE),
-                    Color(0xFFFFEDE2),
-                  ],
-                ),
-                borderRadius: BorderRadius.circular(21),
-                border: Border.all(color: const Color(0xFFEBC8B1)),
+                color: const Color(0xF9FFFFFF),
+                borderRadius: BorderRadius.circular(19),
+                border: Border.all(color: const Color(0xFFE9CBB8)),
                 boxShadow: const [
                   BoxShadow(
-                    color: Color(0x22C96B38),
-                    blurRadius: 22,
-                    offset: Offset(0, 7),
+                    color: Color(0x22B96536),
+                    blurRadius: 27,
+                    offset: Offset(0, 9),
                   ),
                 ],
               ),
-              padding: const EdgeInsets.fromLTRB(15, 8, 8, 8),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
+              padding: const EdgeInsets.fromLTRB(17, 12, 10, 10),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(
-                    Icons.chat_bubble_outline_rounded,
-                    color: Color(0xFFBD754F),
-                    size: 20,
-                  ),
-                  const SizedBox(width: 11),
-                  Expanded(
-                    child: TextField(
-                      controller: _inputController,
-                      minLines: 1,
-                      maxLines: 4,
-                      textCapitalization: TextCapitalization.sentences,
-                      textInputAction: TextInputAction.newline,
-                      decoration: const InputDecoration(
-                        hintText: 'Écrivez votre message à Akin…',
-                        hintStyle: TextStyle(
-                          color: Color(0xFF9A7867),
-                          fontSize: 13,
-                        ),
-                        filled: false,
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        contentPadding: EdgeInsets.symmetric(vertical: 12),
-                        isDense: true,
+                  TextField(
+                    controller: _inputController,
+                    minLines: 1,
+                    maxLines: 4,
+                    textCapitalization: TextCapitalization.sentences,
+                    textInputAction: TextInputAction.send,
+                    onSubmitted: (_) => _sendMessage(),
+                    decoration: const InputDecoration(
+                      hintText: 'Écris à Akin… Décris ce que tu recherches.',
+                      hintStyle: TextStyle(
+                        color: Color(0xFF9A8173),
+                        fontSize: 13,
                       ),
-                      style: const TextStyle(fontSize: 13, height: 1.4),
+                      filled: false,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      contentPadding: EdgeInsets.symmetric(vertical: 7),
+                      isDense: true,
+                    ),
+                    style: const TextStyle(
+                      color: Color(0xFF493A32),
+                      fontSize: 13,
+                      height: 1.5,
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  IconButton.filled(
-                    tooltip: 'Envoyer',
-                    onPressed: _isSending ? null : () => _sendMessage(),
-                    icon: _isSending
-                        ? const SizedBox(
-                            width: 17,
-                            height: 17,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.auto_awesome_rounded,
+                        color: Color(0xFFD78355),
+                        size: 14,
+                      ),
+                      const SizedBox(width: 7),
+                      const Expanded(
+                        child: Text(
+                          'Tu peux écrire comme tu parles, Akin comprendra.',
+                          style: TextStyle(
+                            color: Color(0xFF9B887B),
+                            fontSize: 9,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Utiliser la dictée du clavier',
+                        onPressed: () {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Tu peux dicter ton message avec le micro de ton clavier.',
+                              ),
+                              behavior: SnackBarBehavior.floating,
                             ),
-                          )
-                        : const Icon(Icons.arrow_upward_rounded, size: 19),
-                    style: IconButton.styleFrom(
-                      backgroundColor: const Color(0xFFE8753D),
-                      foregroundColor: Colors.white,
-                      disabledBackgroundColor: const Color(0xFFE6A27F),
-                      minimumSize: const Size(46, 46),
-                    ),
+                          );
+                        },
+                        icon: const Icon(Icons.mic_none_rounded, size: 20),
+                        color: const Color(0xFF9A7867),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      const SizedBox(width: 4),
+                      IconButton.filled(
+                        tooltip: 'Envoyer',
+                        onPressed: _isSending ? null : () => _sendMessage(),
+                        icon: _isSending
+                            ? const SizedBox(
+                                width: 17,
+                                height: 17,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(Icons.arrow_upward_rounded, size: 19),
+                        style: IconButton.styleFrom(
+                          backgroundColor: const Color(0xFFE8753D),
+                          foregroundColor: Colors.white,
+                          disabledBackgroundColor: const Color(0xFFE6A27F),
+                          minimumSize: const Size(45, 45),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -1147,15 +1158,12 @@ class _AkinWelcomeCard extends StatelessWidget {
   final _AkinWelcomeSuggestion suggestion;
   final VoidCallback onTap;
 
-  const _AkinWelcomeCard({
-    required this.suggestion,
-    required this.onTap,
-  });
+  const _AkinWelcomeCard({required this.suggestion, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: Colors.white.withValues(alpha: 0.94),
+      color: const Color(0xF7FFFFFF),
       borderRadius: BorderRadius.circular(17),
       child: InkWell(
         onTap: onTap,
@@ -1165,10 +1173,10 @@ class _AkinWelcomeCard extends StatelessWidget {
           padding: const EdgeInsets.all(15),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(17),
-            border: Border.all(color: AppColors.divider),
+            border: Border.all(color: const Color(0xFFEEDDD1)),
             boxShadow: const [
               BoxShadow(
-                color: Color(0x08000000),
+                color: Color(0x0BC07749),
                 blurRadius: 12,
                 offset: Offset(0, 4),
               ),
@@ -1183,12 +1191,12 @@ class _AkinWelcomeCard extends StatelessWidget {
                     width: 35,
                     height: 35,
                     decoration: BoxDecoration(
-                      color: AppColors.primarySurface,
+                      color: const Color(0xFFFFF0E7),
                       borderRadius: BorderRadius.circular(11),
                     ),
                     child: Icon(
                       suggestion.icon,
-                      color: AppColors.primaryDark,
+                      color: const Color(0xFFD87948),
                       size: 18,
                     ),
                   ),
@@ -1298,10 +1306,7 @@ class _AkinThinkingRow extends StatelessWidget {
         SizedBox(width: AppSpacing.sm),
         Text(
           'Akin réfléchit…',
-          style: TextStyle(
-            color: AppColors.textSecondary,
-            fontSize: 12,
-          ),
+          style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
         ),
         SizedBox(width: AppSpacing.sm),
         SizedBox(
