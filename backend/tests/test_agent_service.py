@@ -5,6 +5,12 @@ from app.config.settings import settings
 from app.services import agent_service
 
 
+@pytest.fixture(autouse=True)
+def disable_live_web_search_unless_a_test_enables_it(monkeypatch) -> None:
+    """Keep tests isolated from a developer's local Tavily source binding."""
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_WEB_SEARCH_SOURCE_ID", "")
+
+
 def _item(
     *,
     title: str,
@@ -731,6 +737,48 @@ async def test_execute_instruction_merges_web_search_leads_as_unverified_potenti
     assert clients[0].post_calls[0]["json"]["query"] == (
         "Trouve des opportunités en intelligence artificielle"
     )
+
+
+@pytest.mark.asyncio
+async def test_rate_limited_web_search_does_not_claim_web_as_a_result_source(
+    monkeypatch,
+) -> None:
+    source_id = "01a2b7c3-bed6-735e-94e9-eb0e9b91e40f"
+    monkeypatch.setattr(agent_service, "plan_with_gemini", lambda _message: _none())
+    monkeypatch.setattr(
+        settings, "OPPORTUNITY_AGENT_WEB_SEARCH_SOURCE_ID", source_id
+    )
+    catalog = FakeUpstreamResponse(
+        {
+            "items": [_item(title="Artificial Intelligence Research Fellowship")],
+            "limit": 50,
+            "offset": 0,
+            "has_more": False,
+        }
+    )
+
+    class RateLimitedResponse(FakeUpstreamResponse):
+        status_code = 429
+
+    class SearchClient(FakeAsyncClient):
+        def __init__(self, **kwargs):
+            super().__init__(response=catalog, **kwargs)
+
+        async def post(self, url: str, *, json: dict, headers: dict):
+            self.post_calls.append({"url": url, "json": json, "headers": headers})
+            return RateLimitedResponse({"detail": "rate limit reached"})
+
+    monkeypatch.setattr(agent_service.httpx, "AsyncClient", SearchClient)
+
+    result = await agent_service.execute_instruction(
+        "Trouve un fellowship en intelligence artificielle"
+    )
+
+    assert result["result_summary"]["catalog_count"] == 1
+    assert result["result_summary"]["web_search_count"] == 0
+    assert result["result_summary"]["source"] == "Grants.gov API"
+    assert result["result_summary"]["web_search_warning"] is not None
+    assert "web_search.search" in result["tools_used"]
 
 
 @pytest.mark.asyncio

@@ -1350,7 +1350,7 @@ async def execute_instruction(message: str) -> dict[str, Any]:
             },
             "source": (
                 "Grants.gov API + Web search"
-                if web_search_attempted
+                if web_search_items
                 else "Grants.gov API"
             ),
             "planner_warning": planner_warning,
