@@ -835,6 +835,7 @@ def _result_item(
         "match_level": match_level,
         "warnings": warnings,
         "attribution": item.get("attribution"),
+        "discovery_family": metadata.get("_akin_discovery_family"),
     }
 
 
@@ -1079,6 +1080,82 @@ async def _fetch_web_search_leads(
     return normalized, None, True
 
 
+MAX_WEB_DISCOVERY_QUERIES = 5
+
+
+def _build_web_discovery_queries(query: str) -> list[tuple[str, str]]:
+    """Expand one opportunity request into a small, bounded set of source families."""
+    base = re.sub(r"\s+", " ", query).strip()[:260]
+    if not base:
+        return []
+
+    candidates = [
+        ("general_web", base),
+        (
+            "linkedin_public",
+            f'site:linkedin.com/posts OR site:linkedin.com/feed/update {base} opportunity internship scholarship fellowship research stage bourse',
+        ),
+        (
+            "facebook_public",
+            f'site:facebook.com "{base}" opportunity internship scholarship fellowship bourse stage',
+        ),
+        (
+            "x_public",
+            f'(site:x.com OR site:twitter.com) {base} opportunity internship scholarship fellowship call applications',
+        ),
+        (
+            "institutions_academia_communities",
+            f'{base} (university OR laboratory OR research center OR UNESCO OR United Nations OR World Bank OR NGO OR student association OR scholarship portal OR internship board)',
+        ),
+    ]
+    unique: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for family, expanded in candidates[:MAX_WEB_DISCOVERY_QUERIES]:
+        normalized = expanded.casefold()
+        if normalized not in seen:
+            seen.add(normalized)
+            unique.append((family, expanded[:500]))
+    return unique
+
+
+async def _fetch_multi_source_web_discovery(
+    client: httpx.AsyncClient,
+    query: str,
+) -> tuple[list[dict[str, Any]], str | None, bool, dict[str, int]]:
+    """Run bounded source-focused searches and merge unverified leads by canonical URL."""
+    queries = _build_web_discovery_queries(query)
+    if not queries or not settings.OPPORTUNITY_AGENT_WEB_SEARCH_SOURCE_ID:
+        return [], None, False, {}
+
+    merged: list[dict[str, Any]] = []
+    seen_urls: set[str] = set()
+    family_counts: dict[str, int] = {}
+    warnings: list[str] = []
+    attempted = False
+
+    for family, expanded_query in queries:
+        items, warning, search_attempted = await _fetch_web_search_leads(
+            client, expanded_query
+        )
+        attempted = attempted or search_attempted
+        if warning:
+            warnings.append(f"{family}: {warning}")
+            # A provider/auth/quota failure is global; do not spend more calls retrying it.
+            break
+        for item in items:
+            url = item["publication_url"].split("#", 1)[0].rstrip("/")
+            if url in seen_urls:
+                continue
+            seen_urls.add(url)
+            item["metadata"]["_akin_discovery_family"] = family
+            item["metadata"]["discovery_query"] = expanded_query
+            merged.append(item)
+            family_counts[family] = family_counts.get(family, 0) + 1
+
+    warning_text = " ".join(dict.fromkeys(warnings)) or None
+    return merged, warning_text, attempted, family_counts
+
+
 def _assistant_summary(
     *,
     plan: dict[str, Any],
@@ -1165,6 +1242,7 @@ async def execute_instruction(message: str) -> dict[str, Any]:
     started = datetime.now(UTC)
     execution_id = str(uuid4())
     planner_warning = None
+    web_search_family_counts: dict[str, int] = {}
 
     try:
         model_plan = await plan_with_gemini(message)
@@ -1241,10 +1319,11 @@ async def execute_instruction(message: str) -> dict[str, Any]:
                 steps.append(
                     {
                         "id": "web_search",
-                        "title": "Élargir la recherche sur le Web",
+                        "title": "Explorer plusieurs familles de sources",
                         "detail": (
-                            "Recherche complémentaire en direct ; les résultats seront "
-                            "présentés comme des pistes non vérifiées."
+                            "Recherche Web générale, publications publiques indexées sur "
+                            "les réseaux sociaux et sources institutionnelles ; les pistes "
+                            "restent non vérifiées."
                         ),
                         "tool": "web_search.search",
                         "status": "running",
@@ -1254,7 +1333,8 @@ async def execute_instruction(message: str) -> dict[str, Any]:
                 web_search_items,
                 web_search_warning,
                 web_search_attempted,
-            ) = await _fetch_web_search_leads(client, message)
+                web_search_family_counts,
+            ) = await _fetch_multi_source_web_discovery(client, message)
             if web_search_source_configured:
                 steps[-1]["status"] = (
                     "completed" if not web_search_warning else "warning"
@@ -1367,6 +1447,7 @@ async def execute_instruction(message: str) -> dict[str, Any]:
             "catalog_count": len(raw_items),
             "web_search_count": len(web_search_items),
             "web_search_displayed_count": displayed_web_search_count,
+            "web_search_family_counts": web_search_family_counts,
             "catalog_displayed_count": displayed_catalog_count,
             "web_search_warning": web_search_warning,
             "candidate_count": len(combined_items),

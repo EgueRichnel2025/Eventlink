@@ -557,6 +557,84 @@ async def _none():
     return None
 
 
+def test_web_discovery_query_expansion_covers_social_and_institutional_families() -> None:
+    queries = agent_service._build_web_discovery_queries(
+        "Trouve des stages de recherche en intelligence artificielle au Bénin"
+    )
+
+    families = [family for family, _query in queries]
+    assert families == [
+        "general_web",
+        "linkedin_public",
+        "facebook_public",
+        "x_public",
+        "institutions_academia_communities",
+    ]
+    assert len(queries) <= agent_service.MAX_WEB_DISCOVERY_QUERIES
+    assert "site:linkedin.com/posts" in queries[1][1]
+    assert "site:facebook.com" in queries[2][1]
+    assert "site:x.com" in queries[3][1]
+    assert "UNESCO" in queries[4][1]
+    assert agent_service._build_web_discovery_queries("   ") == []
+
+
+@pytest.mark.asyncio
+async def test_multi_source_web_discovery_merges_urls_and_tracks_families(monkeypatch) -> None:
+    source_id = "01a29233-74a7-7608-9f93-3483853fa4d5"
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_WEB_SEARCH_SOURCE_ID", source_id)
+
+    class MultiSourceClient:
+        def __init__(self) -> None:
+            self.post_calls: list[dict] = []
+
+        async def post(self, url: str, *, json: dict, headers: dict):
+            self.post_calls.append(json)
+            family_index = len(self.post_calls)
+            hit_url = (
+                "https://example.org/shared"
+                if family_index in {1, 2}
+                else f"https://example.org/family-{family_index}"
+            )
+            return FakeUpstreamResponse(
+                {
+                    "source_id": source_id,
+                    "provider_id": "tavily-search-v1",
+                    "query": json["query"],
+                    "retrieved_at": "2026-12-27T12:00:00Z",
+                    "persisted": False,
+                    "results_are_verified_opportunities": False,
+                    "results": [
+                        {
+                            "title": f"Opportunity {family_index}",
+                            "url": hit_url,
+                            "content": "An opportunity for students.",
+                            "score": 0.8,
+                        }
+                    ],
+                }
+            )
+
+    client = MultiSourceClient()
+    items, warning, attempted, family_counts = (
+        await agent_service._fetch_multi_source_web_discovery(
+            client, "AI research internships"
+        )
+    )
+
+    assert attempted is True
+    assert warning is None
+    assert len(client.post_calls) == 5
+    assert len(items) == 4
+    assert family_counts == {
+        "general_web": 1,
+        "facebook_public": 1,
+        "x_public": 1,
+        "institutions_academia_communities": 1,
+    }
+    assert all(item["metadata"]["_akin_web_search_lead"] for item in items)
+    assert all(item["metadata"].get("_akin_discovery_family") for item in items)
+
+
 def test_web_search_lead_is_always_potential_and_warns_about_unverified_fields() -> (
     None
 ):
@@ -710,7 +788,9 @@ async def test_execute_instruction_merges_web_search_leads_as_unverified_potenti
 
         async def post(self, url: str, *, json: dict, headers: dict):
             self.post_calls.append({"url": url, "json": json, "headers": headers})
-            return web_search
+            payload = web_search.json().copy()
+            payload["query"] = json["query"]
+            return FakeUpstreamResponse(payload)
 
     clients = []
 
@@ -732,6 +812,8 @@ async def test_execute_instruction_merges_web_search_leads_as_unverified_potenti
     )
     assert result["result_summary"]["catalog_count"] == 0
     assert result["result_summary"]["web_search_count"] == 1
+    assert result["result_summary"]["web_search_family_counts"] == {"general_web": 1}
+    assert result["results"][0]["discovery_family"] == "general_web"
     assert "web_search.search" in result["tools_used"]
     assert any(step["id"] == "web_search" for step in result["steps"])
     assert clients[0].post_calls[0]["json"]["query"] == (
@@ -849,7 +931,9 @@ async def test_execute_instruction_reports_web_leads_actually_shown_to_the_user(
 
         async def post(self, url: str, *, json: dict, headers: dict):
             self.post_calls.append({"url": url, "json": json, "headers": headers})
-            return web_search
+            payload = web_search.json().copy()
+            payload["query"] = json["query"]
+            return FakeUpstreamResponse(payload)
 
     monkeypatch.setattr(agent_service.httpx, "AsyncClient", SearchClient)
 
