@@ -91,6 +91,10 @@ class Settings:
     OPPORTUNITY_AGENT_TIMEOUT_SECONDS: float = float(
         os.getenv("OPPORTUNITY_AGENT_TIMEOUT_SECONDS", "8")
     )
+    OPPORTUNITY_AGENT_SERVICE_TOKEN: str = os.getenv(
+        "OPPORTUNITY_AGENT_SERVICE_TOKEN",
+        "",
+    ).strip()
 
     # Akin reasoning provider (disabled by default; no key or paid API required)
     AKIN_LLM_PROVIDER: str = os.getenv("AKIN_LLM_PROVIDER", "none").strip().lower()
