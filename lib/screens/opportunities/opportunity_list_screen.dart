@@ -20,10 +20,7 @@ class OpportunityListNavigationArgs {
 class OpportunityListScreen extends StatefulWidget {
   final OpportunityListNavigationArgs? navigationArgs;
 
-  const OpportunityListScreen({
-    super.key,
-    this.navigationArgs,
-  });
+  const OpportunityListScreen({super.key, this.navigationArgs});
 
   @override
   State<OpportunityListScreen> createState() => _OpportunityListScreenState();
@@ -134,9 +131,7 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Impossible d’ouvrir l’annonce officielle.'),
-        ),
+        const SnackBar(content: Text('Impossible d’ouvrir cette page.')),
       );
     }
   }
@@ -216,10 +211,7 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
           ),
           focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(AppRadius.button),
-            borderSide: const BorderSide(
-              color: AppColors.primary,
-              width: 1.4,
-            ),
+            borderSide: const BorderSide(color: AppColors.primary, width: 1.4),
           ),
         ),
       ),
@@ -258,10 +250,7 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
               'Les annonces sont récupérées depuis Grants.gov. '
               'Vérifiez toujours les conditions sur la fiche officielle.',
               textAlign: TextAlign.center,
-              style: TextStyle(
-                color: AppColors.textSecondary,
-                height: 1.4,
-              ),
+              style: TextStyle(color: AppColors.textSecondary, height: 1.4),
             ),
           ],
         ),
@@ -285,10 +274,7 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
             Text(
               _errorMessage ?? 'Le catalogue est indisponible.',
               textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: AppColors.textPrimary,
-                height: 1.4,
-              ),
+              style: const TextStyle(color: AppColors.textPrimary, height: 1.4),
             ),
             const SizedBox(height: AppSpacing.md),
             OutlinedButton.icon(
@@ -721,33 +707,32 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
   }
 
   String _agentOpportunityTypeLabel(String? value) => switch (value) {
-        'SCHOLARSHIP' => 'Bourse',
-        'FELLOWSHIP' => 'Fellowship',
-        'INTERNSHIP' => 'Stage',
-        'TRAINING' => 'Formation',
-        'RESEARCH_FUNDING' => 'Financement de recherche',
-        _ => 'Opportunité',
-      };
+    'SCHOLARSHIP' => 'Bourse',
+    'FELLOWSHIP' => 'Fellowship',
+    'INTERNSHIP' => 'Stage',
+    'TRAINING' => 'Formation',
+    'RESEARCH_FUNDING' => 'Financement de recherche',
+    _ => 'Opportunité',
+  };
 
   String _agentEligibilityLabel(String? value) => switch (value) {
-        'EXPLICITLY_ALLOWED' =>
-          'Les candidats internationaux sont explicitement autorisés.',
-        'EXPLICITLY_RESTRICTED' =>
-          'La source indique une restriction de nationalité ou de résidence.',
-        'CONFLICTING_SIGNALS' =>
-          'La source contient des indications contradictoires.',
-        _ =>
-          'L’éligibilité internationale reste à confirmer auprès de la source.',
-      };
+    'EXPLICITLY_ALLOWED' =>
+      'Les candidats internationaux sont explicitement autorisés.',
+    'EXPLICITLY_RESTRICTED' =>
+      'La source indique une restriction de nationalité ou de résidence.',
+    'CONFLICTING_SIGNALS' =>
+      'La source contient des indications contradictoires.',
+    _ => 'L’éligibilité internationale reste à confirmer auprès de la source.',
+  };
 
   String _agentFundingLabel(String? value) => switch (value) {
-        'FULLY_FUNDED_EXPLICIT' => 'Financement intégral annoncé',
-        'PARTIAL_FUNDING_EXPLICIT' => 'Financement partiel annoncé',
-        'COST_SHARING_REQUIRED' => 'Cofinancement exigé',
-        'AWARD_AMOUNT_PUBLISHED' => 'Montant de financement publié',
-        'NO_COST_SHARING_REPORTED' => 'Aucun cofinancement signalé',
-        _ => 'Financement non précisé',
-      };
+    'FULLY_FUNDED_EXPLICIT' => 'Financement intégral annoncé',
+    'PARTIAL_FUNDING_EXPLICIT' => 'Financement partiel annoncé',
+    'COST_SHARING_REQUIRED' => 'Cofinancement exigé',
+    'AWARD_AMOUNT_PUBLISHED' => 'Montant de financement publié',
+    'NO_COST_SHARING_REPORTED' => 'Aucun cofinancement signalé',
+    _ => 'Financement non précisé',
+  };
 
   Future<void> _openAgentNotice(String? rawUrl) async {
     if (rawUrl == null || rawUrl.trim().isEmpty) return;
@@ -767,9 +752,11 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
 
   Widget _buildAkinResultCard(AgentOpportunityResult result) {
     final typeLabel = _agentOpportunityTypeLabel(result.opportunityType);
+    final isWebSearchLead = result.isWebSearchLead;
     final evidence = result.evidence
         .where(
-            (item) => (item['explanation'] ?? '').toString().trim().isNotEmpty)
+          (item) => (item['explanation'] ?? '').toString().trim().isNotEmpty,
+        )
         .take(5)
         .toList(growable: false);
 
@@ -814,7 +801,7 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
           padding: const EdgeInsets.only(top: 5),
           child: Text(
             [
-              typeLabel,
+              if (isWebSearchLead) 'Piste Web · non vérifiée' else typeLabel,
               if (result.agency?.isNotEmpty == true) result.agency!,
             ].join(' · '),
             maxLines: 2,
@@ -827,6 +814,16 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
           ),
         ),
         children: [
+          if (result.attribution?.trim().isNotEmpty == true) ...[
+            _detailLine(
+              icon: isWebSearchLead
+                  ? Icons.travel_explore_rounded
+                  : Icons.source_outlined,
+              label: isWebSearchLead ? 'Source de découverte' : 'Source',
+              value: result.attribution!.trim(),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+          ],
           if (result.closeDate?.isNotEmpty == true)
             _detailLine(
               icon: Icons.event_busy_outlined,
@@ -872,19 +869,21 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
               ),
             ),
             const SizedBox(height: AppSpacing.xs),
-            ...result.warnings.take(3).map(
-              (warning) => Padding(
-                padding: const EdgeInsets.only(bottom: AppSpacing.xs),
-                child: Text(
-                  '• $warning',
-                  style: const TextStyle(
-                    color: AppColors.textSecondary,
-                    fontSize: 11,
-                    height: 1.4,
+            ...result.warnings
+                .take(3)
+                .map(
+                  (warning) => Padding(
+                    padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                    child: Text(
+                      '• $warning',
+                      style: const TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 11,
+                        height: 1.4,
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            ),
           ],
           if (result.studentRelevance?.isNotEmpty == true) ...[
             const SizedBox(height: AppSpacing.sm),
@@ -927,7 +926,11 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
                   ? null
                   : () => _openAgentNotice(result.publicationUrl),
               icon: const Icon(Icons.open_in_new_rounded, size: 17),
-              label: const Text('Consulter l’annonce officielle'),
+              label: Text(
+                isWebSearchLead
+                    ? 'Ouvrir la page trouvée'
+                    : 'Consulter l’annonce officielle',
+              ),
             ),
           ),
         ],
@@ -1028,9 +1031,7 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.expand_more_rounded),
-                  label: Text(
-                    _isLoadingMore ? 'Chargement…' : 'Afficher plus',
-                  ),
+                  label: Text(_isLoadingMore ? 'Chargement…' : 'Afficher plus'),
                 ),
               ),
             );
@@ -1062,8 +1063,9 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
           _buildAttributionNotice(),
           _buildSearchField(),
           Expanded(
-            child:
-                _showAkinResults ? _buildAkinResultsContent() : _buildContent(),
+            child: _showAkinResults
+                ? _buildAkinResultsContent()
+                : _buildContent(),
           ),
         ],
       ),

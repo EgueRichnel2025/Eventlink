@@ -52,10 +52,7 @@ void main() {
             'attribution': 'Original source attribution.',
           },
         ],
-        'result_summary': {
-          'catalog_count': 13,
-          'matched_count': 1,
-        },
+        'result_summary': {'catalog_count': 13, 'matched_count': 1},
       });
 
       expect(response.conversationId, '0123456789abcdef01234567');
@@ -64,12 +61,11 @@ void main() {
       expect(response.execution.toolsUsed, ['opportunity_catalog.list']);
       expect(response.results, hasLength(1));
       expect(response.results.single.targetAudience, 'ORGANIZATIONS');
+      expect(response.results.single.internationalEligibility, 'NOT_STATED');
       expect(
-        response.results.single.internationalEligibility,
-        'NOT_STATED',
+        response.results.single.evidence.single['field'],
+        'applicant_types',
       );
-      expect(
-          response.results.single.evidence.single['field'], 'applicant_types');
       expect(response.resultSummary['catalog_count'], 13);
     });
 
@@ -77,8 +73,7 @@ void main() {
       final response = AgentTurnResponse.fromJson({
         'conversation_id': '0123456789abcdef01234567',
         'user_message': 'Trouve-moi un financement',
-        'assistant_message':
-            'Tu recherches une bourse individuelle ou un financement de projet ?',
+        'assistant_message': 'Tu recherches une bourse individuelle ou un financement de projet ?',
         'animation_state': 'listening',
         'execution': {
           'id': 'run-clarify',
@@ -104,6 +99,41 @@ void main() {
     });
   });
 
+  group('AgentOpportunityResult', () {
+    test(
+      'identifies unverified Web discovery leads and preserves attribution',
+      () {
+        final result = AgentOpportunityResult.fromJson({
+          'title': 'Artificial Intelligence Research Fellowship',
+          'source_item_id': 'web-search:source:tavily-search-v1:abc123',
+          'publication_url': 'https://example.org/opportunity',
+          'match_level': 'POTENTIAL',
+          'warnings': [
+            'Piste découverte par recherche Web, pas encore vérifiée.',
+          ],
+          'attribution': 'Piste découverte via Tavily Search.',
+        });
+
+        expect(result.isWebSearchLead, isTrue);
+        expect(result.sourceItemId, startsWith('web-search:'));
+        expect(result.attribution, 'Piste découverte via Tavily Search.');
+        expect(result.warnings, hasLength(1));
+      },
+    );
+
+    test(
+      'does not classify official catalog results as Web discovery leads',
+      () {
+        final result = AgentOpportunityResult.fromJson({
+          'title': 'Official scholarship',
+          'source_item_id': 'catalog:official:123',
+        });
+
+        expect(result.isWebSearchLead, isFalse);
+      },
+    );
+  });
+
   group('AgentConversationDetail', () {
     test('restores messages and the latest persisted results', () {
       final detail = AgentConversationDetail.fromJson({
@@ -112,11 +142,7 @@ void main() {
         'updated_at': '2026-12-21T10:00:00Z',
         'message_count': 2,
         'messages': [
-          {
-            'id': 'message-1',
-            'role': 'user',
-            'content': 'Trouve des bourses',
-          },
+          {'id': 'message-1', 'role': 'user', 'content': 'Trouve des bourses'},
           {
             'id': 'message-2',
             'role': 'assistant',
@@ -156,8 +182,10 @@ void main() {
         detail.executions.single.results.single.title,
         'Bourse de recherche internationale',
       );
-      expect(detail.latestResults.single.title,
-          'Bourse de recherche internationale');
+      expect(
+        detail.latestResults.single.title,
+        'Bourse de recherche internationale',
+      );
       expect(detail.id, '0123456789abcdef01234567');
     });
   });

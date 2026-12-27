@@ -93,10 +93,13 @@ class AgentExecution {
       completedAt: DateTime.tryParse((json['completed_at'] ?? '').toString()),
       steps: rawSteps is List
           ? rawSteps
-              .whereType<Map>()
-              .map((item) =>
-                  AgentExecutionStep.fromJson(Map<String, dynamic>.from(item)))
-              .toList()
+                .whereType<Map>()
+                .map(
+                  (item) => AgentExecutionStep.fromJson(
+                    Map<String, dynamic>.from(item),
+                  ),
+                )
+                .toList()
           : const [],
       toolsUsed: rawTools is List
           ? rawTools.map((item) => item.toString()).toList()
@@ -104,10 +107,13 @@ class AgentExecution {
       resultCount: (json['result_count'] as num?)?.toInt() ?? 0,
       results: rawResults is List
           ? rawResults
-              .whereType<Map>()
-              .map((item) => AgentOpportunityResult.fromJson(
-                  Map<String, dynamic>.from(item)))
-              .toList()
+                .whereType<Map>()
+                .map(
+                  (item) => AgentOpportunityResult.fromJson(
+                    Map<String, dynamic>.from(item),
+                  ),
+                )
+                .toList()
           : const [],
       resultSummary: rawSummary is Map<String, dynamic> ? rawSummary : const {},
     );
@@ -116,6 +122,7 @@ class AgentExecution {
 
 class AgentOpportunityResult {
   final String title;
+  final String? sourceItemId;
   final String? externalId;
   final String? agency;
   final String? publicationUrl;
@@ -139,6 +146,7 @@ class AgentOpportunityResult {
   const AgentOpportunityResult({
     required this.title,
     required this.audienceSegments,
+    this.sourceItemId,
     required this.evidence,
     required this.applicantTypes,
     this.externalId,
@@ -159,6 +167,8 @@ class AgentOpportunityResult {
     this.attribution,
   });
 
+  bool get isWebSearchLead => sourceItemId?.startsWith('web-search:') ?? false;
+
   factory AgentOpportunityResult.fromJson(Map<String, dynamic> json) {
     List<String> strings(Object? value) => value is List
         ? value.map((item) => item.toString()).toList()
@@ -166,6 +176,7 @@ class AgentOpportunityResult {
     final rawEvidence = json['evidence'];
     return AgentOpportunityResult(
       title: (json['title'] ?? 'Opportunité sans titre').toString(),
+      sourceItemId: json['source_item_id']?.toString(),
       externalId: json['external_id']?.toString(),
       agency: json['agency']?.toString(),
       publicationUrl: json['publication_url']?.toString(),
@@ -176,8 +187,8 @@ class AgentOpportunityResult {
       audienceSegments: strings(json['audience_segments']),
       studentRelevance: json['student_relevance']?.toString(),
       studentRelevanceScore: (json['student_relevance_score'] as num?)?.toInt(),
-      internationalEligibility:
-          json['international_individual_eligibility']?.toString(),
+      internationalEligibility: json['international_individual_eligibility']
+          ?.toString(),
       fundingCoverage: json['funding_coverage']?.toString(),
       confidence: json['confidence']?.toString(),
       matchLevel: json['match_level']?.toString(),
@@ -185,9 +196,9 @@ class AgentOpportunityResult {
       warnings: strings(json['warnings']),
       evidence: rawEvidence is List
           ? rawEvidence
-              .whereType<Map>()
-              .map((item) => Map<String, dynamic>.from(item))
-              .toList()
+                .whereType<Map>()
+                .map((item) => Map<String, dynamic>.from(item))
+                .toList()
           : const [],
       applicantTypes: strings(json['applicant_types']),
       attribution: json['attribution']?.toString(),
@@ -227,10 +238,13 @@ class AgentTurnResponse {
       ),
       results: rawResults is List
           ? rawResults
-              .whereType<Map>()
-              .map((item) => AgentOpportunityResult.fromJson(
-                  Map<String, dynamic>.from(item)))
-              .toList()
+                .whereType<Map>()
+                .map(
+                  (item) => AgentOpportunityResult.fromJson(
+                    Map<String, dynamic>.from(item),
+                  ),
+                )
+                .toList()
           : const [],
       resultSummary: rawSummary is Map<String, dynamic> ? rawSummary : const {},
     );
@@ -280,17 +294,21 @@ class AgentConversationDetail extends AgentConversationSummary {
     final rawExecutions = json['executions'];
     final messages = rawMessages is List
         ? rawMessages
-            .whereType<Map>()
-            .map((item) =>
-                AgentChatMessage.fromJson(Map<String, dynamic>.from(item)))
-            .toList()
+              .whereType<Map>()
+              .map(
+                (item) =>
+                    AgentChatMessage.fromJson(Map<String, dynamic>.from(item)),
+              )
+              .toList()
         : <AgentChatMessage>[];
     final executions = rawExecutions is List
         ? rawExecutions
-            .whereType<Map>()
-            .map((item) =>
-                AgentExecution.fromJson(Map<String, dynamic>.from(item)))
-            .toList()
+              .whereType<Map>()
+              .map(
+                (item) =>
+                    AgentExecution.fromJson(Map<String, dynamic>.from(item)),
+              )
+              .toList()
         : <AgentExecution>[];
     final lastExecution = rawExecutions is List && rawExecutions.isNotEmpty
         ? Map<String, dynamic>.from(rawExecutions.last as Map)
@@ -298,10 +316,13 @@ class AgentConversationDetail extends AgentConversationSummary {
     final rawResults = lastExecution['results'];
     final latestResults = rawResults is List
         ? rawResults
-            .whereType<Map>()
-            .map((item) => AgentOpportunityResult.fromJson(
-                Map<String, dynamic>.from(item)))
-            .toList()
+              .whereType<Map>()
+              .map(
+                (item) => AgentOpportunityResult.fromJson(
+                  Map<String, dynamic>.from(item),
+                ),
+              )
+              .toList()
         : <AgentOpportunityResult>[];
 
     return AgentConversationDetail(
