@@ -41,7 +41,8 @@ Variables de configuration côté backend :
 
 - `OPPORTUNITY_AGENT_BASE_URL` : URL interne de l'API agent (par défaut
   `http://127.0.0.1:8100` lorsque les deux services tournent sur le même hôte).
-- `OPPORTUNITY_AGENT_TIMEOUT_SECONDS` : délai maximal du proxy (8 s par défaut).
+- `OPPORTUNITY_AGENT_TIMEOUT_SECONDS` : délai maximal des appels au catalogue (8 s par défaut).
+- `OPPORTUNITY_AGENT_SERVICE_TOKEN` : secret Bearer partagé avec `OPPORTUNITY_CATALOG_SERVICE_TOKEN` côté Agent. Lorsqu'il est vide, aucun en-tête Authorization n'est envoyé ; lorsqu'il est renseigné, il est transmis par le proxy et par Akin. Garder cette variable vide jusqu'à l'activation coordonnée des deux API.
 
 Le service agent doit avoir l'approbation source explicite `REDISTRIBUTE_CONTENT`
 avant que le proxy renvoie des données. Les réponses conservent les métadonnées

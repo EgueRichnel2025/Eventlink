@@ -82,6 +82,21 @@ La réponse contient :
 
 Lit jusqu’à 50 annonces depuis le service interne Opportunity Agent.
 
+### Authentification du service catalogue
+
+Les appels d'Akin vers Opportunity Agent réutilisent le helper backend
+`app/services/opportunity_agent_client.py`. Il transmet toujours
+`Accept: application/json` et ajoute `Authorization: Bearer <secret>` lorsque
+`OPPORTUNITY_AGENT_SERVICE_TOKEN` est renseigné. Le proxy `GET /opportunities`
+utilise le même helper : les deux consommateurs partagent donc une seule
+configuration d'identité technique.
+
+La variable reste vide dans l'environnement local tant que l'activation
+coordonnée n'a pas été décidée. Elle doit alors contenir exactement la même
+valeur que `OPPORTUNITY_CATALOG_SERVICE_TOKEN` côté Opportunity Agent. Ne jamais
+commiter le secret ni l'exposer dans Flutter, les journaux ou les réponses d'Akin.
+Voir `backend/README.md` et le contrat d'intégration côté Agent.
+
 ### `opportunity_catalog.filter`
 
 Applique les filtres détectés :
