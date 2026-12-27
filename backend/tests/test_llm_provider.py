@@ -30,7 +30,7 @@ def test_validate_plan_only_keeps_allowlisted_categories() -> None:
     assert plan["international_preference"] is True
     assert plan["student_preference"] is True
     assert plan["require_explicit_international_eligibility"] is False
-    assert plan["query_terms"] == ["artificielle", "intelligence"]
+    assert plan["query_terms"] == ["artificial intelligence"]
     assert plan["planning_mode"] == "gemini"
     assert plan["planner_prompt_version"] == "akin-search-planner-2.0.0"
 
@@ -60,7 +60,7 @@ def test_model_cannot_invent_terms_or_escalate_soft_preferences_to_hard_filters(
     assert plan["student_preference"] is False
     assert plan["require_explicit_student_target"] is False
     assert plan["require_explicit_full_funding"] is False
-    assert set(plan["query_terms"]) == {"artificielle", "intelligence"}
+    assert plan["query_terms"] == ["artificial intelligence"]
 
 
 def test_planner_prompt_is_external_versioned_and_contains_no_hallucination_rules() -> (
