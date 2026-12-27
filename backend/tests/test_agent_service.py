@@ -1,6 +1,5 @@
 """Tests for Akin's deterministic opportunity tool orchestration."""
 
-import httpx
 import pytest
 
 from app.config.settings import settings
@@ -34,7 +33,9 @@ def _item(
             "international_individual_eligibility": international,
             "funding_coverage": "AWARD_AMOUNT_PUBLISHED",
             "confidence": "HIGH",
-            "evidence": [{"field": "applicant_types", "explanation": "Source evidence."}],
+            "evidence": [
+                {"field": "applicant_types", "explanation": "Source evidence."}
+            ],
         },
         "attribution": "Source attribution.",
     }
@@ -51,7 +52,7 @@ def test_plan_instruction_detects_compound_french_filters() -> None:
     assert plan["intent"] == "FIND_INTERNATIONAL_OPPORTUNITIES"
 
 
-def test_international_filter_requires_explicit_allowance() -> None:
+def test_international_preference_keeps_unknown_and_conflicting_candidates() -> None:
     items = [
         _item(title="Open fellowship", international="EXPLICITLY_ALLOWED"),
         _item(title="Restricted fellowship", international="EXPLICITLY_RESTRICTED"),
@@ -64,7 +65,57 @@ def test_international_filter_requires_explicit_allowance() -> None:
 
     results = agent_service._filter_catalog(items, plan)
 
-    assert [item["title"] for item in results] == ["Open fellowship"]
+    titles = [item["title"] for item in results]
+    assert "Open fellowship" in titles
+    assert "Unclear fellowship" in titles
+    assert "Conflicting fellowship" in titles
+    assert "Restricted fellowship" not in titles
+
+
+def test_strict_international_request_requires_explicit_allowance() -> None:
+    items = [
+        _item(title="Open fellowship", international="EXPLICITLY_ALLOWED"),
+        _item(title="Unclear fellowship", international="NOT_STATED"),
+    ]
+    plan = agent_service.plan_instruction(
+        "Trouve uniquement des programmes dont l’éligibilité internationale est explicitement confirmée"
+    )
+
+    assert plan["require_explicit_international_eligibility"] is True
+    assert [item["title"] for item in agent_service._filter_catalog(items, plan)] == [
+        "Open fellowship"
+    ]
+
+
+def test_keyword_match_does_not_drop_other_relevant_category_candidates() -> None:
+    scholarship = _item(
+        title="Public Health Scholarship",
+        opportunity_type="SCHOLARSHIP",
+    )
+    fellowship = _item(
+        title="Artificial Intelligence Research Fellowship",
+        opportunity_type="FELLOWSHIP",
+    )
+    plan = agent_service.plan_instruction(
+        "Trouve des bourses en intelligence artificielle"
+    )
+
+    results = agent_service._filter_catalog([scholarship, fellowship], plan)
+
+    titles = [item["title"] for item in results]
+    assert "Public Health Scholarship" in titles
+    assert "Artificial Intelligence Research Fellowship" in titles
+    ranked = agent_service._rank_catalog([scholarship, fellowship], plan)
+    public_health = next(
+        candidate
+        for candidate in ranked
+        if candidate["item"]["title"] == "Public Health Scholarship"
+    )
+    prepared = agent_service._result_item(public_health, plan)
+    assert prepared["match_level"] == "POTENTIAL"
+    assert any(
+        "possibilité contextuelle" in warning for warning in prepared["warnings"]
+    )
 
 
 def test_student_filter_excludes_institutional_awards() -> None:
@@ -95,7 +146,51 @@ def test_category_filter_handles_scholarships_and_fellowships() -> None:
 
     results = agent_service._filter_catalog(items, plan)
 
-    assert [item["title"] for item in results] == ["Student scholarship"]
+    titles = [item["title"] for item in results]
+    assert titles[0] == "Student scholarship"
+    assert "Postdoctoral fellowship" in titles
+    assert "University research funding" not in titles
+
+
+def test_student_preference_keeps_unknown_audience_but_excludes_organization_only() -> (
+    None
+):
+    unknown = _item(
+        title="Fellowship with unspecified audience",
+        audience="NOT_SPECIFIED",
+        segments=[],
+        student_relevance="UNKNOWN",
+    )
+    organization = _item(
+        title="University institutional award",
+        audience="ORGANIZATIONS",
+        segments=["HIGHER_EDUCATION_INSTITUTIONS"],
+        student_relevance="INDIRECT_INSTITUTIONAL",
+    )
+    plan = agent_service.plan_instruction("Trouve des programmes pour étudiants")
+
+    results = agent_service._filter_catalog([unknown, organization], plan)
+
+    assert [item["title"] for item in results] == [
+        "Fellowship with unspecified audience"
+    ]
+
+
+def test_funding_preference_keeps_unreported_funding_unless_full_funding_is_required() -> (
+    None
+):
+    funded = _item(title="Funded fellowship")
+    unknown = _item(title="Fellowship with unknown funding")
+    unknown["classification"]["funding_coverage"] = "NOT_SPECIFIED"
+
+    preference = agent_service.plan_instruction("Trouve des fellowships financés")
+    strict = agent_service.plan_instruction(
+        "Trouve uniquement des programmes entièrement financés explicitement confirmés"
+    )
+
+    assert unknown in agent_service._filter_catalog([funded, unknown], preference)
+    assert strict["require_explicit_full_funding"] is True
+    assert unknown not in agent_service._filter_catalog([funded, unknown], strict)
 
 
 class FakeUpstreamResponse:
@@ -156,7 +251,10 @@ async def test_execute_instruction_returns_trace_and_source_backed_results(
         "opportunity_catalog.filter",
     ]
     assert result["result_count"] == 1
-    assert result["results"][0]["publication_url"] == "https://example.org/opportunity/12345"
+    assert (
+        result["results"][0]["publication_url"]
+        == "https://example.org/opportunity/12345"
+    )
     assert result["results"][0]["evidence"][0]["field"] == "applicant_types"
     assert [step["status"] for step in result["steps"]] == [
         "completed",
@@ -174,7 +272,9 @@ async def test_execute_instruction_returns_trace_and_source_backed_results(
 
 
 @pytest.mark.asyncio
-async def test_execute_instruction_asks_for_clarification_before_using_tools(monkeypatch) -> None:
+async def test_execute_instruction_asks_for_clarification_before_using_tools(
+    monkeypatch,
+) -> None:
     async def fake_plan(_message: str):
         return {
             "intent": "SEARCH_OPPORTUNITIES",
@@ -189,7 +289,9 @@ async def test_execute_instruction_asks_for_clarification_before_using_tools(mon
         }
 
     async def unexpected_catalog_call(*args, **kwargs):
-        raise AssertionError("Le catalogue ne doit pas être appelé avant clarification.")
+        raise AssertionError(
+            "Le catalogue ne doit pas être appelé avant clarification."
+        )
 
     monkeypatch.setattr(agent_service, "plan_with_gemini", fake_plan)
     monkeypatch.setattr(agent_service.httpx, "AsyncClient", unexpected_catalog_call)
@@ -197,6 +299,116 @@ async def test_execute_instruction_asks_for_clarification_before_using_tools(mon
     result = await agent_service.execute_instruction("Trouve-moi quelque chose")
 
     assert result["status"] == "needs_input"
-    assert result["assistant_message"] == "Tu recherches plutôt un stage ou une bourse ?"
+    assert (
+        result["assistant_message"] == "Tu recherches plutôt un stage ou une bourse ?"
+    )
     assert result["tools_used"] == []
     assert result["animation_state"] == "listening"
+
+
+@pytest.mark.asyncio
+async def test_execute_instruction_reads_multiple_catalog_pages(monkeypatch) -> None:
+    monkeypatch.setattr(agent_service, "plan_with_gemini", lambda _message: _none())
+    monkeypatch.setattr(
+        settings, "OPPORTUNITY_AGENT_SERVICE_TOKEN", "eventlink-test-service-token"
+    )
+    first_page = []
+    for index in range(50):
+        item = _item(title=f"Old unrelated fellowship {index}")
+        item["source_item_id"] = f"source-{index}"
+        item["external_id"] = str(index)
+        first_page.append(item)
+    second_page_item = _item(title="Artificial Intelligence Fellowship")
+    second_page_item["source_item_id"] = "source-page-2"
+    second_page_item["external_id"] = "page-2"
+
+    class Response(FakeUpstreamResponse):
+        def __init__(self, payload: dict) -> None:
+            super().__init__(payload)
+
+    class PagedClient:
+        def __init__(self, **kwargs) -> None:
+            self.calls: list[dict] = []
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, url: str, *, params: dict, headers: dict):
+            self.calls.append({"url": url, "params": params, "headers": headers})
+            if params["offset"] == 0:
+                return Response(
+                    {"items": first_page, "limit": 50, "offset": 0, "has_more": True}
+                )
+            return Response(
+                {
+                    "items": [second_page_item],
+                    "limit": 50,
+                    "offset": 50,
+                    "has_more": False,
+                }
+            )
+
+    clients: list[PagedClient] = []
+
+    def fake_client(**kwargs):
+        client = PagedClient(**kwargs)
+        clients.append(client)
+        return client
+
+    monkeypatch.setattr(agent_service.httpx, "AsyncClient", fake_client)
+
+    result = await agent_service.execute_instruction(
+        "Trouve des fellowships en intelligence artificielle"
+    )
+
+    assert len(clients[0].calls) == 2
+    assert [call["params"]["offset"] for call in clients[0].calls] == [0, 50]
+    assert result["result_summary"]["catalog_count"] == 51
+    assert result["result_summary"]["pages_read"] == 2
+    assert result["result_summary"]["catalog_complete"] is True
+    assert result["status"] == "completed"
+    assert result["result_count"] == 4
+    assert result["results"][0]["source_item_id"] == "source-page-2"
+    assert any(
+        "source-page-2" == item["source_item_id"] and item["match_level"] == "STRONG"
+        for item in result["results"]
+    )
+    assert sum(item["match_level"] == "POTENTIAL" for item in result["results"]) == 3
+
+
+@pytest.mark.asyncio
+async def test_execute_instruction_marks_catalog_scan_partial_when_page_cap_is_reached(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(agent_service, "plan_with_gemini", lambda _message: _none())
+    monkeypatch.setattr(agent_service, "MAX_CATALOG_PAGES", 1)
+
+    class OnePageClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, url: str, *, params: dict, headers: dict):
+            item = _item(title="Open fellowship")
+            return FakeUpstreamResponse(
+                {"items": [item], "limit": 50, "offset": 0, "has_more": True}
+            )
+
+    monkeypatch.setattr(
+        agent_service.httpx, "AsyncClient", lambda **kwargs: OnePageClient()
+    )
+
+    result = await agent_service.execute_instruction("Trouve des fellowships")
+
+    assert result["status"] == "partial"
+    assert result["result_summary"]["catalog_complete"] is False
+    assert "parcours du catalogue est partiel" in result["assistant_message"]
+
+
+async def _none():
+    return None
