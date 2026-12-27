@@ -3,6 +3,7 @@
 import httpx
 import pytest
 
+from app.config.settings import settings
 from app.services import agent_service
 
 
@@ -131,6 +132,9 @@ class FakeAsyncClient:
 async def test_execute_instruction_returns_trace_and_source_backed_results(
     monkeypatch,
 ) -> None:
+    monkeypatch.setattr(
+        settings, "OPPORTUNITY_AGENT_SERVICE_TOKEN", "eventlink-test-service-token"
+    )
     payload = {"items": [_item(title="Postdoctoral Research Fellowship")]}
     clients: list[FakeAsyncClient] = []
 
@@ -161,6 +165,10 @@ async def test_execute_instruction_returns_trace_and_source_backed_results(
         "completed",
     ]
     assert clients[0].calls[0]["params"] == {"limit": 50, "offset": 0}
+    assert clients[0].calls[0]["headers"] == {
+        "Accept": "application/json",
+        "Authorization": "Bearer eventlink-test-service-token",
+    }
     assert clients[0].options["follow_redirects"] is False
     assert clients[0].options["trust_env"] is False
 

@@ -3,6 +3,7 @@
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from app.config.settings import settings
 from app.routes import opportunity_routes
 from app.utils.dependencies import get_current_user_id
 
@@ -66,6 +67,9 @@ def test_opportunity_proxy_requires_an_authenticated_eventlink_session() -> None
 
 
 def test_opportunity_proxy_validates_and_forwards_catalog_pagination(monkeypatch) -> None:
+    monkeypatch.setattr(
+        settings, "OPPORTUNITY_AGENT_SERVICE_TOKEN", "eventlink-test-service-token"
+    )
     payload = {
         "items": [
             {
@@ -139,7 +143,10 @@ def test_opportunity_proxy_validates_and_forwards_catalog_pagination(monkeypatch
         "offset": 20,
         "q": "artificial intelligence",
     }
-    assert clients[0].calls[0]["headers"]["Accept"] == "application/json"
+    assert clients[0].calls[0]["headers"] == {
+        "Accept": "application/json",
+        "Authorization": "Bearer eventlink-test-service-token",
+    }
     assert clients[0].options["follow_redirects"] is False
     assert clients[0].options["trust_env"] is False
 
