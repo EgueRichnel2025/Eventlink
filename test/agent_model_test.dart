@@ -106,6 +106,7 @@ void main() {
         final result = AgentOpportunityResult.fromJson({
           'title': 'Artificial Intelligence Research Fellowship',
           'source_item_id': 'web-search:source:tavily-search-v1:abc123',
+          'discovery_family': 'linkedin_public',
           'publication_url': 'https://example.org/opportunity',
           'match_level': 'POTENTIAL',
           'warnings': [
@@ -115,6 +116,7 @@ void main() {
         });
 
         expect(result.isWebSearchLead, isTrue);
+        expect(result.discoveryFamily, 'linkedin_public');
         expect(result.sourceItemId, startsWith('web-search:'));
         expect(result.attribution, 'Piste découverte via Tavily Search.');
         expect(result.warnings, hasLength(1));

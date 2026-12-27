@@ -750,6 +750,19 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
     }
   }
 
+  String _webDiscoveryFamilyLabel(String? family) {
+    final familyLabel = switch (family) {
+      'linkedin_public' => 'LinkedIn public indexé',
+      'facebook_public' => 'Facebook public indexé',
+      'x_public' => 'X public indexé',
+      'institutions_academia_communities' =>
+        'Sources institutionnelles et académiques',
+      'general_web' => 'Recherche Web générale',
+      _ => 'Piste Web',
+    };
+    return '$familyLabel · non vérifiée';
+  }
+
   Widget _buildAkinResultCard(AgentOpportunityResult result) {
     final typeLabel = _agentOpportunityTypeLabel(result.opportunityType);
     final isWebSearchLead = result.isWebSearchLead;
@@ -801,7 +814,10 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
           padding: const EdgeInsets.only(top: 5),
           child: Text(
             [
-              if (isWebSearchLead) 'Piste Web · non vérifiée' else typeLabel,
+              if (isWebSearchLead)
+                _webDiscoveryFamilyLabel(result.discoveryFamily)
+              else
+                typeLabel,
               if (result.agency?.isNotEmpty == true) result.agency!,
             ].join(' · '),
             maxLines: 2,

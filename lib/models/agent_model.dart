@@ -142,6 +142,7 @@ class AgentOpportunityResult {
   final List<Map<String, dynamic>> evidence;
   final List<String> applicantTypes;
   final String? attribution;
+  final String? discoveryFamily;
 
   const AgentOpportunityResult({
     required this.title,
@@ -165,6 +166,7 @@ class AgentOpportunityResult {
     this.matchReasons = const [],
     this.warnings = const [],
     this.attribution,
+    this.discoveryFamily,
   });
 
   bool get isWebSearchLead => sourceItemId?.startsWith('web-search:') ?? false;
@@ -202,6 +204,7 @@ class AgentOpportunityResult {
           : const [],
       applicantTypes: strings(json['applicant_types']),
       attribution: json['attribution']?.toString(),
+      discoveryFamily: json['discovery_family']?.toString(),
     );
   }
 }
