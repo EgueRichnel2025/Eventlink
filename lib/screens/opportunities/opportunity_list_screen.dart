@@ -847,12 +847,45 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
             label: 'Éligibilité internationale',
             value: _agentEligibilityLabel(result.internationalEligibility),
           ),
+          if (result.matchLevel == 'POTENTIAL') ...[
+            const SizedBox(height: AppSpacing.sm),
+            _detailLine(
+              icon: Icons.fact_check_outlined,
+              label: 'Pertinence de la piste',
+              value: 'Piste contextuelle à examiner ; le domaine demandé n’est pas confirmé dans les champs consultés.',
+            ),
+          ],
           const SizedBox(height: AppSpacing.sm),
           _detailLine(
             icon: Icons.payments_outlined,
             label: 'Financement',
             value: _agentFundingLabel(result.fundingCoverage),
           ),
+          if (result.warnings.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.md),
+            const Text(
+              'Points à vérifier',
+              style: TextStyle(
+                color: AppColors.textPrimary,
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            ...result.warnings.take(3).map(
+              (warning) => Padding(
+                padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                child: Text(
+                  '• $warning',
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 11,
+                    height: 1.4,
+                  ),
+                ),
+              ),
+            ),
+          ],
           if (result.studentRelevance?.isNotEmpty == true) ...[
             const SizedBox(height: AppSpacing.sm),
             _detailLine(

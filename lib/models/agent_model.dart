@@ -129,6 +129,9 @@ class AgentOpportunityResult {
   final String? internationalEligibility;
   final String? fundingCoverage;
   final String? confidence;
+  final String? matchLevel;
+  final List<String> matchReasons;
+  final List<String> warnings;
   final List<Map<String, dynamic>> evidence;
   final List<String> applicantTypes;
   final String? attribution;
@@ -150,6 +153,9 @@ class AgentOpportunityResult {
     this.internationalEligibility,
     this.fundingCoverage,
     this.confidence,
+    this.matchLevel,
+    this.matchReasons = const [],
+    this.warnings = const [],
     this.attribution,
   });
 
@@ -174,6 +180,9 @@ class AgentOpportunityResult {
           json['international_individual_eligibility']?.toString(),
       fundingCoverage: json['funding_coverage']?.toString(),
       confidence: json['confidence']?.toString(),
+      matchLevel: json['match_level']?.toString(),
+      matchReasons: strings(json['match_reasons']),
+      warnings: strings(json['warnings']),
       evidence: rawEvidence is List
           ? rawEvidence
               .whereType<Map>()

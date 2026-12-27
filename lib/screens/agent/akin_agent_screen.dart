@@ -424,19 +424,16 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
   }
 
   String _assistantSummary(AgentTurnResponse response) {
-    final count = response.results.length;
+    final summary = response.assistantMessage.trim();
+    if (summary.isNotEmpty) return summary;
     if (response.execution.status == 'needs_input') {
-      return response.assistantMessage;
+      return 'J’ai besoin d’une précision pour lancer la recherche.';
     }
-    if (count > 0) {
-      final plural = count > 1 ? 's' : '';
-      return 'J’ai trouvé $count opportunité$plural qui correspondent à ta demande. '
-          'Voici un aperçu ; ouvre « Opportunités » pour consulter les conditions '
-          'et les liens officiels.';
+    if (response.results.isNotEmpty) {
+      return 'Akin a préparé ${response.results.length} piste(s). '
+          'Consulte chaque fiche pour vérifier la pertinence, l’éligibilité et la source.';
     }
-    return response.assistantMessage.trim().isNotEmpty
-        ? response.assistantMessage
-        : 'Je n’ai pas trouvé de résultat vérifiable pour cette demande.';
+    return 'Je n’ai pas trouvé de résultat vérifiable pour cette demande.';
   }
 
   void _openOpportunities(_AkinMessage message) {
