@@ -23,6 +23,15 @@ de gouvernance ; aucune source en revue n'est activée par ce document.
   prouvent pas à eux seuls un financement intégral.
 - Les catégories voisines sont identifiées comme telles ; elles ne sont jamais
   rebaptisées pour correspondre à la demande.
+- Les domaines multi-mots (par exemple « intelligence artificielle ») sont
+  conservés comme expressions ; les recherches ne les décomposent pas en mots
+  isolés. Les acronymes courts ne correspondent qu'à un token exact.
+- Une préférence internationale ou étudiante ne compense jamais l'absence de
+  correspondance thématique lorsqu'un domaine précis est demandé. Les pistes de
+  catégorie sans correspondance textuelle peuvent rester en nombre limité, mais
+  doivent être étiquetées comme contextuelles et averties.
+- Quand la cible étudiante n'est pas confirmée par les champs structurés, la fiche
+  affiche un avertissement distinct de l'éligibilité internationale.
 
 ## Politique anti-hallucination
 

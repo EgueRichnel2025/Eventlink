@@ -111,6 +111,20 @@ STOP_WORDS = {
     "personnes",
     "physique",
     "physiques",
+    "uniquement",
+    "exclusivement",
+    "seulement",
+    "explicitement",
+    "officiellement",
+    "confirmee",
+    "confirme",
+    "confirmation",
+    "autorisee",
+    "autorise",
+    "dont",
+    "selon",
+    "preuve",
+    "preuves",
 }
 
 CATEGORY_TERMS = {
@@ -240,11 +254,29 @@ RELATED_CATEGORY_TYPES = {
     "OTHER_FUNDING": {"BUSINESS_SUPPORT", "RESEARCH_FUNDING"},
 }
 
+DOMAIN_PHRASES = {
+    "intelligence artificielle": "artificial intelligence",
+    "artificial intelligence": "artificial intelligence",
+    "machine learning": "machine learning",
+    "apprentissage automatique": "machine learning",
+    "deep learning": "deep learning",
+    "computer vision": "computer vision",
+    "vision par ordinateur": "computer vision",
+    "natural language processing": "natural language processing",
+    "traitement du langage naturel": "natural language processing",
+    "reinforcement learning": "reinforcement learning",
+    "apprentissage par renforcement": "reinforcement learning",
+}
+
 TERM_SYNONYMS = {
     "ia": {"artificial intelligence", "machine learning", "deep learning", "ai"},
     "ai": {"artificial intelligence", "machine learning", "deep learning"},
-    "intelligence": {"artificial intelligence"},
-    "artificielle": {"artificial intelligence"},
+    "artificial intelligence": {"machine learning", "deep learning", "ai"},
+    "machine learning": {"artificial intelligence", "deep learning"},
+    "deep learning": {"artificial intelligence", "machine learning"},
+    "computer vision": {"image recognition", "visual recognition"},
+    "natural language processing": {"nlp", "language models"},
+    "reinforcement learning": {"apprentissage par renforcement"},
     "recherche": {"research", "scientific research"},
     "rechercheur": {"researcher", "researchers"},
     "agriculture": {"agricultural", "farming", "crop"},
@@ -292,15 +324,24 @@ def plan_instruction(message: str) -> dict[str, Any]:
     compare = bool(tokens.intersection(COMPARE_TERMS))
     funding_preference = bool(tokens.intersection(FUNDING_TERMS))
 
-    query_terms = sorted(tokens - STOP_WORDS)
-    for terms in CATEGORY_TERMS.values():
-        query_terms = [term for term in query_terms if term not in terms]
-    query_terms = [
-        term
-        for term in query_terms
-        if term
-        not in INTERNATIONAL_TERMS | STUDENT_TERMS | COMPARE_TERMS | FUNDING_TERMS
-    ]
+    normalized_words = re.findall(r"[a-z0-9]+", normalized)
+    normalized_phrase_text = f" {' '.join(normalized_words)} "
+    query_terms_set: set[str] = set()
+    consumed_phrase_tokens: set[str] = set()
+    for phrase, canonical_term in DOMAIN_PHRASES.items():
+        if f" {phrase} " in normalized_phrase_text:
+            query_terms_set.add(canonical_term)
+            consumed_phrase_tokens.update(_tokens(phrase))
+
+    excluded_terms = set(STOP_WORDS)
+    for category_terms in CATEGORY_TERMS.values():
+        excluded_terms.update(category_terms)
+    excluded_terms.update(INTERNATIONAL_TERMS)
+    excluded_terms.update(STUDENT_TERMS)
+    excluded_terms.update(COMPARE_TERMS)
+    excluded_terms.update(FUNDING_TERMS)
+    query_terms_set.update(tokens - excluded_terms - consumed_phrase_tokens)
+    query_terms = sorted(query_terms_set)
 
     require_explicit_international_eligibility = bool(
         international_preference and STRICT_INTERNATIONAL_PATTERN.search(normalized)
@@ -359,6 +400,19 @@ def _metadata(item: dict[str, Any]) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _matches_search_term(
+    term: str,
+    searchable: str,
+    searchable_tokens: set[str],
+) -> bool:
+    normalized_term = _normalise(term).strip()
+    if not normalized_term:
+        return False
+    if " " in normalized_term:
+        return normalized_term in searchable
+    return normalized_term in searchable_tokens
+
+
 def _score_item(item: dict[str, Any], query_terms: list[str]) -> int:
     searchable = _normalise(
         _flatten(
@@ -373,17 +427,14 @@ def _score_item(item: dict[str, Any], query_terms: list[str]) -> int:
     searchable_tokens = _tokens(searchable)
     score = 0
     for term in query_terms:
-        normalized_term = _normalise(term)
+        normalized_term = _normalise(term).strip()
         if not normalized_term:
             continue
-        if normalized_term in searchable:
+        if _matches_search_term(normalized_term, searchable, searchable_tokens):
             score += 5 if " " in normalized_term else 3
             continue
-        if normalized_term in searchable_tokens:
-            score += 3
-            continue
         for synonym in TERM_SYNONYMS.get(normalized_term, set()):
-            if synonym in searchable or _tokens(synonym).issubset(searchable_tokens):
+            if _matches_search_term(synonym, searchable, searchable_tokens):
                 score += 2
                 break
     return score
@@ -391,10 +442,12 @@ def _score_item(item: dict[str, Any], query_terms: list[str]) -> int:
 
 def _is_individual_candidate(classification: dict[str, Any]) -> bool:
     audience = classification.get("target_audience")
+    if audience == "ORGANIZATIONS":
+        return False
+    if audience in {"INDIVIDUALS", "INDIVIDUALS_AND_ORGANIZATIONS"}:
+        return True
     segments = set(classification.get("audience_segments") or [])
-    return audience in {"INDIVIDUALS", "INDIVIDUALS_AND_ORGANIZATIONS"} or bool(
-        segments.intersection({"INDIVIDUALS", "STUDENTS", "RESEARCHERS"})
-    )
+    return bool(segments.intersection({"INDIVIDUALS", "STUDENTS", "RESEARCHERS"}))
 
 
 def _rank_catalog(
@@ -549,19 +602,18 @@ def _rank_catalog(
         strong_matches = [
             candidate for candidate in candidates if candidate["query_score"] > 0
         ]
-        has_contextual_constraint = bool(
-            categories
-            or student_preference
-            or international_preference
-            or funding_preference
-        )
-        if strong_matches and has_contextual_constraint:
+        if categories:
             contextual_matches = [
-                candidate for candidate in candidates if candidate["query_score"] == 0
+                candidate
+                for candidate in candidates
+                if candidate["query_score"] == 0
+                and (candidate["category_match"] or candidate["related_category"])
             ][:MAX_CONTEXTUAL_CANDIDATES]
             candidates = strong_matches + contextual_matches
-        elif strong_matches:
-            # A pure keyword search must have an actual text match.
+        else:
+            # International/student/funding preferences cannot compensate for a
+            # missing domain match. Broad searches remain broad only when the
+            # user did not specify a topical keyword.
             candidates = strong_matches
 
     candidates.sort(
@@ -621,6 +673,26 @@ def _result_item(
         )
     elif international_status == "EXPLICITLY_RESTRICTED":
         warnings.append("La classification source relève une restriction explicite.")
+
+    student_preference = bool(
+        plan.get("student_preference", plan.get("student_only", False))
+    )
+    student_relevance = classification.get("student_relevance", "UNKNOWN")
+    student_segments = set(classification.get("audience_segments") or [])
+    if student_preference and not (
+        "STUDENTS" in student_segments
+        or student_relevance in {"DIRECT", "POTENTIALLY_DIRECT"}
+    ):
+        warnings.append(
+            "La source ne confirme pas que les étudiants peuvent candidater directement. "
+            "Le public cible doit être vérifié avant de considérer cette piste comme adaptée."
+        )
+
+    if not item.get("publication_url"):
+        warnings.append(
+            "Le catalogue ne fournit pas de lien officiel pour cette annonce ; "
+            "ses conditions ne peuvent pas être vérifiées depuis cette fiche."
+        )
 
     if funding in {"NOT_SPECIFIED", None} and plan.get(
         "funding_preference", plan.get("funding_request", False)

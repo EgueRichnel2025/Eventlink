@@ -118,6 +118,31 @@ def test_keyword_match_does_not_drop_other_relevant_category_candidates() -> Non
     )
 
 
+def test_international_student_preferences_do_not_replace_missing_domain_match() -> (
+    None
+):
+    unrelated = _item(
+        title="Aquatic Invasive Species Grant",
+        opportunity_type="OTHER_FUNDING",
+        audience="UNRESTRICTED_ENTITY_TYPES",
+        student_relevance="UNKNOWN",
+    )
+    relevant = _item(
+        title="Artificial Intelligence Fellowship",
+        opportunity_type="FELLOWSHIP",
+        audience="INDIVIDUALS",
+        segments=["STUDENTS"],
+        student_relevance="DIRECT",
+    )
+    plan = agent_service.plan_instruction(
+        "Trouve des opportunités internationales pour étudiants en intelligence artificielle"
+    )
+
+    results = agent_service._filter_catalog([unrelated, relevant], plan)
+
+    assert [item["title"] for item in results] == ["Artificial Intelligence Fellowship"]
+
+
 def test_student_filter_excludes_institutional_awards() -> None:
     items = [
         _item(title="Individual fellowship"),
@@ -152,6 +177,34 @@ def test_category_filter_handles_scholarships_and_fellowships() -> None:
     assert "University research funding" not in titles
 
 
+def test_multiword_ai_query_uses_complete_phrases_not_isolated_words() -> None:
+    plan = agent_service.plan_instruction(
+        "Trouve des opportunités internationales pour étudiants en intelligence artificielle"
+    )
+    assert plan["query_terms"] == ["artificial intelligence"]
+
+    super_intelligence = _item(title="Super Intelligence Award")
+    machine_learning = _item(title="Machine Learning Research Award")
+    artificial_intelligence = _item(title="Artificial Intelligence Fellowship")
+
+    assert agent_service._score_item(super_intelligence, plan["query_terms"]) == 0
+    assert agent_service._score_item(machine_learning, plan["query_terms"]) > 0
+    assert agent_service._score_item(artificial_intelligence, plan["query_terms"]) > 0
+
+
+def test_two_letter_ai_acronyms_require_exact_tokens() -> None:
+    assert agent_service._score_item(_item(title="Training Opportunity"), ["ai"]) == 0
+    assert agent_service._score_item(_item(title="AI Research Opportunity"), ["ai"]) > 0
+
+
+def test_organization_only_audience_overrides_researcher_segment() -> None:
+    classification = {
+        "target_audience": "ORGANIZATIONS",
+        "audience_segments": ["RESEARCHERS"],
+    }
+    assert agent_service._is_individual_candidate(classification) is False
+
+
 def test_student_preference_keeps_unknown_audience_but_excludes_organization_only() -> (
     None
 ):
@@ -174,6 +227,31 @@ def test_student_preference_keeps_unknown_audience_but_excludes_organization_onl
     assert [item["title"] for item in results] == [
         "Fellowship with unspecified audience"
     ]
+
+
+def test_student_and_source_unknowns_are_explicitly_warned() -> None:
+    item = _item(
+        title="AI research opportunity",
+        audience="UNRESTRICTED_ENTITY_TYPES",
+        segments=["RESEARCHERS"],
+        student_relevance="UNKNOWN",
+    )
+    item["publication_url"] = None
+    plan = agent_service.plan_instruction(
+        "Trouve des opportunités internationales pour étudiants en intelligence artificielle"
+    )
+    candidate = next(
+        candidate for candidate in agent_service._rank_catalog([item], plan)
+    )
+
+    result = agent_service._result_item(candidate, plan)
+
+    assert any(
+        "ne confirme pas que les étudiants" in warning for warning in result["warnings"]
+    )
+    assert any(
+        "ne fournit pas de lien officiel" in warning for warning in result["warnings"]
+    )
 
 
 def test_funding_preference_keeps_unreported_funding_unless_full_funding_is_required() -> (
