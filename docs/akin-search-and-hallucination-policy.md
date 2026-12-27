@@ -32,6 +32,10 @@ de gouvernance ; aucune source en revue n'est activée par ce document.
   doivent être étiquetées comme contextuelles et averties.
 - Quand la cible étudiante n'est pas confirmée par les champs structurés, la fiche
   affiche un avertissement distinct de l'éligibilité internationale.
+- Le niveau global STRONG n'est attribué que si la correspondance thématique et
+  tous les critères demandés qui peuvent être vérifiés sont confirmés. Si un critère
+  clé reste inconnu (pays, public cible, financement ou lien officiel), le niveau
+  global reste POTENTIAL, même lorsque le thème correspond clairement.
 
 ## Politique anti-hallucination
 

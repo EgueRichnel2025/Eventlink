@@ -852,7 +852,7 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
             _detailLine(
               icon: Icons.fact_check_outlined,
               label: 'Pertinence de la piste',
-              value: 'Piste contextuelle à examiner ; le domaine demandé n’est pas confirmé dans les champs consultés.',
+              value: 'Piste à examiner : au moins un critère demandé (thème, public cible, éligibilité ou financement) reste à confirmer dans la source.',
             ),
           ],
           const SizedBox(height: AppSpacing.sm),

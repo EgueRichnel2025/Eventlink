@@ -229,6 +229,43 @@ def test_student_preference_keeps_unknown_audience_but_excludes_organization_onl
     ]
 
 
+def test_strong_match_requires_requested_audience_and_international_eligibility() -> (
+    None
+):
+    item = _item(
+        title="Artificial Intelligence Fellowship",
+        audience="NOT_SPECIFIED",
+        segments=["RESEARCHERS"],
+        student_relevance="UNKNOWN",
+        international="NOT_STATED",
+    )
+    plan = agent_service.plan_instruction(
+        "Trouve des opportunités internationales pour étudiants en intelligence artificielle"
+    )
+    candidate = agent_service._rank_catalog([item], plan)[0]
+
+    result = agent_service._result_item(candidate, plan)
+
+    assert candidate["query_score"] > 0
+    assert result["match_level"] == "POTENTIAL"
+
+
+def test_strong_match_requires_all_requested_criteria_to_be_confirmed() -> None:
+    item = _item(
+        title="Artificial Intelligence Student Fellowship",
+        audience="INDIVIDUALS",
+        segments=["INDIVIDUALS", "STUDENTS"],
+        student_relevance="DIRECT",
+        international="EXPLICITLY_ALLOWED",
+    )
+    plan = agent_service.plan_instruction(
+        "Trouve des opportunités internationales pour étudiants en intelligence artificielle"
+    )
+    candidate = agent_service._rank_catalog([item], plan)[0]
+
+    assert agent_service._result_item(candidate, plan)["match_level"] == "STRONG"
+
+
 def test_student_and_source_unknowns_are_explicitly_warned() -> None:
     item = _item(
         title="AI research opportunity",

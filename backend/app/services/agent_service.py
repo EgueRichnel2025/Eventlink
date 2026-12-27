@@ -718,6 +718,38 @@ def _result_item(
             "correspondance thématique confirmée."
         )
 
+    query_terms = list(plan.get("query_terms") or [])
+    if query_terms:
+        has_topic_match = candidate["query_score"] >= (
+            2 if len(query_terms) <= 1 else 5
+        )
+    elif plan.get("categories"):
+        has_topic_match = candidate["category_match"]
+    else:
+        has_topic_match = True
+    requested_criteria_confirmed = True
+    if plan.get("categories") and not candidate["category_match"]:
+        requested_criteria_confirmed = False
+    if plan.get("international_preference", plan.get("international_only", False)):
+        requested_criteria_confirmed &= international_status == "EXPLICITLY_ALLOWED"
+    if student_preference:
+        requested_criteria_confirmed &= (
+            "STUDENTS" in student_segments
+            or student_relevance in {"DIRECT", "POTENTIALLY_DIRECT"}
+        )
+    if plan.get("funding_preference", plan.get("funding_request", False)):
+        requested_criteria_confirmed &= funding in {
+            "FULLY_FUNDED_EXPLICIT",
+            "PARTIAL_FUNDING_EXPLICIT",
+            "AWARD_AMOUNT_PUBLISHED",
+            "NO_COST_SHARING_REPORTED",
+        }
+    if not item.get("publication_url"):
+        requested_criteria_confirmed = False
+    match_level = (
+        "STRONG" if has_topic_match and requested_criteria_confirmed else "POTENTIAL"
+    )
+
     return {
         "source_item_id": item.get("source_item_id"),
         "external_id": item.get("external_id"),
@@ -749,15 +781,7 @@ def _result_item(
         "cost_sharing": metadata.get("cost_sharing"),
         "match_score": candidate["score"],
         "match_reasons": candidate["reasons"],
-        "match_level": (
-            "STRONG"
-            if (
-                (not plan.get("query_terms") and candidate["category_match"])
-                or candidate["query_score"]
-                >= (2 if len(plan.get("query_terms") or []) <= 1 else 5)
-            )
-            else "POTENTIAL"
-        ),
+        "match_level": match_level,
         "warnings": warnings,
         "attribution": item.get("attribution"),
     }
