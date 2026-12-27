@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 import unicodedata
 from datetime import UTC, datetime
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 
@@ -479,6 +480,7 @@ def _rank_catalog(
 
     for item in items:
         classification = _classification(item)
+        metadata = _metadata(item)
         intl_status = classification.get(
             "international_individual_eligibility", "NOT_STATED"
         )
@@ -547,6 +549,16 @@ def _rank_catalog(
 
         score = query_score
         reasons: list[str] = []
+        if metadata.get("_akin_web_search_lead") is True:
+            provider_score = metadata.get("search_provider_score")
+            if isinstance(provider_score, (int, float)) and not isinstance(
+                provider_score, bool
+            ):
+                score += round(max(0.0, min(1.0, float(provider_score))) * 4)
+                reasons.append(
+                    "Le moteur Web a classé cette page comme pertinente ; ce signal ne confirme "
+                    "ni l'éligibilité ni les conditions de l'annonce."
+                )
         if category_match:
             score += 35
             reasons.append("Catégorie correspondante détectée.")
@@ -670,6 +682,14 @@ def _result_item(
     )
     funding = classification.get("funding_coverage", "NOT_SPECIFIED")
     warnings: list[str] = []
+    is_web_search_lead = metadata.get("_akin_web_search_lead") is True
+
+    if is_web_search_lead:
+        warnings.append(
+            "Piste découverte par recherche Web, pas encore vérifiée auprès de l'organisateur. "
+            "Le type de programme, les dates, l'éligibilité et le financement doivent être "
+            "confirmés sur la page officielle."
+        )
 
     if international_status == "NOT_STATED":
         warnings.append(
@@ -747,7 +767,7 @@ def _result_item(
             "AWARD_AMOUNT_PUBLISHED",
             "NO_COST_SHARING_REPORTED",
         }
-    if not item.get("publication_url"):
+    if not item.get("publication_url") or is_web_search_lead:
         requested_criteria_confirmed = False
     match_level = (
         "STRONG" if has_topic_match and requested_criteria_confirmed else "POTENTIAL"
@@ -876,6 +896,161 @@ async def _fetch_catalog(
     return items, complete, pages_read, offset
 
 
+def _web_search_result_item(
+    hit: dict[str, Any],
+    *,
+    source_id: str,
+    provider_id: str,
+    retrieved_at: str,
+) -> dict[str, Any] | None:
+    """Convert a live search hit into an unverified, non-canonical Akin candidate."""
+    title = hit.get("title")
+    url = hit.get("url")
+    excerpt = hit.get("content")
+    if not all(
+        isinstance(value, str) and value.strip() for value in (title, url, excerpt)
+    ):
+        return None
+
+    normalized_url = url.strip()
+    digest = hashlib.sha256(normalized_url.encode("utf-8")).hexdigest()[:24]
+    provider_score = hit.get("score")
+    if (
+        isinstance(provider_score, bool)
+        or not isinstance(provider_score, (int, float))
+        or not 0 <= float(provider_score) <= 1
+    ):
+        provider_score = None
+
+    published_date = hit.get("published_date")
+    display_provider = {
+        "tavily-search-v1": "Tavily Search",
+    }.get(provider_id, provider_id)
+    return {
+        "source_item_id": f"web-search:{source_id}:{provider_id}:{digest}",
+        "external_id": None,
+        "title": title.strip()[:1000],
+        "agency": None,
+        "publication_url": normalized_url,
+        "published_at": published_date if isinstance(published_date, str) else None,
+        "source_updated_at": None,
+        "retrieved_at": retrieved_at,
+        "metadata": {
+            "_akin_web_search_lead": True,
+            "search_provider": provider_id,
+            "search_excerpt": excerpt.strip()[:4000],
+            "search_provider_score": (
+                float(provider_score) if provider_score is not None else None
+            ),
+            "applicant_types": [],
+            "eligibility_text": None,
+            "funding_instruments": [],
+            "funding_categories": [],
+            "cost_sharing": None,
+        },
+        "classification": {
+            "opportunity_type": "UNCLASSIFIED",
+            "target_audience": "NOT_SPECIFIED",
+            "audience_segments": [],
+            "student_relevance": "UNKNOWN",
+            "student_relevance_score": 0,
+            "international_individual_eligibility": "NOT_STATED",
+            "international_organization_eligibility": "NOT_STATED",
+            "funding_coverage": "NOT_SPECIFIED",
+            "confidence": "LOW",
+            "evidence": [],
+        },
+        "attribution": (
+            f"Piste découverte via {display_provider}. Informations à vérifier sur la page "
+            "officielle de l'organisateur."
+        ),
+    }
+
+
+async def _fetch_web_search_leads(
+    client: httpx.AsyncClient,
+    query: str,
+) -> tuple[list[dict[str, Any]], str | None, bool]:
+    """Fetch governed live Web search leads; failure never breaks the official catalog."""
+    source_id = settings.OPPORTUNITY_AGENT_WEB_SEARCH_SOURCE_ID
+    if not source_id:
+        return [], None, False
+    try:
+        UUID(source_id)
+    except ValueError:
+        logger.warning("Akin Web search source ID is not a valid UUID")
+        return [], "La source de recherche Web est mal configurée.", True
+
+    try:
+        response = await client.post(
+            f"{settings.OPPORTUNITY_AGENT_BASE_URL}/api/v1/search/web",
+            json={
+                "source_id": source_id,
+                "query": query[:500],
+                "max_results": 10,
+                "topic": "general",
+            },
+            headers=opportunity_agent_headers(),
+        )
+        if response.status_code == 401:
+            return [], "La recherche Web nécessite l'authentification du service.", True
+        if response.status_code == 403:
+            return [], "La source Web n'est pas autorisée pour cette recherche.", True
+        if response.status_code == 404:
+            return [], "La source Web n'est pas encore configurée dans l'agent.", True
+        if response.status_code == 429:
+            return [], "Le quota du moteur Web est momentanément atteint.", True
+        response.raise_for_status()
+        payload = response.json()
+    except (httpx.RequestError, httpx.HTTPStatusError, ValueError) as exc:
+        logger.warning("Akin Web search failed: %s", type(exc).__name__)
+        return (
+            [],
+            "La recherche Web complémentaire est momentanément indisponible.",
+            True,
+        )
+
+    if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+        return [], "La réponse de recherche Web est invalide.", True
+    if (
+        payload.get("persisted") is not False
+        or payload.get("results_are_verified_opportunities") is not False
+    ):
+        return (
+            [],
+            "La réponse du moteur Web n'a pas confirmé son statut de piste non vérifiée.",
+            True,
+        )
+
+    if payload.get("source_id") != source_id or payload.get("query") != query:
+        return [], "La provenance de la réponse de recherche Web est incohérente.", True
+
+    provider_id = payload.get("provider_id")
+    retrieved_at = payload.get("retrieved_at")
+    hits = payload.get("results")
+    if not isinstance(provider_id, str) or not isinstance(retrieved_at, str):
+        return [], "La réponse de recherche Web est incomplète.", True
+
+    normalized: list[dict[str, Any]] = []
+    seen_urls: set[str] = set()
+    for hit in hits:
+        if not isinstance(hit, dict):
+            continue
+        item = _web_search_result_item(
+            hit,
+            source_id=source_id,
+            provider_id=provider_id,
+            retrieved_at=retrieved_at,
+        )
+        if item is None:
+            continue
+        url = item["publication_url"]
+        if url not in seen_urls:
+            seen_urls.add(url)
+            normalized.append(item)
+    return normalized, None, True
+
+
 def _assistant_summary(
     *,
     plan: dict[str, Any],
@@ -883,27 +1058,34 @@ def _assistant_summary(
     results: list[dict[str, Any]],
     catalog_complete: bool,
     pages_read: int,
+    web_search_count: int = 0,
+    web_search_warning: str | None = None,
 ) -> str:
     international_preference = bool(
         plan.get("international_preference", plan.get("international_only", False))
     )
     strict_international = bool(plan.get("require_explicit_international_eligibility"))
+    catalog_source = f"le catalogue ({raw_count} annonce(s) sur {pages_read} page(s))"
+    source_summary = catalog_source
+    if web_search_count:
+        source_summary += f" et la recherche Web ({web_search_count} résultat(s))"
+
     if not results:
         if strict_international:
             summary = (
-                f"J’ai parcouru {raw_count} annonce(s), mais aucune ne confirme explicitement "
+                f"J’ai consulté {source_summary}, mais aucune piste ne confirme explicitement "
                 "l’éligibilité internationale dans les informations disponibles."
             )
         elif international_preference:
             summary = (
-                f"J’ai parcouru {raw_count} annonce(s), sans trouver de piste suffisamment "
-                "pertinente dans le catalogue consulté. Les annonces dont l’éligibilité est "
-                "simplement non précisée ne sont pas assimilées à des refus."
+                f"J’ai consulté {source_summary}, sans trouver de piste suffisamment "
+                "pertinente dans les informations disponibles. Les annonces dont l’éligibilité "
+                "est simplement non précisée ne sont pas assimilées à des refus."
             )
         else:
             summary = (
-                f"J’ai parcouru {raw_count} annonce(s), mais aucune ne correspond suffisamment "
-                "aux critères détectés dans le catalogue consulté."
+                f"J’ai consulté {source_summary}, mais aucune piste ne correspond suffisamment "
+                "aux critères détectés."
             )
     else:
         confirmed = sum(
@@ -919,10 +1101,10 @@ def _assistant_summary(
             for item in results
         )
         summary = (
-            f"J’ai parcouru {raw_count} annonce(s) sur {pages_read} page(s) et retenu "
-            f"{len(results)} piste(s) à examiner. Parmi elles : {confirmed} avec une ouverture "
-            f"internationale explicitement signalée, {unknown} avec une éligibilité non précisée "
-            f"et {conflicting} avec des signaux contradictoires."
+            f"J’ai consulté {source_summary} et retenu {len(results)} piste(s) à examiner. "
+            f"Parmi elles : {confirmed} avec une ouverture internationale explicitement "
+            f"signalée, {unknown} avec une éligibilité non précisée et {conflicting} avec "
+            "des signaux contradictoires."
         )
         if unknown:
             summary += (
@@ -930,6 +1112,13 @@ def _assistant_summary(
                 "programmes dont l’accès depuis ton pays est confirmé."
             )
 
+    if web_search_count:
+        summary += (
+            " Les résultats Web sont des pistes de découverte, pas des annonces déjà "
+            "vérifiées auprès des organisateurs."
+        )
+    if web_search_warning:
+        summary += f" {web_search_warning}"
     if not catalog_complete:
         summary += (
             " Attention : le parcours du catalogue est partiel ; d’autres annonces peuvent "
@@ -937,7 +1126,7 @@ def _assistant_summary(
         )
     summary += (
         " Les fiches et leurs avertissements reposent sur les champs et classifications "
-        "renvoyés par la source ; aucune éligibilité ou modalité de financement inconnue "
+        "renvoyés par les sources ; aucune éligibilité ou modalité de financement inconnue "
         "n’est complétée par supposition."
     )
     return summary
@@ -1004,14 +1193,49 @@ async def execute_instruction(message: str) -> dict[str, Any]:
     )
 
     try:
+        request_timeout = settings.OPPORTUNITY_AGENT_TIMEOUT_SECONDS
+        if settings.OPPORTUNITY_AGENT_WEB_SEARCH_SOURCE_ID:
+            # Tavily's bounded provider timeout is 12 seconds; keep enough headroom
+            # for the Agent's governance preflight and response normalization.
+            request_timeout = max(request_timeout, 15.0)
         async with httpx.AsyncClient(
-            timeout=settings.OPPORTUNITY_AGENT_TIMEOUT_SECONDS,
+            timeout=request_timeout,
             follow_redirects=False,
             trust_env=False,
         ) as client:
             raw_items, catalog_complete, pages_read, next_offset = await _fetch_catalog(
                 client
             )
+            web_search_source_configured = bool(
+                settings.OPPORTUNITY_AGENT_WEB_SEARCH_SOURCE_ID
+            )
+            if web_search_source_configured:
+                steps.append(
+                    {
+                        "id": "web_search",
+                        "title": "Élargir la recherche sur le Web",
+                        "detail": (
+                            "Recherche complémentaire en direct ; les résultats seront "
+                            "présentés comme des pistes non vérifiées."
+                        ),
+                        "tool": "web_search.search",
+                        "status": "running",
+                    }
+                )
+            (
+                web_search_items,
+                web_search_warning,
+                web_search_attempted,
+            ) = await _fetch_web_search_leads(client, message)
+            if web_search_source_configured:
+                steps[-1]["status"] = (
+                    "completed" if not web_search_warning else "warning"
+                )
+                steps[-1]["detail"] = (
+                    f"{len(web_search_items)} piste(s) reçue(s), non vérifiées."
+                    if not web_search_warning
+                    else web_search_warning
+                )
     except RuntimeError:
         raise
     except Exception as exc:
@@ -1036,9 +1260,11 @@ async def execute_instruction(message: str) -> dict[str, Any]:
         }
     )
 
-    ranked = _rank_catalog(raw_items, plan)
+    combined_items = raw_items + web_search_items
+    ranked = _rank_catalog(combined_items, plan)
     results = [_result_item(candidate, plan) for candidate in ranked]
-    steps[2]["status"] = "completed"
+    filter_step = next(step for step in steps if step["id"] == "filter")
+    filter_step["status"] = "completed"
     steps.append(
         {
             "id": "prepare",
@@ -1056,6 +1282,8 @@ async def execute_instruction(message: str) -> dict[str, Any]:
         results=results,
         catalog_complete=catalog_complete,
         pages_read=pages_read,
+        web_search_count=len(web_search_items),
+        web_search_warning=web_search_warning,
     )
     if planner_warning:
         assistant_message = f"{planner_warning} {assistant_message}"
@@ -1088,12 +1316,19 @@ async def execute_instruction(message: str) -> dict[str, Any]:
         "started_at": started.isoformat(),
         "completed_at": completed.isoformat(),
         "steps": steps,
-        "tools_used": ["opportunity_catalog.list", "opportunity_catalog.filter"],
+        "tools_used": [
+            "opportunity_catalog.list",
+            *(["web_search.search"] if web_search_attempted else []),
+            "opportunity_catalog.filter",
+        ],
         "result_count": len(results),
         "assistant_message": assistant_message,
         "results": results,
         "result_summary": {
             "catalog_count": len(raw_items),
+            "web_search_count": len(web_search_items),
+            "web_search_warning": web_search_warning,
+            "candidate_count": len(combined_items),
             "catalog_complete": catalog_complete,
             "pages_read": pages_read,
             "next_offset": next_offset,
@@ -1113,7 +1348,11 @@ async def execute_instruction(message: str) -> dict[str, Any]:
                 "require_explicit_full_funding": plan["require_explicit_full_funding"],
                 "query_terms": plan["query_terms"],
             },
-            "source": "Grants.gov API",
+            "source": (
+                "Grants.gov API + Web search"
+                if web_search_attempted
+                else "Grants.gov API"
+            ),
             "planner_warning": planner_warning,
         },
         "animation_state": "success" if results else "speaking",

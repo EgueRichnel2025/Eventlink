@@ -6,8 +6,8 @@ lues ici, jamais codées en dur ailleurs dans le projet.
 """
 
 import os
-from pathlib import Path
 from functools import lru_cache
+from pathlib import Path
 
 from dotenv import load_dotenv
 
@@ -71,9 +71,8 @@ class Settings:
 
     # Supabase Storage (les identifiants restent exclusivement côté backend)
     SUPABASE_URL: str = os.getenv("SUPABASE_URL", "").rstrip("/")
-    SUPABASE_SECRET_KEY: str = (
-        os.getenv("SUPABASE_SECRET_KEY")
-        or os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
+    SUPABASE_SECRET_KEY: str = os.getenv("SUPABASE_SECRET_KEY") or os.getenv(
+        "SUPABASE_SERVICE_ROLE_KEY", ""
     )
     SUPABASE_STORAGE_BUCKET: str = os.getenv(
         "SUPABASE_STORAGE_BUCKET",
@@ -95,14 +94,18 @@ class Settings:
         "OPPORTUNITY_AGENT_SERVICE_TOKEN",
         "",
     ).strip()
+    # Source ID returned by Opportunity Agent after registering and approving Tavily.
+    # Empty keeps external Web discovery disabled without affecting catalog search.
+    OPPORTUNITY_AGENT_WEB_SEARCH_SOURCE_ID: str = os.getenv(
+        "OPPORTUNITY_AGENT_WEB_SEARCH_SOURCE_ID",
+        "",
+    ).strip()
 
     # Akin reasoning provider (disabled by default; no key or paid API required)
     AKIN_LLM_PROVIDER: str = os.getenv("AKIN_LLM_PROVIDER", "none").strip().lower()
     AKIN_LLM_MODEL: str = os.getenv("AKIN_LLM_MODEL", "gemini-3.5-flash-lite").strip()
     GEMINI_API_KEY: str = _load_gemini_api_key()
-    AKIN_LLM_TIMEOUT_SECONDS: float = float(
-        os.getenv("AKIN_LLM_TIMEOUT_SECONDS", "20")
-    )
+    AKIN_LLM_TIMEOUT_SECONDS: float = float(os.getenv("AKIN_LLM_TIMEOUT_SECONDS", "20"))
 
     # Firebase Cloud Messaging (optionnel)
     FIREBASE_CREDENTIALS_PATH: str = os.getenv(

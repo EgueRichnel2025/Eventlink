@@ -1,7 +1,6 @@
 """Tests for Akin's deterministic opportunity tool orchestration."""
 
 import pytest
-
 from app.config.settings import settings
 from app.services import agent_service
 
@@ -344,6 +343,7 @@ class FakeAsyncClient:
         self.response = response
         self.options = kwargs
         self.calls: list[dict] = []
+        self.post_calls: list[dict] = []
 
     async def __aenter__(self):
         return self
@@ -353,6 +353,10 @@ class FakeAsyncClient:
 
     async def get(self, url: str, *, params: dict, headers: dict):
         self.calls.append({"url": url, "params": params, "headers": headers})
+        return self.response
+
+    async def post(self, url: str, *, json: dict, headers: dict):
+        self.post_calls.append({"url": url, "json": json, "headers": headers})
         return self.response
 
 
@@ -545,3 +549,239 @@ async def test_execute_instruction_marks_catalog_scan_partial_when_page_cap_is_r
 
 async def _none():
     return None
+
+
+def test_web_search_lead_is_always_potential_and_warns_about_unverified_fields() -> (
+    None
+):
+    lead = agent_service._web_search_result_item(
+        {
+            "title": "Artificial Intelligence Fellowship for Students",
+            "url": "https://example.org/ai-fellowship",
+            "content": "Artificial intelligence fellowship opportunity for students.",
+            "score": 0.91,
+            "published_date": "2027-01-15",
+        },
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2026-12-27T12:00:00Z",
+    )
+    assert lead is not None
+    plan = agent_service.plan_instruction(
+        "Trouve des opportunités en intelligence artificielle"
+    )
+    candidate = agent_service._rank_catalog([lead], plan)[0]
+    result = agent_service._result_item(candidate, plan)
+
+    assert result["publication_url"] == "https://example.org/ai-fellowship"
+    assert result["international_individual_eligibility"] == "NOT_STATED"
+    assert result["funding_coverage"] == "NOT_SPECIFIED"
+    assert result["match_level"] == "POTENTIAL"
+    assert any("pas encore vérifiée" in warning for warning in result["warnings"])
+    assert "Tavily" in result["attribution"]
+
+
+def test_web_search_lead_discards_missing_or_invalid_provider_fields() -> None:
+    assert (
+        agent_service._web_search_result_item(
+            {"title": "No URL", "content": "An excerpt."},
+            source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+            provider_id="tavily-search-v1",
+            retrieved_at="2026-12-27T12:00:00Z",
+        )
+        is None
+    )
+
+
+@pytest.mark.asyncio
+async def test_fetch_web_search_leads_uses_governed_agent_route_and_shared_service_token(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        settings,
+        "OPPORTUNITY_AGENT_WEB_SEARCH_SOURCE_ID",
+        "01a29233-74a7-7608-9f93-3483853fa4d5",
+    )
+    monkeypatch.setattr(
+        settings, "OPPORTUNITY_AGENT_SERVICE_TOKEN", "eventlink-test-service-token"
+    )
+    response = FakeUpstreamResponse(
+        {
+            "source_id": "01a29233-74a7-7608-9f93-3483853fa4d5",
+            "provider_id": "tavily-search-v1",
+            "query": "bourses intelligence artificielle",
+            "retrieved_at": "2026-12-27T12:00:00Z",
+            "credits_used": 1,
+            "persisted": False,
+            "results_are_verified_opportunities": False,
+            "results": [
+                {
+                    "title": "AI scholarship",
+                    "url": "https://example.org/ai-scholarship",
+                    "content": "A scholarship for students interested in AI.",
+                    "score": 0.88,
+                    "published_date": "2027-01-15",
+                }
+            ],
+        }
+    )
+    client = FakeAsyncClient(response=response)
+
+    items, warning, attempted = await agent_service._fetch_web_search_leads(
+        client,
+        "bourses intelligence artificielle",
+    )
+
+    assert attempted is True
+    assert warning is None
+    assert len(items) == 1
+    assert items[0]["metadata"]["_akin_web_search_lead"] is True
+    assert items[0]["metadata"]["search_excerpt"].startswith("A scholarship")
+    assert client.post_calls[0]["url"].endswith("/api/v1/search/web")
+    assert client.post_calls[0]["json"]["source_id"] == (
+        "01a29233-74a7-7608-9f93-3483853fa4d5"
+    )
+    assert client.post_calls[0]["headers"]["Authorization"] == (
+        "Bearer eventlink-test-service-token"
+    )
+
+
+@pytest.mark.asyncio
+async def test_fetch_web_search_leads_stays_disabled_without_source_id(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_WEB_SEARCH_SOURCE_ID", "")
+    client = FakeAsyncClient(response=FakeUpstreamResponse({"results": []}))
+
+    items, warning, attempted = await agent_service._fetch_web_search_leads(
+        client,
+        "AI scholarships",
+    )
+
+    assert items == []
+    assert warning is None
+    assert attempted is False
+    assert client.post_calls == []
+
+
+@pytest.mark.asyncio
+async def test_execute_instruction_merges_web_search_leads_as_unverified_potential_results(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(agent_service, "plan_with_gemini", lambda _message: _none())
+    monkeypatch.setattr(
+        settings,
+        "OPPORTUNITY_AGENT_WEB_SEARCH_SOURCE_ID",
+        "01a29233-74a7-7608-9f93-3483853fa4d5",
+    )
+    catalog = FakeUpstreamResponse(
+        {"items": [], "limit": 50, "offset": 0, "has_more": False}
+    )
+    web_search = FakeUpstreamResponse(
+        {
+            "source_id": "01a29233-74a7-7608-9f93-3483853fa4d5",
+            "provider_id": "tavily-search-v1",
+            "query": "Trouve des opportunités en intelligence artificielle",
+            "retrieved_at": "2026-12-27T12:00:00Z",
+            "credits_used": 1,
+            "persisted": False,
+            "results_are_verified_opportunities": False,
+            "results": [
+                {
+                    "title": "Artificial Intelligence Fellowship",
+                    "url": "https://example.org/ai-fellowship",
+                    "content": "Artificial intelligence fellowship opportunity for students.",
+                    "score": 0.9,
+                    "published_date": "2027-01-15",
+                }
+            ],
+        }
+    )
+
+    class SearchClient(FakeAsyncClient):
+        def __init__(self, **kwargs):
+            super().__init__(response=catalog, **kwargs)
+
+        async def post(self, url: str, *, json: dict, headers: dict):
+            self.post_calls.append({"url": url, "json": json, "headers": headers})
+            return web_search
+
+    clients = []
+
+    def fake_client(**kwargs):
+        client = SearchClient(**kwargs)
+        clients.append(client)
+        return client
+
+    monkeypatch.setattr(agent_service.httpx, "AsyncClient", fake_client)
+
+    result = await agent_service.execute_instruction(
+        "Trouve des opportunités en intelligence artificielle"
+    )
+
+    assert result["result_count"] == 1
+    assert result["results"][0]["match_level"] == "POTENTIAL"
+    assert any(
+        "pas encore vérifiée" in warning for warning in result["results"][0]["warnings"]
+    )
+    assert result["result_summary"]["catalog_count"] == 0
+    assert result["result_summary"]["web_search_count"] == 1
+    assert "web_search.search" in result["tools_used"]
+    assert any(step["id"] == "web_search" for step in result["steps"])
+    assert clients[0].post_calls[0]["json"]["query"] == (
+        "Trouve des opportunités en intelligence artificielle"
+    )
+
+
+@pytest.mark.asyncio
+async def test_fetch_web_search_leads_rejects_mismatched_source_or_query(
+    monkeypatch,
+) -> None:
+    source_id = "01a29233-74a7-7608-9f93-3483853fa4d5"
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_WEB_SEARCH_SOURCE_ID", source_id)
+    payload = {
+        "source_id": "00000000-0000-0000-0000-000000000001",
+        "provider_id": "tavily-search-v1",
+        "query": "different query",
+        "retrieved_at": "2026-12-27T12:00:00Z",
+        "persisted": False,
+        "results_are_verified_opportunities": False,
+        "results": [],
+    }
+    client = FakeAsyncClient(response=FakeUpstreamResponse(payload))
+
+    items, warning, attempted = await agent_service._fetch_web_search_leads(
+        client,
+        "requested query",
+    )
+
+    assert items == []
+    assert attempted is True
+    assert warning is not None and "provenance" in warning
+
+
+@pytest.mark.asyncio
+async def test_fetch_web_search_leads_requires_unverified_non_persistent_response(
+    monkeypatch,
+) -> None:
+    source_id = "01a29233-74a7-7608-9f93-3483853fa4d5"
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_WEB_SEARCH_SOURCE_ID", source_id)
+    payload = {
+        "source_id": source_id,
+        "provider_id": "tavily-search-v1",
+        "query": "requested query",
+        "retrieved_at": "2026-12-27T12:00:00Z",
+        "persisted": False,
+        "results_are_verified_opportunities": True,
+        "results": [],
+    }
+    client = FakeAsyncClient(response=FakeUpstreamResponse(payload))
+
+    items, warning, attempted = await agent_service._fetch_web_search_leads(
+        client,
+        "requested query",
+    )
+
+    assert items == []
+    assert attempted is True
+    assert warning is not None and "non vérifiée" in warning
