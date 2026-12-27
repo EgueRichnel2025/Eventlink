@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.config.settings import settings
 from app.schemas.opportunity_schemas import OpportunityCatalogPagePublic
+from app.services.opportunity_agent_client import opportunity_agent_headers
 from app.utils.dependencies import get_current_user_id
 
 logger = logging.getLogger(__name__)
@@ -33,7 +34,7 @@ async def lister_opportunites(
             response = await client.get(
                 f"{base_url}/api/v1/opportunities",
                 params={"limit": limit, "offset": offset, "q": q},
-                headers={"Accept": "application/json"},
+                headers=opportunity_agent_headers(),
             )
             if response.status_code == status.HTTP_403_FORBIDDEN:
                 raise HTTPException(

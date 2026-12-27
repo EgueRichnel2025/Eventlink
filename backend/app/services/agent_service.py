@@ -17,6 +17,7 @@ import httpx
 
 from app.config.settings import settings
 from app.services.llm_provider import plan_with_gemini
+from app.services.opportunity_agent_client import opportunity_agent_headers
 
 logger = logging.getLogger(__name__)
 
@@ -335,7 +336,7 @@ async def execute_instruction(message: str) -> dict[str, Any]:
             response = await client.get(
                 f"{settings.OPPORTUNITY_AGENT_BASE_URL}/api/v1/opportunities",
                 params={"limit": 50, "offset": 0},
-                headers={"Accept": "application/json"},
+                headers=opportunity_agent_headers(),
             )
             if response.status_code == 403:
                 raise RuntimeError("Le catalogue n’est pas autorisé à être publié.")
