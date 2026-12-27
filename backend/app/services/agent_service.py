@@ -450,6 +450,16 @@ def _is_individual_candidate(classification: dict[str, Any]) -> bool:
     return bool(segments.intersection({"INDIVIDUALS", "STUDENTS", "RESEARCHERS"}))
 
 
+def _student_target_confirmed(classification: dict[str, Any]) -> bool:
+    """Require an individual applicant path and direct student evidence."""
+    audience = classification.get("target_audience")
+    if audience not in {"INDIVIDUALS", "INDIVIDUALS_AND_ORGANIZATIONS"}:
+        return False
+    segments = set(classification.get("audience_segments") or [])
+    relevance = classification.get("student_relevance")
+    return "STUDENTS" in segments or relevance == "DIRECT"
+
+
 def _rank_catalog(
     items: list[dict[str, Any]],
     plan: dict[str, Any],
@@ -677,12 +687,8 @@ def _result_item(
     student_preference = bool(
         plan.get("student_preference", plan.get("student_only", False))
     )
-    student_relevance = classification.get("student_relevance", "UNKNOWN")
-    student_segments = set(classification.get("audience_segments") or [])
-    if student_preference and not (
-        "STUDENTS" in student_segments
-        or student_relevance in {"DIRECT", "POTENTIALLY_DIRECT"}
-    ):
+    student_target_confirmed = _student_target_confirmed(classification)
+    if student_preference and not student_target_confirmed:
         warnings.append(
             "La source ne confirme pas que les étudiants peuvent candidater directement. "
             "Le public cible doit être vérifié avant de considérer cette piste comme adaptée."
@@ -733,10 +739,7 @@ def _result_item(
     if plan.get("international_preference", plan.get("international_only", False)):
         requested_criteria_confirmed &= international_status == "EXPLICITLY_ALLOWED"
     if student_preference:
-        requested_criteria_confirmed &= (
-            "STUDENTS" in student_segments
-            or student_relevance in {"DIRECT", "POTENTIALLY_DIRECT"}
-        )
+        requested_criteria_confirmed &= student_target_confirmed
     if plan.get("funding_preference", plan.get("funding_request", False)):
         requested_criteria_confirmed &= funding in {
             "FULLY_FUNDED_EXPLICIT",

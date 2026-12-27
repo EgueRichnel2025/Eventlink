@@ -31,7 +31,9 @@ de gouvernance ; aucune source en revue n'est activée par ce document.
   catégorie sans correspondance textuelle peuvent rester en nombre limité, mais
   doivent être étiquetées comme contextuelles et averties.
 - Quand la cible étudiante n'est pas confirmée par les champs structurés, la fiche
-  affiche un avertissement distinct de l'éligibilité internationale.
+  affiche un avertissement distinct de l'éligibilité internationale. Une mention
+  POTENTIALLY_DIRECT n'est pas une confirmation : une voie de candidature individuelle
+  et un signal étudiant direct sont requis pour considérer ce critère comme établi.
 - Le niveau global STRONG n'est attribué que si la correspondance thématique et
   tous les critères demandés qui peuvent être vérifiés sont confirmés. Si un critère
   clé reste inconnu (pays, public cible, financement ou lien officiel), le niveau
@@ -46,6 +48,13 @@ de gouvernance ; aucune source en revue n'est activée par ce document.
 - Les fiches viennent des réponses réelles du catalogue. Chaque résultat conserve
   la source, l'identifiant, l'URL, la classification, les preuves déclarées et les
   avertissements.
+- En amont, l'extracteur Grants.gov copie uniquement les champs JSON autorisés et
+  fonctionne de manière déterministe (`grants-gov-structured-metadata-v1`, sans
+  prompt LLM). La politique de classification est elle aussi déterministe ; ses
+  catégories et scores sont des signaux, pas des décisions juridiques d'éligibilité.
+- Les explications de classification sont reliées à la version de l'annonce source,
+  aux assertions explicites et aux identifiants des preuves correspondantes. Une
+  classification sans assertion ou preuve source est rejetée par la projection.
 - Une donnée absente reste absente. Une date, une condition, un montant ou une
   possibilité de candidature n'est jamais complété par supposition.
 - Si Gemini échoue ou renvoie un plan invalide, Akin utilise l'analyse déterministe

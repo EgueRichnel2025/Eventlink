@@ -229,6 +229,24 @@ def test_student_preference_keeps_unknown_audience_but_excludes_organization_onl
     ]
 
 
+def test_potentially_direct_student_label_is_not_direct_eligibility_proof() -> None:
+    classification = {
+        "target_audience": "NOT_SPECIFIED",
+        "audience_segments": ["STUDENTS"],
+        "student_relevance": "POTENTIALLY_DIRECT",
+    }
+    assert agent_service._student_target_confirmed(classification) is False
+
+
+def test_student_target_confirmation_requires_individual_applicant_path() -> None:
+    classification = {
+        "target_audience": "INDIVIDUALS",
+        "audience_segments": ["STUDENTS"],
+        "student_relevance": "DIRECT",
+    }
+    assert agent_service._student_target_confirmed(classification) is True
+
+
 def test_strong_match_requires_requested_audience_and_international_eligibility() -> (
     None
 ):
