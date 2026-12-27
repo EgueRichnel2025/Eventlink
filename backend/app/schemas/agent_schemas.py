@@ -25,6 +25,7 @@ class AgentExecutionPublic(BaseModel):
     status: str
     intent: str
     planning_mode: str = "rules"
+    planner_prompt_version: str = "akin-rules-v2"
     started_at: str
     completed_at: str
     steps: list[AgentExecutionStepPublic]

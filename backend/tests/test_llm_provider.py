@@ -13,21 +13,69 @@ async def test_planner_returns_none_when_disabled(monkeypatch) -> None:
 
 
 def test_validate_plan_only_keeps_allowlisted_categories() -> None:
-    plan = llm_provider._validate_plan({
-        "categories": ["SCHOLARSHIP", "DELETE_DATABASE", "INTERNSHIP"],
-        "international_only": True,
-        "student_only": True,
-        "compare": False,
-        "funding_request": True,
-        "query_terms": ["Intelligence artificielle", "étudiants", "!!!"],
-        "clarifying_question": "",
-    })
+    plan = llm_provider._validate_plan(
+        {
+            "categories": ["SCHOLARSHIP", "DELETE_DATABASE", "INTERNSHIP"],
+            "international_only": True,
+            "student_only": True,
+            "compare": False,
+            "funding_request": True,
+            "query_terms": ["Intelligence artificielle", "étudiants", "!!!"],
+            "clarifying_question": "",
+        },
+        "Trouve des bourses pour étudiants internationaux en intelligence artificielle",
+    )
 
-    assert plan["categories"] == ["SCHOLARSHIP", "INTERNSHIP"]
-    assert plan["international_only"] is True
-    assert plan["student_only"] is True
-    assert plan["query_terms"] == ["intelligence", "artificielle", "etudiants"]
+    assert plan["categories"] == ["SCHOLARSHIP"]
+    assert plan["international_preference"] is True
+    assert plan["student_preference"] is True
+    assert plan["require_explicit_international_eligibility"] is False
+    assert plan["query_terms"] == ["artificielle", "intelligence"]
     assert plan["planning_mode"] == "gemini"
+    assert plan["planner_prompt_version"] == "akin-search-planner-2.0.0"
+
+
+def test_model_cannot_invent_terms_or_escalate_soft_preferences_to_hard_filters() -> (
+    None
+):
+    plan = llm_provider._validate_plan(
+        {
+            "categories": ["RESEARCH_FUNDING"],
+            "international_preference": True,
+            "require_explicit_international_eligibility": True,
+            "student_preference": True,
+            "require_explicit_student_target": True,
+            "compare": False,
+            "funding_preference": True,
+            "require_explicit_full_funding": True,
+            "query_terms": ["quantum computing", "PhD", "United States"],
+            "clarifying_question": "",
+        },
+        "Trouve des opportunités internationales en intelligence artificielle",
+    )
+
+    assert plan["categories"] == []
+    assert plan["international_preference"] is True
+    assert plan["require_explicit_international_eligibility"] is False
+    assert plan["student_preference"] is False
+    assert plan["require_explicit_student_target"] is False
+    assert plan["require_explicit_full_funding"] is False
+    assert set(plan["query_terms"]) == {"artificielle", "intelligence"}
+
+
+def test_planner_prompt_is_external_versioned_and_contains_no_hallucination_rules() -> (
+    None
+):
+    assert llm_provider._PROMPT_PATH.is_file()
+    assert llm_provider.PROMPT_VERSION == "2.0.0"
+    assert (
+        "Tu ne disposes d'aucune donnée d'opportunité"
+        in llm_provider._SYSTEM_INSTRUCTION
+    )
+    assert (
+        "Tu ne transformes jamais une absence de mention en autorisation"
+        in llm_provider._SYSTEM_INSTRUCTION
+    )
 
 
 @pytest.mark.asyncio
@@ -42,15 +90,23 @@ async def test_gemini_planner_sends_bounded_structured_request(monkeypatch) -> N
 
         def json(self):
             return {
-                "candidates": [{
-                    "content": {"parts": [{"text": (
-                        '{"categories":["SCHOLARSHIP"],'
-                        '"international_only":true,"student_only":true,'
-                        '"compare":false,"funding_request":true,'
-                        '"query_terms":["intelligence artificielle"],'
-                        '"clarifying_question":""}'
-                    )}]}
-                }]
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": (
+                                        '{"categories":["SCHOLARSHIP"],'
+                                        '"international_only":true,"student_only":true,'
+                                        '"compare":false,"funding_request":true,'
+                                        '"query_terms":["intelligence artificielle"],'
+                                        '"clarifying_question":""}'
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
             }
 
     class FakeClient:
@@ -128,9 +184,12 @@ async def test_gemini_planner_retries_one_transient_server_error(monkeypatch) ->
         def raise_for_status(self):
             if self.status_code >= 400:
                 import httpx
+
                 request = httpx.Request("POST", "https://example.test")
                 response = httpx.Response(self.status_code, request=request)
-                raise httpx.HTTPStatusError("temporary failure", request=request, response=response)
+                raise httpx.HTTPStatusError(
+                    "temporary failure", request=request, response=response
+                )
 
         def json(self):
             return self.body
@@ -144,16 +203,24 @@ async def test_gemini_planner_retries_one_transient_server_error(monkeypatch) ->
         "query_terms": ["IA"],
         "clarifying_question": "",
     }
-    ok_body = {"candidates": [{"content": {"parts": [{"text": __import__("json").dumps(structured)}]}}]}
+    ok_body = {
+        "candidates": [
+            {"content": {"parts": [{"text": __import__("json").dumps(structured)}]}}
+        ]
+    }
 
     class FakeClient:
         calls = 0
+
         def __init__(self, **kwargs):
             pass
+
         async def __aenter__(self):
             return self
+
         async def __aexit__(self, *args):
             return None
+
         async def post(self, *args, **kwargs):
             self.__class__.calls += 1
             if self.__class__.calls == 1:
