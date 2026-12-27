@@ -638,8 +638,8 @@ def _rank_catalog(
             # user did not specify a topical keyword.
             candidates = strong_matches
 
-    candidates.sort(
-        key=lambda candidate: (
+    def candidate_sort_key(candidate: dict[str, Any]) -> tuple[Any, ...]:
+        return (
             candidate["score"],
             str(
                 candidate["item"].get("source_updated_at")
@@ -647,10 +647,38 @@ def _rank_catalog(
                 or ""
             ),
             str(candidate["item"].get("title") or ""),
-        ),
-        reverse=True,
-    )
-    return candidates[: 3 if plan.get("compare") else MAX_RESULTS]
+        )
+
+    candidates.sort(key=candidate_sort_key, reverse=True)
+    result_limit = 3 if plan.get("compare") else MAX_RESULTS
+    web_candidates = [
+        candidate
+        for candidate in candidates
+        if _metadata(candidate["item"]).get("_akin_web_search_lead") is True
+    ]
+    catalog_candidates = [
+        candidate
+        for candidate in candidates
+        if _metadata(candidate["item"]).get("_akin_web_search_lead") is not True
+    ]
+
+    if web_candidates and catalog_candidates:
+        # Keep the official catalog as the majority source while preventing its
+        # richer structured classifications from completely crowding out Web leads.
+        web_slots = min(len(web_candidates), max(1, result_limit // 3))
+        selected = catalog_candidates[: result_limit - web_slots]
+        selected.extend(web_candidates[:web_slots])
+        selected_ids = {id(candidate) for candidate in selected}
+        if len(selected) < result_limit:
+            selected.extend(
+                candidate
+                for candidate in candidates
+                if id(candidate) not in selected_ids
+            )
+        selected.sort(key=candidate_sort_key, reverse=True)
+        return selected[:result_limit]
+
+    return candidates[:result_limit]
 
 
 def _filter_catalog(
@@ -1307,6 +1335,17 @@ async def execute_instruction(message: str) -> dict[str, Any]:
         ),
     }
 
+    displayed_web_search_count = sum(
+        _metadata(candidate["item"]).get("_akin_web_search_lead") is True
+        for candidate in ranked
+    )
+    displayed_catalog_count = len(ranked) - displayed_web_search_count
+    displayed_sources = []
+    if displayed_catalog_count:
+        displayed_sources.append("Grants.gov API")
+    if displayed_web_search_count:
+        displayed_sources.append("Web search")
+
     return {
         "id": execution_id,
         "status": "completed" if catalog_complete else "partial",
@@ -1327,6 +1366,8 @@ async def execute_instruction(message: str) -> dict[str, Any]:
         "result_summary": {
             "catalog_count": len(raw_items),
             "web_search_count": len(web_search_items),
+            "web_search_displayed_count": displayed_web_search_count,
+            "catalog_displayed_count": displayed_catalog_count,
             "web_search_warning": web_search_warning,
             "candidate_count": len(combined_items),
             "catalog_complete": catalog_complete,
@@ -1348,11 +1389,7 @@ async def execute_instruction(message: str) -> dict[str, Any]:
                 "require_explicit_full_funding": plan["require_explicit_full_funding"],
                 "query_terms": plan["query_terms"],
             },
-            "source": (
-                "Grants.gov API + Web search"
-                if web_search_items
-                else "Grants.gov API"
-            ),
+            "source": " + ".join(displayed_sources) if displayed_sources else None,
             "planner_warning": planner_warning,
         },
         "animation_state": "success" if results else "speaking",

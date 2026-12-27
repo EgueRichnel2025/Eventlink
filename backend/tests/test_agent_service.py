@@ -739,6 +739,139 @@ async def test_execute_instruction_merges_web_search_leads_as_unverified_potenti
     )
 
 
+@pytest.mark.parametrize(
+    ("compare", "expected_limit", "expected_web_count"),
+    [(False, 10, 3), (True, 3, 1)],
+)
+def test_rank_catalog_preserves_web_search_source_diversity(
+    compare: bool,
+    expected_limit: int,
+    expected_web_count: int,
+) -> None:
+    """Structured catalog scores must not crowd every eligible Web lead out."""
+    plan = agent_service.plan_instruction(
+        "Trouve des bourses en intelligence artificielle"
+    )
+    plan["compare"] = compare
+    catalog_items = [
+        {
+            **_item(
+                title=f"Artificial Intelligence Scholarship {index}",
+                opportunity_type="SCHOLARSHIP",
+            ),
+            "source_item_id": f"catalog-{index}",
+        }
+        for index in range(12)
+    ]
+    web_items = [
+        agent_service._web_search_result_item(
+            {
+                "title": f"Artificial Intelligence Scholarship Web Lead {index}",
+                "url": f"https://example.net/web-lead/{index}",
+                "content": "Scholarship opportunity related to artificial intelligence.",
+                "score": 0.95,
+            },
+            source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+            provider_id="tavily-search-v1",
+            retrieved_at="2026-12-27T12:00:00Z",
+        )
+        for index in range(10)
+    ]
+
+    ranked = agent_service._rank_catalog(catalog_items + web_items, plan)
+    displayed_web_items = [
+        candidate
+        for candidate in ranked
+        if candidate["item"].get("metadata", {}).get("_akin_web_search_lead")
+        is True
+    ]
+    displayed_catalog_items = [
+        candidate
+        for candidate in ranked
+        if candidate["item"].get("metadata", {}).get("_akin_web_search_lead")
+        is not True
+    ]
+
+    assert len(ranked) == expected_limit
+    assert len(displayed_web_items) == expected_web_count
+    assert len(displayed_catalog_items) == expected_limit - expected_web_count
+
+
+@pytest.mark.asyncio
+async def test_execute_instruction_reports_web_leads_actually_shown_to_the_user(
+    monkeypatch,
+) -> None:
+    source_id = "01a29233-74a7-7608-9f93-3483853fa4d5"
+    query = "Trouve des bourses en intelligence artificielle"
+    monkeypatch.setattr(agent_service, "plan_with_gemini", lambda _message: _none())
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_WEB_SEARCH_SOURCE_ID", source_id)
+    catalog = FakeUpstreamResponse(
+        {
+            "items": [
+                {
+                    **_item(
+                        title=f"Artificial Intelligence Scholarship {index}",
+                        opportunity_type="SCHOLARSHIP",
+                    ),
+                    "source_item_id": f"catalog-{index}",
+                }
+                for index in range(12)
+            ],
+            "limit": 50,
+            "offset": 0,
+            "has_more": False,
+        }
+    )
+    web_search = FakeUpstreamResponse(
+        {
+            "source_id": source_id,
+            "provider_id": "tavily-search-v1",
+            "query": query,
+            "retrieved_at": "2026-12-27T12:00:00Z",
+            "credits_used": 1,
+            "persisted": False,
+            "results_are_verified_opportunities": False,
+            "results": [
+                {
+                    "title": f"Artificial Intelligence Scholarship Web Lead {index}",
+                    "url": f"https://example.net/web-lead/{index}",
+                    "content": "Scholarship opportunity related to artificial intelligence.",
+                    "score": 0.95,
+                }
+                for index in range(10)
+            ],
+        }
+    )
+
+    class SearchClient(FakeAsyncClient):
+        def __init__(self, **kwargs):
+            super().__init__(response=catalog, **kwargs)
+
+        async def post(self, url: str, *, json: dict, headers: dict):
+            self.post_calls.append({"url": url, "json": json, "headers": headers})
+            return web_search
+
+    monkeypatch.setattr(agent_service.httpx, "AsyncClient", SearchClient)
+
+    result = await agent_service.execute_instruction(query)
+    displayed_web_items = [
+        item for item in result["results"] if item["source_item_id"].startswith("web-search:")
+    ]
+
+    assert result["result_count"] == 10
+    assert result["result_summary"]["candidate_count"] == 22
+    assert result["result_summary"]["web_search_count"] == 10
+    assert result["result_summary"]["web_search_displayed_count"] == 3
+    assert result["result_summary"]["catalog_displayed_count"] == 7
+    assert result["result_summary"]["source"] == "Grants.gov API + Web search"
+    assert len(displayed_web_items) == 3
+    assert all(item["match_level"] == "POTENTIAL" for item in displayed_web_items)
+    assert all(
+        any("pas encore vérifiée" in warning for warning in item["warnings"])
+        for item in displayed_web_items
+    )
+
+
 @pytest.mark.asyncio
 async def test_rate_limited_web_search_does_not_claim_web_as_a_result_source(
     monkeypatch,
