@@ -1,16 +1,26 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:audioplayers/audioplayers.dart';
 
 import '../../config/theme.dart';
 import '../../models/agent_model.dart';
 import '../../routes/app_routes.dart';
 import '../../services/agent_service.dart';
+import '../../services/api_exception.dart';
 import '../opportunities/opportunity_list_screen.dart';
 
 class AkinAgentScreen extends StatefulWidget {
   final bool previewMode;
+  final AgentService? agentService;
 
-  const AkinAgentScreen({super.key, this.previewMode = false});
+  const AkinAgentScreen({
+    super.key,
+    this.previewMode = false,
+    this.agentService,
+  });
 
   @override
   State<AkinAgentScreen> createState() => _AkinAgentScreenState();
@@ -19,7 +29,9 @@ class AkinAgentScreen extends StatefulWidget {
 class _AkinAgentScreenState extends State<AkinAgentScreen> {
   final _inputController = TextEditingController();
   final _scrollController = ScrollController();
-  final _agentService = AgentService();
+  late final AgentService _agentService;
+  final AudioPlayer _speechPlayer = AudioPlayer();
+  late final StreamSubscription<void> _speechCompleteSubscription;
   final List<_AkinMessage> _messages = [];
   List<AgentConversationSummary> _conversations = [];
 
@@ -28,10 +40,17 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
   bool _isHistoryLoading = true;
   bool _historyUnavailable = false;
   bool _isOpeningConversation = false;
+  bool _speechEnabled = false;
+  bool _isSpeaking = false;
+  bool _isDeletingHistory = false;
 
   @override
   void initState() {
     super.initState();
+    _agentService = widget.agentService ?? AgentService();
+    _speechCompleteSubscription = _speechPlayer.onPlayerComplete.listen((_) {
+      if (mounted) setState(() => _isSpeaking = false);
+    });
     if (widget.previewMode) {
       _isHistoryLoading = false;
     } else {
@@ -43,6 +62,8 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
   void dispose() {
     _inputController.dispose();
     _scrollController.dispose();
+    unawaited(_speechCompleteSubscription.cancel());
+    unawaited(_speechPlayer.dispose());
     super.dispose();
   }
 
@@ -181,6 +202,16 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
                     onPressed: () => Navigator.of(context).pop(),
                     tooltip: 'Fermer',
                     icon: const Icon(Icons.close_rounded, size: 19),
+                  ),
+                if (_conversations.isNotEmpty)
+                  IconButton(
+                    tooltip: 'Effacer tout l’historique',
+                    onPressed: _isDeletingHistory
+                        ? null
+                        : _deleteAllConversations,
+                    icon: const Icon(Icons.delete_sweep_outlined, size: 19),
+                    color: const Color(0xFFAD633D),
+                    visualDensity: VisualDensity.compact,
                   ),
               ],
             ),
@@ -333,6 +364,19 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
                                       ],
                                     ),
                                   ),
+                                  IconButton(
+                                    tooltip: 'Supprimer cette conversation',
+                                    onPressed: _isDeletingHistory
+                                        ? null
+                                        : () =>
+                                              _deleteConversation(conversation),
+                                    icon: const Icon(
+                                      Icons.delete_outline_rounded,
+                                      size: 16,
+                                    ),
+                                    color: const Color(0xFFB58A75),
+                                    visualDensity: VisualDensity.compact,
+                                  ),
                                 ],
                               ),
                             ),
@@ -373,10 +417,197 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
     });
   }
 
+  Future<void> _speakText(String text) async {
+    if (text.trim().isEmpty) return;
+    try {
+      await _speechPlayer.stop();
+      final audio = await _agentService.genererVoix(text);
+      if (!mounted) return;
+      setState(() => _isSpeaking = true);
+      await _speechPlayer.play(
+        BytesSource(Uint8List.fromList(audio), mimeType: 'audio/mpeg'),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isSpeaking = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'La voix d’Akin est indisponible. Sa réponse reste visible.',
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  Future<void> _stopSpeech() async {
+    try {
+      await _speechPlayer.stop();
+    } catch (_) {
+      // Voice playback must never block text conversation.
+    }
+    if (mounted) setState(() => _isSpeaking = false);
+  }
+
+  Future<void> _deleteConversation(
+    AgentConversationSummary conversation,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Supprimer cette conversation ?'),
+        content: Text(
+          '« ${conversation.title} » sera retirée de ton historique.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Annuler'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFD96838),
+            ),
+            child: const Text('Supprimer'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    try {
+      await _agentService.supprimerConversation(conversation.id);
+      if (!mounted) return;
+      setState(() {
+        _conversations.removeWhere((item) => item.id == conversation.id);
+        if (_conversationId == conversation.id) {
+          _conversationId = null;
+          _messages.clear();
+        }
+      });
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Conversation supprimée.')));
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Impossible de supprimer cette conversation.'),
+        ),
+      );
+    }
+  }
+
+  Future<void> _deleteAllConversations() async {
+    if (_conversations.isEmpty || _isDeletingHistory) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Effacer tout l’historique ?'),
+        content: Text(
+          'Les ${_conversations.length} conversation(s) de ton historique seront supprimées.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Annuler'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFD96838),
+            ),
+            child: const Text('Tout supprimer'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _isDeletingHistory = true);
+    try {
+      final deletedCount = await _agentService.supprimerToutesConversations();
+      if (!mounted) return;
+      setState(() {
+        _conversations.clear();
+        _messages.clear();
+        _conversationId = null;
+        _isDeletingHistory = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('$deletedCount conversation(s) supprimée(s).')),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isDeletingHistory = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Impossible d’effacer l’historique.')),
+      );
+    }
+  }
+
+  void _leaveAkin() {
+    final navigator = Navigator.of(context);
+    if (navigator.canPop()) {
+      navigator.pop();
+    } else {
+      navigator.pushReplacementNamed(AppRoutes.eventList);
+    }
+  }
+
+  Future<AgentTurnResponse?> _recoverPersistedTurn(String prompt) async {
+    try {
+      final candidates = await _agentService.listerConversations(limit: 50);
+      final expectedTitle = prompt.length > 72
+          ? prompt.substring(0, 72)
+          : prompt;
+
+      for (final candidate in candidates) {
+        if (_conversationId != null && candidate.id != _conversationId) {
+          continue;
+        }
+        if (_conversationId == null && candidate.title != expectedTitle) {
+          continue;
+        }
+
+        final detail = await _agentService.lireConversation(candidate.id);
+        if (detail.messages.length < 2 || detail.executions.isEmpty) continue;
+
+        final userMessage = detail.messages[detail.messages.length - 2];
+        final assistantMessage = detail.messages.last;
+        if (!userMessage.isUser ||
+            userMessage.content.trim() != prompt ||
+            assistantMessage.role != 'assistant') {
+          continue;
+        }
+
+        final execution = detail.executions.last;
+        return AgentTurnResponse(
+          conversationId: detail.id,
+          userMessage: prompt,
+          assistantMessage: assistantMessage.content,
+          animationState: execution.status == 'needs_input'
+              ? 'listening'
+              : 'speaking',
+          execution: execution,
+          results: detail.latestResults,
+          resultSummary: execution.resultSummary,
+        );
+      }
+    } catch (error, stackTrace) {
+      debugPrint('Akin history recovery failed: $error\n$stackTrace');
+    }
+    return null;
+  }
+
   Future<void> _sendMessage([String? value]) async {
     final message = (value ?? _inputController.text).trim();
     if (message.isEmpty || _isSending) return;
 
+    // Audio playback is optional and must not delay or block text messages.
+    unawaited(_stopSpeech());
     _inputController.clear();
     setState(() {
       _messages.add(_AkinMessage.user(message));
@@ -406,16 +637,43 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
         _isSending = false;
       });
       _scrollToLatest();
-    } catch (_) {
+      unawaited(_loadConversations());
+      if (_speechEnabled) unawaited(_speakText(_assistantSummary(response)));
+    } catch (error, stackTrace) {
       if (!mounted) return;
+      debugPrint('Akin message request failed: $error\n$stackTrace');
+
+      // The backend may finish and persist a search after the browser request
+      // times out or loses its response. Restore that answer instead of telling
+      // the user that Akin is offline and encouraging a duplicate request.
+      final recovered = await _recoverPersistedTurn(message);
+      if (!mounted) return;
+      if (recovered != null) {
+        _conversationId = recovered.conversationId;
+        setState(() {
+          _messages.add(
+            _AkinMessage.assistant(
+              content: _assistantSummary(recovered),
+              prompt: message,
+              response: recovered,
+            ),
+          );
+          _isSending = false;
+        });
+        _scrollToLatest();
+        unawaited(_loadConversations());
+        if (_speechEnabled) {
+          unawaited(_speakText(_assistantSummary(recovered)));
+        }
+        return;
+      }
+
+      final errorMessage = error is ApiException
+          ? error.message
+          : 'Une erreur inattendue a interrompu la demande. Consulte les journaux avant de la renvoyer.';
       setState(() {
         _messages.add(
-          _AkinMessage.assistant(
-            content:
-                'Je n’arrive pas à joindre le moteur Akin pour le moment. '
-                'Vérifie ta connexion et réessaie.',
-            prompt: message,
-          ),
+          _AkinMessage.assistant(content: errorMessage, prompt: message),
         );
         _isSending = false;
       });
@@ -463,7 +721,6 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
     final compact = MediaQuery.sizeOf(context).width < 900;
     return Scaffold(
       backgroundColor: const Color(0xFFFFFAF6),
-      extendBodyBehindAppBar: true,
       drawer: compact
           ? Drawer(
               width: 300,
@@ -472,28 +729,26 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
             )
           : null,
       appBar: AppBar(
-        toolbarHeight: 62,
-        backgroundColor: Colors.transparent,
+        toolbarHeight: 72,
+        backgroundColor: const Color(0xFFFFF8F3),
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         automaticallyImplyLeading: false,
-        leadingWidth: compact ? 92 : 52,
+        leadingWidth: compact ? 100 : 56,
         leading: compact
             ? Builder(
                 builder: (scaffoldContext) => Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     IconButton(
-                      tooltip: 'Retour',
+                      tooltip: 'Retour à EventLink',
                       padding: EdgeInsets.zero,
                       constraints: const BoxConstraints.tightFor(width: 44),
-                      onPressed: Navigator.of(context).canPop()
-                          ? () => Navigator.of(context).pop()
-                          : null,
+                      onPressed: _leaveAkin,
                       icon: const Icon(Icons.arrow_back_rounded, size: 20),
                     ),
                     IconButton(
-                      tooltip: 'Historique',
+                      tooltip: 'Ouvrir l’historique',
                       padding: EdgeInsets.zero,
                       constraints: const BoxConstraints.tightFor(width: 44),
                       onPressed: () =>
@@ -504,23 +759,89 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
                 ),
               )
             : IconButton(
-                tooltip: 'Retour',
-                onPressed: Navigator.of(context).canPop()
-                    ? () => Navigator.of(context).pop()
-                    : null,
+                tooltip: 'Retour à EventLink',
+                onPressed: _leaveAkin,
                 icon: const Icon(Icons.arrow_back_rounded, size: 20),
               ),
         titleSpacing: 0,
-        title: const Text(
-          'Akin',
-          style: TextStyle(
-            color: Color(0xFF493A32),
-            fontSize: 18,
-            fontWeight: FontWeight.w800,
-            letterSpacing: -0.35,
-          ),
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              padding: const EdgeInsets.all(2),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFEADF),
+                shape: BoxShape.circle,
+                border: Border.all(color: const Color(0xFFE9C6B0)),
+              ),
+              child: ClipOval(
+                child: Image.asset(
+                  'assets/agent/akin/akin_chat_avatar.webp',
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => const Icon(
+                    Icons.auto_awesome_rounded,
+                    color: Color(0xFFD97843),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Akin',
+                  style: TextStyle(
+                    color: Color(0xFF493A32),
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.35,
+                  ),
+                ),
+                if (!compact)
+                  const Text(
+                    'Ton assistant pour explorer les opportunités',
+                    style: TextStyle(
+                      color: Color(0xFF92796B),
+                      fontSize: 10,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+              ],
+            ),
+          ],
         ),
-        actions: const [],
+        actions: [
+          IconButton(
+            tooltip: 'Nouvelle conversation',
+            onPressed: _isSending ? null : _startNewConversation,
+            icon: const Icon(Icons.add_comment_outlined),
+            color: const Color(0xFF9A6A50),
+          ),
+          IconButton(
+            tooltip: _speechEnabled
+                ? 'Désactiver la voix d’Akin'
+                : 'Activer la voix d’Akin',
+            onPressed: () {
+              setState(() => _speechEnabled = !_speechEnabled);
+              if (!_speechEnabled) unawaited(_stopSpeech());
+            },
+            icon: Icon(
+              _speechEnabled
+                  ? Icons.volume_up_rounded
+                  : Icons.volume_off_rounded,
+            ),
+            color: const Color(0xFF9A6A50),
+          ),
+          const SizedBox(width: 8),
+        ],
+        bottom: const PreferredSize(
+          preferredSize: Size.fromHeight(1),
+          child: Divider(height: 1, thickness: 1, color: Color(0xFFEEDDD1)),
+        ),
       ),
       body: Stack(
         fit: StackFit.expand,
@@ -533,25 +854,23 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
           ),
           const ColoredBox(color: Color(0x10FFFFFF)),
           SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.only(top: kToolbarHeight),
-              child: compact
-                  ? _buildChatWorkspace()
-                  : Row(
-                      children: [
-                        SizedBox(
-                          width: 264,
-                          child: _buildHistoryPanel(inDrawer: false),
-                        ),
-                        const VerticalDivider(
-                          width: 1,
-                          thickness: 1,
-                          color: Color(0x66EBCDB9),
-                        ),
-                        Expanded(child: _buildChatWorkspace()),
-                      ],
-                    ),
-            ),
+            top: false,
+            child: compact
+                ? _buildChatWorkspace()
+                : Row(
+                    children: [
+                      SizedBox(
+                        width: 264,
+                        child: _buildHistoryPanel(inDrawer: false),
+                      ),
+                      const VerticalDivider(
+                        width: 1,
+                        thickness: 1,
+                        color: Color(0x66EBCDB9),
+                      ),
+                      Expanded(child: _buildChatWorkspace()),
+                    ],
+                  ),
           ),
         ],
       ),
@@ -601,6 +920,11 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Align(
+                  alignment: compact ? Alignment.center : Alignment.centerLeft,
+                  child: _AkinAvatar(size: compact ? 82 : 100),
+                ),
+                const SizedBox(height: 6),
+                Align(
                   alignment: Alignment.centerLeft,
                   child: Container(
                     padding: const EdgeInsets.symmetric(
@@ -612,18 +936,22 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
                       borderRadius: BorderRadius.circular(30),
                       border: Border.all(color: const Color(0xFFEBD4C4)),
                     ),
-                    child: const Row(
+                    child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(
+                        const Icon(
                           Icons.auto_awesome_rounded,
                           size: 14,
                           color: Color(0xFFD97843),
                         ),
                         SizedBox(width: 8),
                         Text(
-                          'BOURSES · STAGES · FORMATIONS',
-                          style: TextStyle(
+                          compact
+                              ? 'TON ASSISTANT'
+                              : 'TON ASSISTANT · BOURSES · STAGES · FORMATIONS',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
                             color: Color(0xFF9C6547),
                             fontSize: 9,
                             fontWeight: FontWeight.w800,
@@ -636,7 +964,7 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
                 ),
                 const SizedBox(height: 19),
                 Text(
-                  'Bourses, stages et formations.',
+                  'Salut, moi c’est Akin.',
                   style: TextStyle(
                     color: const Color(0xFF44362F),
                     fontSize: compact ? 29 : 38,
@@ -649,7 +977,7 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 620),
                   child: Text(
-                    'Décris ce que tu recherches. Akin t’aide à repérer les programmes et les occasions qui correspondent à ton parcours.',
+                    'Je suis ton assistant pour explorer les bourses, stages, formations, hackathons et autres opportunités. Raconte-moi ce que tu recherches : je t’accompagne pas à pas, sans inventer les conditions ni les dates.',
                     style: TextStyle(
                       color: const Color(0xFF76665D),
                       fontSize: compact ? 12 : 13,
@@ -696,7 +1024,9 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
                   )
                 else
                   Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    // The welcome page is inside a vertical scroll view. Stretching
+                    // cards on the unbounded vertical axis throws during layout.
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       for (var i = 0; i < suggestions.length; i++) ...[
                         if (i > 0) const SizedBox(width: 12),
@@ -806,7 +1136,10 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const _AkinAvatar(size: 84),
+        _AkinAvatar(
+          size: 84,
+          mood: _isSpeaking ? _AkinAvatarMood.speaking : _AkinAvatarMood.idle,
+        ),
         const SizedBox(width: AppSpacing.sm),
         Expanded(
           child: Column(
@@ -885,16 +1218,40 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
               ],
               Align(
                 alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  onPressed: () => _copyAssistantMessage(message),
-                  icon: const Icon(Icons.copy_rounded, size: 13),
-                  label: const Text('Copier'),
-                  style: TextButton.styleFrom(
-                    foregroundColor: const Color(0xFF9A8173),
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    textStyle: const TextStyle(fontSize: 10),
-                    visualDensity: VisualDensity.compact,
-                  ),
+                child: Wrap(
+                  spacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    TextButton.icon(
+                      onPressed: _isSpeaking
+                          ? _stopSpeech
+                          : () => _speakText(message.content),
+                      icon: Icon(
+                        _isSpeaking
+                            ? Icons.stop_rounded
+                            : Icons.volume_up_rounded,
+                        size: 13,
+                      ),
+                      label: Text(_isSpeaking ? 'Arrêter' : 'Écouter'),
+                      style: TextButton.styleFrom(
+                        foregroundColor: const Color(0xFF9A8173),
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        textStyle: const TextStyle(fontSize: 10),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: () => _copyAssistantMessage(message),
+                      icon: const Icon(Icons.copy_rounded, size: 13),
+                      label: const Text('Copier'),
+                      style: TextButton.styleFrom(
+                        foregroundColor: const Color(0xFF9A8173),
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        textStyle: const TextStyle(fontSize: 10),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -1015,11 +1372,18 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
                 children: [
                   TextField(
                     controller: _inputController,
+                    enabled: true,
+                    readOnly: false,
+                    keyboardType: TextInputType.multiline,
                     minLines: 1,
                     maxLines: 4,
                     textCapitalization: TextCapitalization.sentences,
                     textInputAction: TextInputAction.send,
-                    onSubmitted: (_) => _sendMessage(),
+                    autocorrect: true,
+                    enableSuggestions: true,
+                    onSubmitted: (_) {
+                      if (!_isSending) _sendMessage();
+                    },
                     decoration: const InputDecoration(
                       hintText: 'Écris à Akin… Décris ce que tu recherches.',
                       hintStyle: TextStyle(
@@ -1394,7 +1758,7 @@ class _AkinThinkingRow extends StatelessWidget {
     return const Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        _AkinAvatar(size: 76),
+        _AkinAvatar(size: 84, mood: _AkinAvatarMood.thinking),
         SizedBox(width: AppSpacing.sm),
         Text(
           'Akin réfléchit…',
@@ -1411,24 +1775,107 @@ class _AkinThinkingRow extends StatelessWidget {
   }
 }
 
-class _AkinAvatar extends StatelessWidget {
-  final double size;
+enum _AkinAvatarMood { idle, thinking, speaking }
 
-  const _AkinAvatar({required this.size});
+class _AkinAvatar extends StatefulWidget {
+  final double size;
+  final _AkinAvatarMood mood;
+
+  const _AkinAvatar({required this.size, this.mood = _AkinAvatarMood.idle});
+
+  @override
+  State<_AkinAvatar> createState() => _AkinAvatarState();
+}
+
+class _AkinAvatarState extends State<_AkinAvatar>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _motion;
+
+  Duration _durationFor(_AkinAvatarMood mood) => Duration(
+    milliseconds: switch (mood) {
+      _AkinAvatarMood.idle => 2300,
+      _AkinAvatarMood.thinking => 950,
+      _AkinAvatarMood.speaking => 520,
+    },
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _motion = AnimationController(
+      vsync: this,
+      duration: _durationFor(widget.mood),
+    )..repeat(reverse: true);
+  }
+
+  @override
+  void didUpdateWidget(covariant _AkinAvatar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.mood != widget.mood) {
+      _motion
+        ..duration = _durationFor(widget.mood)
+        ..reset()
+        ..repeat(reverse: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _motion.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      width: size,
-      height: size * 1.08,
-      child: Image.asset(
-        'assets/agent/akin/akin_chat_avatar.webp',
-        fit: BoxFit.contain,
-        errorBuilder: (_, __, ___) => const Icon(
-          Icons.auto_awesome_rounded,
-          color: AppColors.primary,
-          size: 36,
+      width: widget.size,
+      height: widget.size * 1.08,
+      child: AnimatedBuilder(
+        animation: _motion,
+        child: Image.asset(
+          'assets/agent/akin/akin_chat_avatar.webp',
+          fit: BoxFit.contain,
+          errorBuilder: (_, __, ___) => const Icon(
+            Icons.auto_awesome_rounded,
+            color: AppColors.primary,
+            size: 36,
+          ),
         ),
+        builder: (context, child) {
+          final progress = _motion.value;
+          final float = math.sin(progress * math.pi);
+          final sway = math.sin(progress * math.pi * 2);
+          final verticalTravel = switch (widget.mood) {
+            _AkinAvatarMood.idle => 7.0,
+            _AkinAvatarMood.thinking => 4.5,
+            _AkinAvatarMood.speaking => 5.0,
+          };
+          final horizontalTravel = switch (widget.mood) {
+            _AkinAvatarMood.idle => 2.5,
+            _AkinAvatarMood.thinking => 4.5,
+            _AkinAvatarMood.speaking => 1.5,
+          };
+          final scaleTravel = switch (widget.mood) {
+            _AkinAvatarMood.idle => 0.035,
+            _AkinAvatarMood.thinking => 0.018,
+            _AkinAvatarMood.speaking => 0.055,
+          };
+          final tilt = switch (widget.mood) {
+            _AkinAvatarMood.idle => 0.07,
+            _AkinAvatarMood.thinking => 0.13,
+            _AkinAvatarMood.speaking => 0.045,
+          };
+          return Transform.translate(
+            offset: Offset(horizontalTravel * sway, -verticalTravel * float),
+            child: Transform.rotate(
+              angle: tilt * sway,
+              child: Transform.scale(
+                scale: 1 + (scaleTravel * float),
+                child: child,
+              ),
+            ),
+          );
+        },
       ),
     );
   }

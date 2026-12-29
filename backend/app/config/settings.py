@@ -100,6 +100,16 @@ class Settings:
         "OPPORTUNITY_AGENT_WEB_SEARCH_SOURCE_ID",
         "",
     ).strip()
+    # Direct X Recent Search is a separate governed provider. Keep it disabled until
+    # governance approval and an explicit per-search budget decision are in place.
+    OPPORTUNITY_AGENT_X_SEARCH_SOURCE_ID: str = os.getenv(
+        "OPPORTUNITY_AGENT_X_SEARCH_SOURCE_ID",
+        "",
+    ).strip()
+    OPPORTUNITY_AGENT_X_SEARCH_ENABLED: bool = os.getenv(
+        "OPPORTUNITY_AGENT_X_SEARCH_ENABLED",
+        "false",
+    ).strip().lower() in {"1", "true", "yes", "on"}
 
     # Akin reasoning provider (disabled by default; no key or paid API required)
     AKIN_LLM_PROVIDER: str = os.getenv("AKIN_LLM_PROVIDER", "none").strip().lower()

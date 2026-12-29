@@ -708,30 +708,36 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
 
   String _agentOpportunityTypeLabel(String? value) => switch (value) {
     'SCHOLARSHIP' => 'Bourse',
-    'FELLOWSHIP' => 'Fellowship',
+    'FELLOWSHIP' => 'Bourse de recherche',
     'INTERNSHIP' => 'Stage',
     'TRAINING' => 'Formation',
+    'LEARNING_RESOURCE' => 'Cours ou ressource de formation',
     'RESEARCH_FUNDING' => 'Financement de recherche',
+    'INSTITUTIONAL_FUNDING' => 'Subvention à une organisation',
+    'OTHER_FUNDING' => 'Autre aide financière',
+    'BUSINESS_SUPPORT' => 'Soutien à une entreprise',
     _ => 'Opportunité',
   };
 
   String _agentEligibilityLabel(String? value) => switch (value) {
     'EXPLICITLY_ALLOWED' =>
-      'Les candidats internationaux sont explicitement autorisés.',
+      'La source autorise explicitement les candidats internationaux.',
     'EXPLICITLY_RESTRICTED' =>
       'La source indique une restriction de nationalité ou de résidence.',
     'CONFLICTING_SIGNALS' =>
       'La source contient des indications contradictoires.',
-    _ => 'L’éligibilité internationale reste à confirmer auprès de la source.',
+    _ =>
+      'Non précisée par la source — ce n’est ni une autorisation ni un refus.',
   };
 
   String _agentFundingLabel(String? value) => switch (value) {
-    'FULLY_FUNDED_EXPLICIT' => 'Financement intégral annoncé',
-    'PARTIAL_FUNDING_EXPLICIT' => 'Financement partiel annoncé',
-    'COST_SHARING_REQUIRED' => 'Cofinancement exigé',
-    'AWARD_AMOUNT_PUBLISHED' => 'Montant de financement publié',
-    'NO_COST_SHARING_REPORTED' => 'Aucun cofinancement signalé',
-    _ => 'Financement non précisé',
+    'FULLY_FUNDED_EXPLICIT' => 'Financement intégral explicitement annoncé.',
+    'PARTIAL_FUNDING_EXPLICIT' =>
+      'Financement partiel annoncé ; couverture intégrale non confirmée.',
+    'COST_SHARING_REQUIRED' => 'Cofinancement exigé par la source.',
+    'AWARD_AMOUNT_PUBLISHED' => 'Un montant d’aide est publié ; il ne prouve pas une prise en charge intégrale.',
+    'NO_COST_SHARING_REPORTED' => 'Aucun cofinancement indiqué dans ce champ ; financement intégral non prouvé.',
+    _ => 'Financement non précisé par la source.',
   };
 
   Future<void> _openAgentNotice(String? rawUrl) async {
@@ -763,14 +769,138 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
     return '$familyLabel · non vérifiée';
   }
 
+  String _agentSourceHost(String? rawUrl) {
+    final uri = rawUrl == null ? null : Uri.tryParse(rawUrl);
+    final host = uri?.host.toLowerCase().replaceFirst(RegExp(r'^www\.'), '');
+    if (host == null ||
+        host.isEmpty ||
+        !{'http', 'https'}.contains(uri?.scheme)) {
+      return 'Hôte de publication non disponible';
+    }
+    return host;
+  }
+
+  String _agentAudienceLabel(String? value) => switch (value) {
+    'INDIVIDUALS' => 'Personnes physiques',
+    'INDIVIDUALS_AND_ORGANIZATIONS' => 'Personnes physiques et organisations',
+    'ORGANIZATIONS' =>
+      'Organisations uniquement — pas une candidature étudiante directe',
+    'UNRESTRICTED_ENTITY_TYPES' =>
+      'Types de demandeurs non restreints selon la source',
+    'NOT_SPECIFIED' => 'Non précisé par la source',
+    _ => 'Public cible à confirmer auprès de la source',
+  };
+
+  String _agentIndividualEligibilityLabel(String? value) => switch (value) {
+    'EXPLICITLY_CONFIRMED' =>
+      'La candidature individuelle est explicitement identifiée.',
+    'EXPLICITLY_RESTRICTED' =>
+      'La source indique une candidature réservée aux organisations.',
+    'CONFLICTING_SIGNALS' =>
+      'La source contient des indications contradictoires.',
+    _ => 'La possibilité de candidater en tant que personne physique n’est pas précisée.',
+  };
+
+  String _agentStudentTargetLabel(String? value) => switch (value) {
+    'EXPLICITLY_CONFIRMED' =>
+      'Les étudiants sont explicitement mentionnés comme public candidat.',
+    'EXPLICITLY_RESTRICTED' =>
+      'La source exclut explicitement les candidatures étudiantes.',
+    _ => 'La source ne confirme pas que les étudiants peuvent candidater directement.',
+  };
+
+  String _agentBeninEligibilityLabel(String? value) => switch (value) {
+    'EXPLICITLY_CONFIRMED' =>
+      'Les candidats du Bénin sont explicitement admissibles selon la source.',
+    'EXPLICITLY_RESTRICTED' =>
+      'La source indique une restriction concernant les candidats béninois.',
+    'CONFLICTING_SIGNALS' =>
+      'Les indications concernant le Bénin sont contradictoires.',
+    _ =>
+      'Non précisée par la source — ce n’est ni une autorisation ni un refus.',
+  };
+
+  String _agentStudentRelevanceLabel(String? value) => switch (value) {
+    'DIRECT' => 'Directe : les étudiants sont identifiés dans les conditions.',
+    'POTENTIALLY_DIRECT' =>
+      'Potentiellement directe : le public étudiant reste à confirmer.',
+    'EARLY_CAREER_RESEARCH' => 'Recherche en début de carrière : le niveau d’études requis reste à vérifier.',
+    'INDIVIDUAL_RELEVANT' =>
+      'Candidature individuelle identifiée, mais public étudiant non confirmé.',
+    'INDIRECT_INSTITUTIONAL' => 'Indirecte : financement destiné à un établissement, pas directement à un étudiant.',
+    'INSTITUTIONAL' =>
+      'Institutionnelle : la candidature est portée par une organisation.',
+    _ => 'Non déterminée à partir des informations structurées disponibles.',
+  };
+
+  String? _agentSourceAmount(String? raw) {
+    final value = raw?.trim();
+    if (value == null ||
+        value.isEmpty ||
+        {
+          'none',
+          'n/a',
+          'na',
+          'not specified',
+          'not available',
+        }.contains(value.toLowerCase())) {
+      return null;
+    }
+    return value;
+  }
+
+  Widget _akinResultSection({required String title, required Widget child}) {
+    return SizedBox(
+      width: double.infinity,
+      child: Padding(
+        padding: const EdgeInsets.only(top: AppSpacing.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              title,
+              textAlign: TextAlign.start,
+              style: const TextStyle(
+                color: AppColors.textPrimary,
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            child,
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildAkinResultCard(AgentOpportunityResult result) {
-    final typeLabel = _agentOpportunityTypeLabel(result.opportunityType);
     final isWebSearchLead = result.isWebSearchLead;
+    final sourceAmounts = <String>[
+      if (_agentSourceAmount(result.awardFloor) != null)
+        'Plancher : ${_agentSourceAmount(result.awardFloor)}',
+      if (_agentSourceAmount(result.awardCeiling) != null)
+        'Plafond : ${_agentSourceAmount(result.awardCeiling)}',
+      if (_agentSourceAmount(result.awardAmountText) != null)
+        'Montant : ${_agentSourceAmount(result.awardAmountText)}',
+    ];
+    final warnings = result.warnings
+        .map((warning) => warning.trim())
+        .where((warning) => warning.isNotEmpty)
+        .toSet()
+        .take(3)
+        .toList(growable: false);
     final evidence = result.evidence
         .where(
           (item) => (item['explanation'] ?? '').toString().trim().isNotEmpty,
         )
-        .take(5)
+        .take(3)
+        .toList(growable: false);
+    final matchReasons = result.matchReasons
+        .map((reason) => reason.trim())
+        .where((reason) => reason.isNotEmpty)
+        .take(3)
         .toList(growable: false);
 
     return Card(
@@ -817,10 +947,19 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
               if (isWebSearchLead)
                 _webDiscoveryFamilyLabel(result.discoveryFamily)
               else
-                typeLabel,
-              if (result.agency?.isNotEmpty == true) result.agency!,
+                _agentOpportunityTypeLabel(result.opportunityType),
+              if (result.publicationFreshness ==
+                  'OLD_PUBLICATION_STATUS_UNCONFIRMED')
+                'Publication ancienne · statut à confirmer'
+              else if (result.applicationStatus == 'DEADLINE_NOT_SPECIFIED')
+                'Date limite non précisée'
+              else if (result.applicationStatus == 'UPCOMING')
+                'Candidatures à venir',
+              if (result.agency?.trim().isNotEmpty == true)
+                result.agency!.replaceAll('\n', ' · '),
+              if (result.matchLevel == 'POTENTIAL') 'Piste à vérifier',
             ].join(' · '),
-            maxLines: 2,
+            maxLines: 3,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
               color: AppColors.textSecondary,
@@ -830,123 +969,226 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
           ),
         ),
         children: [
-          if (result.attribution?.trim().isNotEmpty == true) ...[
-            _detailLine(
-              icon: isWebSearchLead
-                  ? Icons.travel_explore_rounded
-                  : Icons.source_outlined,
-              label: isWebSearchLead ? 'Source de découverte' : 'Source',
-              value: result.attribution!.trim(),
-            ),
-            const SizedBox(height: AppSpacing.sm),
-          ],
-          if (result.closeDate?.isNotEmpty == true)
-            _detailLine(
-              icon: Icons.event_busy_outlined,
-              label: 'Date limite',
-              value: result.closeDate!,
-            ),
-          if (result.targetAudience?.isNotEmpty == true) ...[
-            const SizedBox(height: AppSpacing.sm),
-            _detailLine(
-              icon: Icons.people_outline_rounded,
-              label: 'Public cible',
-              value: result.targetAudience!,
-            ),
-          ],
-          const SizedBox(height: AppSpacing.sm),
-          _detailLine(
-            icon: Icons.public_rounded,
-            label: 'Éligibilité internationale',
-            value: _agentEligibilityLabel(result.internationalEligibility),
-          ),
-          if (result.matchLevel == 'POTENTIAL') ...[
-            const SizedBox(height: AppSpacing.sm),
-            _detailLine(
-              icon: Icons.fact_check_outlined,
-              label: 'Pertinence de la piste',
-              value: 'Piste à examiner : au moins un critère demandé (thème, public cible, éligibilité ou financement) reste à confirmer dans la source.',
-            ),
-          ],
-          const SizedBox(height: AppSpacing.sm),
-          _detailLine(
-            icon: Icons.payments_outlined,
-            label: 'Financement',
-            value: _agentFundingLabel(result.fundingCoverage),
-          ),
-          if (result.warnings.isNotEmpty) ...[
-            const SizedBox(height: AppSpacing.md),
-            const Text(
-              'Points à vérifier',
-              style: TextStyle(
-                color: AppColors.textPrimary,
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            ...result.warnings
-                .take(3)
-                .map(
-                  (warning) => Padding(
-                    padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+          SizedBox(
+            width: double.infinity,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _detailLine(
+                  icon: Icons.source_outlined,
+                  label: 'Source de publication',
+                  value: _agentSourceHost(result.publicationUrl),
+                ),
+                if (result.agency?.trim().isNotEmpty == true) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  _detailLine(
+                    icon: Icons.account_balance_outlined,
+                    label: 'Organisme ou contact indiqué',
+                    value: result.agency!.replaceAll('\n', ' · '),
+                  ),
+                ],
+                if (result.applicationStatusLabel?.isNotEmpty == true) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  _detailLine(
+                    icon: Icons.event_available_outlined,
+                    label: 'Candidatures',
+                    value: result.applicationStatusLabel!,
+                  ),
+                ],
+                if (result.openDate?.isNotEmpty == true) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  _detailLine(
+                    icon: Icons.event_available_outlined,
+                    label: 'Ouverture',
+                    value: result.openDate!,
+                  ),
+                ],
+                if (result.closeDate?.isNotEmpty == true) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  _detailLine(
+                    icon: Icons.event_busy_outlined,
+                    label: 'Date limite',
+                    value: result.closeDate!,
+                  ),
+                ],
+                const SizedBox(height: AppSpacing.sm),
+                _detailLine(
+                  icon: Icons.people_outline_rounded,
+                  label: 'Public cible',
+                  value: _agentAudienceLabel(result.targetAudience),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                _detailLine(
+                  icon: Icons.person_outline_rounded,
+                  label: 'Candidature individuelle',
+                  value: _agentIndividualEligibilityLabel(
+                    result.individualApplicationEligibility,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                _detailLine(
+                  icon: Icons.school_outlined,
+                  label: 'Public étudiant',
+                  value: _agentStudentTargetLabel(
+                    result.studentTargetEligibility,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                _detailLine(
+                  icon: Icons.public_rounded,
+                  label: 'Admissibilité au Bénin',
+                  value: _agentBeninEligibilityLabel(
+                    result.beninSpecificEligibility,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                _detailLine(
+                  icon: Icons.language_rounded,
+                  label: 'Éligibilité internationale',
+                  value: _agentEligibilityLabel(
+                    result.internationalEligibility,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                _detailLine(
+                  icon: Icons.school_outlined,
+                  label: 'Pertinence étudiante',
+                  value: _agentStudentRelevanceLabel(result.studentRelevance),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                _detailLine(
+                  icon: Icons.payments_outlined,
+                  label: 'Financement',
+                  value: _agentFundingLabel(result.fundingCoverage),
+                ),
+                if (sourceAmounts.isNotEmpty) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  _detailLine(
+                    icon: Icons.currency_exchange_rounded,
+                    label: 'Montants publiés par la source',
+                    value: sourceAmounts.join(' · '),
+                  ),
+                ],
+                if (result.fundingBenefits.isNotEmpty) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  _detailLine(
+                    icon: Icons.card_giftcard_outlined,
+                    label: 'Aides mentionnées',
+                    value: result.fundingBenefits.join(' · '),
+                  ),
+                ],
+                if (matchReasons.isNotEmpty)
+                  _akinResultSection(
+                    title: 'Pourquoi cette piste apparaît',
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: matchReasons
+                          .map(
+                            (reason) => Padding(
+                              padding: const EdgeInsets.only(
+                                bottom: AppSpacing.xs,
+                              ),
+                              child: Text(
+                                '• $reason',
+                                textAlign: TextAlign.start,
+                                style: const TextStyle(
+                                  color: AppColors.textSecondary,
+                                  fontSize: 11,
+                                  height: 1.4,
+                                ),
+                              ),
+                            ),
+                          )
+                          .toList(growable: false),
+                    ),
+                  ),
+                if (warnings.isNotEmpty)
+                  _akinResultSection(
+                    title: 'À vérifier avant de postuler',
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: warnings
+                          .map(
+                            (warning) => Padding(
+                              padding: const EdgeInsets.only(
+                                bottom: AppSpacing.xs,
+                              ),
+                              child: Text(
+                                '• $warning',
+                                textAlign: TextAlign.start,
+                                style: const TextStyle(
+                                  color: AppColors.textSecondary,
+                                  fontSize: 11,
+                                  height: 1.4,
+                                ),
+                              ),
+                            ),
+                          )
+                          .toList(growable: false),
+                    ),
+                  ),
+                if (evidence.isNotEmpty)
+                  _akinResultSection(
+                    title: 'Éléments source utilisés pour le classement',
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: evidence
+                          .map(
+                            (item) => Padding(
+                              padding: const EdgeInsets.only(
+                                bottom: AppSpacing.xs,
+                              ),
+                              child: Text(
+                                '• ${item['explanation']}',
+                                textAlign: TextAlign.start,
+                                style: const TextStyle(
+                                  color: AppColors.textSecondary,
+                                  fontSize: 11,
+                                  height: 1.4,
+                                ),
+                              ),
+                            ),
+                          )
+                          .toList(growable: false),
+                    ),
+                  ),
+                if (result.attribution?.trim().isNotEmpty == true) ...[
+                  const SizedBox(height: AppSpacing.md),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(AppSpacing.sm),
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceMuted,
+                      borderRadius: BorderRadius.circular(AppRadius.card),
+                    ),
                     child: Text(
-                      '• $warning',
+                      'Mention d’attribution du fournisseur : ${result.attribution!.trim()}',
+                      textAlign: TextAlign.start,
                       style: const TextStyle(
                         color: AppColors.textSecondary,
-                        fontSize: 11,
-                        height: 1.4,
+                        fontSize: 10,
+                        height: 1.35,
                       ),
                     ),
                   ),
-                ),
-          ],
-          if (result.studentRelevance?.isNotEmpty == true) ...[
-            const SizedBox(height: AppSpacing.sm),
-            _detailLine(
-              icon: Icons.school_outlined,
-              label: 'Pertinence étudiante',
-              value: result.studentRelevance!,
-            ),
-          ],
-          if (evidence.isNotEmpty) ...[
-            const SizedBox(height: AppSpacing.md),
-            const Text(
-              'Éléments vérifiés dans la source',
-              style: TextStyle(
-                color: AppColors.textPrimary,
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            ...evidence.map(
-              (item) => Padding(
-                padding: const EdgeInsets.only(bottom: AppSpacing.xs),
-                child: Text(
-                  '• ${item['explanation']}',
-                  style: const TextStyle(
-                    color: AppColors.textSecondary,
-                    fontSize: 11,
-                    height: 1.4,
+                ],
+                const SizedBox(height: AppSpacing.md),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: result.publicationUrl == null
+                        ? null
+                        : () => _openAgentNotice(result.publicationUrl),
+                    icon: const Icon(Icons.open_in_new_rounded, size: 17),
+                    label: Text(
+                      isWebSearchLead
+                          ? 'Ouvrir la page trouvée'
+                          : 'Consulter l’annonce officielle',
+                    ),
                   ),
                 ),
-              ),
-            ),
-          ],
-          const SizedBox(height: AppSpacing.md),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: result.publicationUrl == null
-                  ? null
-                  : () => _openAgentNotice(result.publicationUrl),
-              icon: const Icon(Icons.open_in_new_rounded, size: 17),
-              label: Text(
-                isWebSearchLead
-                    ? 'Ouvrir la page trouvée'
-                    : 'Consulter l’annonce officielle',
-              ),
+              ],
             ),
           ),
         ],

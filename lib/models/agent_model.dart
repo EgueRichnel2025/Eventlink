@@ -127,14 +127,25 @@ class AgentOpportunityResult {
   final String? agency;
   final String? publicationUrl;
   final String? publishedAt;
+  final String? openDate;
   final String? closeDate;
+  final String? applicationStatus;
+  final String? applicationStatusLabel;
+  final String? publicationFreshness;
   final String? opportunityType;
   final String? targetAudience;
   final List<String> audienceSegments;
   final String? studentRelevance;
   final int? studentRelevanceScore;
   final String? internationalEligibility;
+  final String? beninSpecificEligibility;
+  final String? individualApplicationEligibility;
+  final String? studentTargetEligibility;
   final String? fundingCoverage;
+  final String? awardAmountText;
+  final String? awardFloor;
+  final String? awardCeiling;
+  final List<String> fundingBenefits;
   final String? confidence;
   final String? matchLevel;
   final List<String> matchReasons;
@@ -154,13 +165,24 @@ class AgentOpportunityResult {
     this.agency,
     this.publicationUrl,
     this.publishedAt,
+    this.openDate,
     this.closeDate,
+    this.applicationStatus,
+    this.applicationStatusLabel,
+    this.publicationFreshness,
     this.opportunityType,
     this.targetAudience,
     this.studentRelevance,
     this.studentRelevanceScore,
     this.internationalEligibility,
+    this.beninSpecificEligibility,
+    this.individualApplicationEligibility,
+    this.studentTargetEligibility,
     this.fundingCoverage,
+    this.awardAmountText,
+    this.awardFloor,
+    this.awardCeiling,
+    this.fundingBenefits = const [],
     this.confidence,
     this.matchLevel,
     this.matchReasons = const [],
@@ -183,7 +205,11 @@ class AgentOpportunityResult {
       agency: json['agency']?.toString(),
       publicationUrl: json['publication_url']?.toString(),
       publishedAt: json['published_at']?.toString(),
+      openDate: json['open_date']?.toString(),
       closeDate: json['close_date']?.toString(),
+      applicationStatus: json['application_status']?.toString(),
+      applicationStatusLabel: json['application_status_label']?.toString(),
+      publicationFreshness: json['publication_freshness']?.toString(),
       opportunityType: json['opportunity_type']?.toString(),
       targetAudience: json['target_audience']?.toString(),
       audienceSegments: strings(json['audience_segments']),
@@ -191,7 +217,15 @@ class AgentOpportunityResult {
       studentRelevanceScore: (json['student_relevance_score'] as num?)?.toInt(),
       internationalEligibility: json['international_individual_eligibility']
           ?.toString(),
+      beninSpecificEligibility: json['benin_specific_eligibility']?.toString(),
+      individualApplicationEligibility:
+          json['individual_application_eligibility']?.toString(),
+      studentTargetEligibility: json['student_target_eligibility']?.toString(),
       fundingCoverage: json['funding_coverage']?.toString(),
+      awardAmountText: json['award_amount_text']?.toString(),
+      awardFloor: json['award_floor']?.toString(),
+      awardCeiling: json['award_ceiling']?.toString(),
+      fundingBenefits: strings(json['funding_benefits']),
       confidence: json['confidence']?.toString(),
       matchLevel: json['match_level']?.toString(),
       matchReasons: strings(json['match_reasons']),

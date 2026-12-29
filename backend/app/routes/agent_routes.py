@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import shutil
+import subprocess
 from typing import Any
 from uuid import uuid4
 
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import Response
+import edge_tts
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.database.mongodb import get_database
@@ -25,6 +29,45 @@ router = APIRouter(prefix="/agent", tags=["Agent IA Akin"])
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _apply_akin_mascot_effect(audio: bytes) -> tuple[bytes, str]:
+    """Raise and brighten Akin's voice while preserving its formants."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return audio, "Microsoft-fr-FR-YvetteNeural-bright-fallback"
+
+    try:
+        result = subprocess.run(
+            [
+                ffmpeg,
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                "pipe:0",
+                "-af",
+                "rubberband=pitch=1.30:formant=preserved:transients=crisp:pitchq=quality,atempo=1.04",
+                "-codec:a",
+                "libmp3lame",
+                "-q:a",
+                "3",
+                "-f",
+                "mp3",
+                "pipe:1",
+            ],
+            input=audio,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=20,
+            check=False,
+        )
+        if result.returncode == 0 and result.stdout:
+            return result.stdout, "Microsoft-fr-FR-YvetteNeural-mascot"
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+    return audio, "Microsoft-fr-FR-YvetteNeural-bright-fallback"
 
 
 def _to_summary(document: dict[str, Any]) -> dict[str, Any]:
@@ -83,6 +126,40 @@ async def lire_conversation(
         "messages": document.get("messages", []),
         "executions": document.get("executions", []),
     }
+
+
+@router.delete("/conversations", status_code=status.HTTP_200_OK)
+async def supprimer_conversations(
+    user_id: str = Depends(get_current_user_id),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> dict[str, int]:
+    """Delete every Akin conversation owned by the authenticated user."""
+    result = await db.agent_conversations.delete_many({"user_id": user_id})
+    return {"deleted_count": result.deleted_count}
+
+
+@router.delete("/conversations/{conversation_id}", status_code=status.HTTP_200_OK)
+async def supprimer_conversation(
+    conversation_id: str,
+    user_id: str = Depends(get_current_user_id),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> dict[str, int]:
+    """Delete one Akin conversation, scoped to the authenticated user."""
+    if not ObjectId.is_valid(conversation_id):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation introuvable.",
+        )
+
+    result = await db.agent_conversations.delete_one(
+        {"_id": ObjectId(conversation_id), "user_id": user_id}
+    )
+    if result.deleted_count == 0:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation introuvable.",
+        )
+    return {"deleted_count": result.deleted_count}
 
 
 @router.post(
@@ -163,6 +240,32 @@ async def envoyer_message(
         if key not in {"assistant_message", "animation_state"}
     }
 
+    # Search-provider leads are approved for transient discovery only. Keep them
+    # in this HTTP response, but never copy their titles, URLs, or derived fields
+    # into the durable conversation history. Catalog records remain governed by
+    # their own storage/display approvals.
+    transient_results_not_retained = 0
+    stored_results = stored_execution.get("results")
+    if isinstance(stored_results, list):
+        retained_results = []
+        for result in stored_results:
+            source_item_id = (
+                result.get("source_item_id") if isinstance(result, dict) else None
+            )
+            if isinstance(source_item_id, str) and source_item_id.startswith("web-search:"):
+                transient_results_not_retained += 1
+                continue
+            retained_results.append(result)
+        stored_execution["results"] = retained_results
+
+    if transient_results_not_retained:
+        stored_summary = stored_execution.get("result_summary")
+        if isinstance(stored_summary, dict):
+            stored_execution["result_summary"] = {
+                **stored_summary,
+                "transient_results_not_retained": transient_results_not_retained,
+            }
+
     await collection.update_one(
         {"_id": conversation_id, "user_id": user_id},
         {
@@ -193,6 +296,57 @@ async def envoyer_message(
         "results": execution["results"],
         "result_summary": execution["result_summary"],
     }
+
+
+@router.post("/speech")
+async def generer_voix_akin(
+    payload: dict[str, Any],
+    user_id: str = Depends(get_current_user_id),
+) -> Response:
+    """Generate Akin's bright, high-pitched French mascot voice."""
+    text = str(payload.get("text", "")).strip()
+    if not text or len(text) > 700:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Le texte vocal doit contenir entre 1 et 700 caractères.",
+        )
+
+    try:
+        communicate = edge_tts.Communicate(
+            text=text,
+            voice="fr-FR-YvetteNeural",
+            rate="+8%",
+            pitch="+8Hz",
+            volume="+0%",
+        )
+        audio_chunks: list[bytes] = []
+        async for chunk in communicate.stream():
+            if chunk.get("type") == "audio":
+                audio_chunks.append(chunk["data"])
+
+        audio = b"".join(audio_chunks)
+        if not audio or not (audio.startswith(b"ID3") or (len(audio) > 1 and audio[0] == 0xFF and audio[1] & 0xE0 == 0xE0)):
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Le moteur vocal n'a pas renvoyé un fichier audio valide.",
+            )
+
+        audio, voice_profile = _apply_akin_mascot_effect(audio)
+        return Response(
+            content=audio,
+            media_type="audio/mpeg",
+            headers={
+                "Cache-Control": "no-store",
+                "X-Akin-Voice": voice_profile,
+            },
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="La voix neuronale d'Akin est momentanément indisponible.",
+        ) from exc
 
 
 __all__ = ["router"]

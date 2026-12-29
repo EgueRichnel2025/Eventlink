@@ -119,3 +119,51 @@ def test_agent_rejects_invalid_conversation_id(monkeypatch) -> None:
         )
 
     assert response.status_code == 404
+
+
+def test_agent_returns_transient_web_leads_without_persisting_them(monkeypatch) -> None:
+    mongo = AsyncMongoMockClient()
+    db = mongo["eventlink_agent_transient_results_test"]
+    execution = _execution()
+    execution["result_count"] = 2
+    execution["results"] = [
+        {
+            "source_item_id": "catalog-record-1",
+            "title": "Official catalog fellowship",
+            "publication_url": "https://example.org/catalog",
+        },
+        {
+            "source_item_id": "web-search:source-1:tavily-search-v1:abc123",
+            "title": "Transient Web discovery lead",
+            "publication_url": "https://example.org/transient",
+            "search_excerpt": "TRANSIENT_PROVIDER_TEXT_MUST_NOT_BE_STORED",
+        },
+    ]
+    execution["result_summary"] = {"catalog_count": 1, "web_search_count": 1}
+
+    async def fake_execute(_message: str) -> dict:
+        return execution
+
+    monkeypatch.setattr(agent_routes, "execute_instruction", fake_execute)
+
+    with TestClient(_app(user_id="user-a", db=db)) as client:
+        response = client.post(
+            "/agent/messages",
+            json={"message": "Trouve des bourses"},
+        )
+        assert response.status_code == 200
+        body = response.json()
+        assert len(body["results"]) == 2
+        assert body["results"][1]["title"] == "Transient Web discovery lead"
+
+        detail = client.get(f"/agent/conversations/{body['conversation_id']}")
+        assert detail.status_code == 200
+        stored_execution = detail.json()["executions"][0]
+        stored_results = stored_execution["results"]
+
+    assert [item["title"] for item in stored_results] == [
+        "Official catalog fellowship"
+    ]
+    assert stored_execution["result_summary"]["transient_results_not_retained"] == 1
+    assert "TRANSIENT_PROVIDER_TEXT_MUST_NOT_BE_STORED" not in repr(stored_execution)
+    assert "Transient Web discovery lead" not in repr(stored_execution)
