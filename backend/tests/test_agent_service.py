@@ -1,5 +1,7 @@
 """Tests for Akin's deterministic opportunity tool orchestration."""
 
+from datetime import date
+
 import pytest
 from app.config.settings import settings
 from app.services import agent_service
@@ -565,16 +567,18 @@ def test_web_discovery_query_expansion_covers_social_and_institutional_families(
     families = [family for family, _query in queries]
     assert families == [
         "general_web",
-        "linkedin_public",
-        "facebook_public",
-        "x_public",
-        "institutions_academia_communities",
+        "unesco_official_links",
+        "african_science_institution_links",
+        "university_lab_links",
+        "official_programme_portals",
     ]
     assert len(queries) <= agent_service.MAX_WEB_DISCOVERY_QUERIES
-    assert "site:linkedin.com/posts" in queries[1][1]
-    assert "site:facebook.com" in queries[2][1]
-    assert "site:x.com" in queries[3][1]
-    assert "UNESCO" in queries[4][1]
+    assert "site:unesco.org" in queries[1][1]
+    assert "site:twas.org" in queries[2][1]
+    assert "site:aims.ac.za" in queries[2][1]
+    assert "site:au.int" in queries[2][1]
+    assert "site:.edu" in queries[3][1]
+    assert "university" in queries[4][1]
     assert agent_service._build_web_discovery_queries("   ") == []
 
 
@@ -627,9 +631,9 @@ async def test_multi_source_web_discovery_merges_urls_and_tracks_families(monkey
     assert len(items) == 4
     assert family_counts == {
         "general_web": 1,
-        "facebook_public": 1,
-        "x_public": 1,
-        "institutions_academia_communities": 1,
+        "african_science_institution_links": 1,
+        "university_lab_links": 1,
+        "official_programme_portals": 1,
     }
     assert all(item["metadata"]["_akin_web_search_lead"] for item in items)
     assert all(item["metadata"].get("_akin_discovery_family") for item in items)
@@ -641,7 +645,7 @@ def test_web_search_lead_is_always_potential_and_warns_about_unverified_fields()
     lead = agent_service._web_search_result_item(
         {
             "title": "Artificial Intelligence Fellowship for Students",
-            "url": "https://example.org/ai-fellowship",
+            "url": "https://www.unesco.org/ai-fellowship",
             "content": "Artificial intelligence fellowship opportunity for students.",
             "score": 0.91,
             "published_date": "2027-01-15",
@@ -657,12 +661,15 @@ def test_web_search_lead_is_always_potential_and_warns_about_unverified_fields()
     candidate = agent_service._rank_catalog([lead], plan)[0]
     result = agent_service._result_item(candidate, plan)
 
-    assert result["publication_url"] == "https://example.org/ai-fellowship"
+    assert result["publication_url"] == "https://www.unesco.org/ai-fellowship"
     assert result["international_individual_eligibility"] == "NOT_STATED"
     assert result["funding_coverage"] == "NOT_SPECIFIED"
     assert result["match_level"] == "POTENTIAL"
-    assert any("pas encore vérifiée" in warning for warning in result["warnings"])
-    assert "Tavily" in result["attribution"]
+    assert result["source_verification_status"] == "WEB_LINK_ONLY"
+    assert result["source_use_mode"] == "LINK_ONLY"
+    assert "n'a pas ouvert ni analysé" in result["attribution"]
+    assert any("n'a pas ouvert ni analysé" in warning for warning in result["warnings"])
+    assert result["eligibility_text"] is None
 
 
 def test_web_search_lead_discards_missing_or_invalid_provider_fields() -> None:
@@ -675,6 +682,25 @@ def test_web_search_lead_discards_missing_or_invalid_provider_fields() -> None:
         )
         is None
     )
+
+
+def test_discover_only_search_accepts_title_and_url_without_external_page_content() -> None:
+    lead = agent_service._web_search_result_item(
+        {
+            "title": "AI research fellowship for students",
+            "url": "https://research.example.org/opportunities/ai-fellowship",
+        },
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2026-12-28T12:00:00Z",
+    )
+    assert lead is not None
+    assert lead["metadata"]["source_use_mode"] == "LINK_ONLY"
+    assert lead["metadata"]["search_excerpt"] is None
+    assert lead["metadata"]["eligibility_text"] is None
+    assert lead["classification"]["opportunity_type"] == "UNCLASSIFIED"
+    assert lead["metadata"]["study_level"] is None
+    assert lead["published_at"] is None
 
 
 @pytest.mark.asyncio
@@ -701,7 +727,7 @@ async def test_fetch_web_search_leads_uses_governed_agent_route_and_shared_servi
             "results": [
                 {
                     "title": "AI scholarship",
-                    "url": "https://example.org/ai-scholarship",
+                    "url": "https://www.unesco.org/ai-scholarship",
                     "content": "A scholarship for students interested in AI.",
                     "score": 0.88,
                     "published_date": "2027-01-15",
@@ -720,7 +746,10 @@ async def test_fetch_web_search_leads_uses_governed_agent_route_and_shared_servi
     assert warning is None
     assert len(items) == 1
     assert items[0]["metadata"]["_akin_web_search_lead"] is True
-    assert items[0]["metadata"]["search_excerpt"].startswith("A scholarship")
+    assert items[0]["metadata"]["source_use_mode"] == "LINK_ONLY"
+    assert items[0]["metadata"]["search_excerpt"] is None
+    assert items[0]["metadata"]["eligibility_text"] is None
+    assert items[0]["classification"]["opportunity_type"] == "UNCLASSIFIED"
     assert client.post_calls[0]["url"].endswith("/api/v1/search/web")
     assert client.post_calls[0]["json"]["source_id"] == (
         "01a29233-74a7-7608-9f93-3483853fa4d5"
@@ -816,9 +845,7 @@ async def test_execute_instruction_merges_web_search_leads_as_unverified_potenti
     assert result["results"][0]["discovery_family"] == "general_web"
     assert "web_search.search" in result["tools_used"]
     assert any(step["id"] == "web_search" for step in result["steps"])
-    assert clients[0].post_calls[0]["json"]["query"] == (
-        "Trouve des opportunités en intelligence artificielle"
-    )
+    assert clients[0].post_calls[0]["json"]["query"] == "artificial intelligence"
 
 
 @pytest.mark.parametrize(
@@ -1050,3 +1077,678 @@ async def test_fetch_web_search_leads_requires_unverified_non_persistent_respons
     assert items == []
     assert attempted is True
     assert warning is not None and "non vérifiée" in warning
+
+
+def test_application_deadline_parser_supports_grants_gov_and_iso_dates() -> None:
+    from datetime import date
+
+    assert agent_service._parse_source_date("05/07/2027") == date(2027, 5, 7)
+    assert agent_service._parse_source_date("2027-05-07") == date(2027, 5, 7)
+    assert agent_service._parse_source_date("2027-05-07T20:00:00Z") == date(2027, 5, 7)
+    assert agent_service._parse_source_date("not-a-date") is None
+
+
+def test_expired_application_deadlines_are_excluded_from_active_results() -> None:
+    expired = _item(title="Expired AI scholarship")
+    expired["metadata"]["close_date"] = "12/27/2026"
+    still_open = _item(title="Open AI fellowship")
+    still_open["metadata"]["close_date"] = "12/29/2026"
+    upcoming = _item(title="Upcoming AI fellowship")
+    upcoming["metadata"]["open_date"] = "12/29/2026"
+    deadline_unknown = _item(title="Undated AI grant")
+
+    assert agent_service._application_status(expired) == "CLOSED"
+    assert agent_service._application_status(still_open) == "OPEN_UNTIL_DATE"
+    assert agent_service._application_status(upcoming) == "UPCOMING"
+    assert agent_service._application_status(deadline_unknown) == "DEADLINE_NOT_SPECIFIED"
+
+    plan = agent_service.plan_instruction("Trouve des bourses")
+    results = agent_service._filter_catalog(
+        [expired, still_open, upcoming, deadline_unknown],
+        plan,
+    )
+
+    titles = [item["title"] for item in results]
+    assert "Expired AI scholarship" not in titles
+    assert "Open AI fellowship" in titles
+    assert "Upcoming AI fellowship" in titles
+    assert "Undated AI grant" in titles
+
+
+def test_continuous_applications_require_an_explicit_source_signal() -> None:
+    posted = _item(title="Posted opportunity")
+    posted["metadata"]["opportunity_status"] = "posted"
+    continuous = _item(title="Rolling applications")
+    continuous["metadata"]["accepting_applications_on_rolling_basis"] = True
+
+    assert agent_service._application_status(posted) == "DEADLINE_NOT_SPECIFIED"
+    assert (
+        agent_service._application_status(continuous)
+        == "CONTINUOUS_APPLICATIONS"
+    )
+
+
+def test_result_item_explains_unknown_deadlines_and_old_publications() -> None:
+    from datetime import date
+
+    item = _item(title="Old AI fellowship")
+    item["published_at"] = "2019-07-29"
+    item["source_updated_at"] = "2019-07-29"
+    item["metadata"].pop("close_date", None)
+    plan = agent_service.plan_instruction("Trouve des bourses")
+    candidate = agent_service._rank_catalog([item], plan)[0]
+
+    result = agent_service._result_item(candidate, plan)
+
+    assert result["application_status"] == "DEADLINE_NOT_SPECIFIED"
+    assert result["application_status_label"] == (
+        "Date limite non précisée par la source"
+    )
+    assert result["publication_freshness"] == "OLD_PUBLICATION_STATUS_UNCONFIRMED"
+    assert any("ouverture actuelle doit être vérifiée" in warning for warning in result["warnings"])
+    assert any("publication est ancienne" in warning for warning in result["warnings"])
+
+
+def test_continuous_status_label_says_it_is_source_confirmed() -> None:
+    item = _item(title="Rolling AI fellowship")
+    item["metadata"]["application_status"] = "rolling"
+    plan = agent_service.plan_instruction("Trouve des bourses")
+    candidate = agent_service._rank_catalog([item], plan)[0]
+
+    result = agent_service._result_item(candidate, plan)
+
+    assert result["application_status"] == "CONTINUOUS_APPLICATIONS"
+    assert "confirmées par la source" in result["application_status_label"]
+
+
+def test_old_undated_publications_are_deprioritized_not_mislabelled_closed() -> None:
+    old = _item(title="Artificial Intelligence Scholarship")
+    old["published_at"] = "2019-07-29"
+    old["source_updated_at"] = "2019-07-29"
+    old["metadata"].pop("close_date", None)
+    recent = _item(title="Artificial Intelligence Scholarship")
+    recent["published_at"] = "2026-12-01"
+    recent["source_updated_at"] = "2026-12-02"
+    recent["metadata"].pop("close_date", None)
+
+    plan = agent_service.plan_instruction("Trouve des bourses")
+    ranked = agent_service._rank_catalog([old, recent], plan)
+
+    assert [candidate["item"] for candidate in ranked] == [recent, old]
+    old_result = agent_service._result_item(ranked[1], plan)
+    assert old_result["application_status"] == "DEADLINE_NOT_SPECIFIED"
+    assert old_result["publication_freshness"] == "OLD_PUBLICATION_STATUS_UNCONFIRMED"
+    assert any("dépriorisée" in reason for reason in ranked[1]["reasons"])
+
+
+def test_result_item_formats_grants_gov_dates_for_french_readers() -> None:
+    item = _item(title="Upcoming AI fellowship")
+    item["metadata"]["open_date"] = "01/15/2027"
+    item["metadata"]["close_date"] = "05/07/2027"
+    plan = agent_service.plan_instruction("Trouve des bourses")
+    candidate = agent_service._rank_catalog([item], plan)[0]
+
+    result = agent_service._result_item(candidate, plan)
+
+    assert result["open_date"] == "15/01/2027"
+    assert result["close_date"] == "07/05/2027"
+
+
+
+def test_beninese_student_individual_request_requires_confirmed_eligibility_and_student_path() -> None:
+    message = (
+        "Je recherche des bourses, stages de recherche et programmes internationaux "
+        "accessibles aux étudiants béninois. Je souhaite uniquement des programmes "
+        "auxquels je peux candidater individuellement, et non des financements "
+        "réservés aux universités ou aux organisations."
+    )
+    plan = agent_service.plan_instruction(message)
+
+    assert plan["international_preference"] is True
+    assert plan["require_explicit_international_eligibility"] is False
+    assert plan["require_benin_specific_eligibility"] is True
+    assert plan["student_preference"] is True
+    assert plan["require_explicit_student_target"] is False
+    assert plan["require_individual_applicant"] is True
+
+
+def test_individual_beninese_student_request_excludes_unknown_or_organization_only() -> None:
+    plan = agent_service.plan_instruction(
+        "Trouve des bourses accessibles aux étudiants béninois auxquelles je peux "
+        "candidater individuellement, et non des financements réservés aux organisations."
+    )
+    confirmed = _item(
+        title="Beninese students AI fellowship", audience="INDIVIDUALS",
+        segments=["INDIVIDUALS", "STUDENTS"], student_relevance="DIRECT",
+        international="EXPLICITLY_ALLOWED",
+    )
+    unknown_country = _item(
+        title="AI student fellowship eligibility unknown", audience="INDIVIDUALS",
+        segments=["INDIVIDUALS", "STUDENTS"], student_relevance="DIRECT",
+        international="NOT_STATED",
+    )
+    organization_only = _item(
+        title="AI university institutional grant", opportunity_type="RESEARCH_FUNDING",
+        audience="ORGANIZATIONS", segments=["HIGHER_EDUCATION_INSTITUTIONS"],
+        student_relevance="INDIRECT_INSTITUTIONAL", international="EXPLICITLY_ALLOWED",
+    )
+    no_student_path = _item(
+        title="AI researcher fellowship, student status unknown", audience="INDIVIDUALS",
+        segments=["INDIVIDUALS", "RESEARCHERS"],
+        student_relevance="EARLY_CAREER_RESEARCH", international="EXPLICITLY_ALLOWED",
+    )
+
+    results = agent_service._filter_catalog(
+        [confirmed, unknown_country, organization_only, no_student_path], plan
+    )
+    assert {item["title"] for item in results} == {
+        confirmed["title"], unknown_country["title"], no_student_path["title"]
+    }
+    ranked = agent_service._rank_catalog([confirmed, unknown_country], plan)
+    unknown_candidate = next(
+        candidate for candidate in ranked
+        if candidate["item"]["title"] == unknown_country["title"]
+    )
+    unknown_result = agent_service._result_item(unknown_candidate, plan)
+    assert unknown_result["match_level"] == "POTENTIAL"
+    assert unknown_result["benin_specific_eligibility"] == "NOT_STATED"
+    assert any("ne confirme pas l'admissibilité des candidats béninois" in warning for warning in unknown_result["warnings"])
+    uncertain_student = next(
+        item for item in results if item["title"] == no_student_path["title"]
+    )
+    assert any(
+        "ne confirme pas que les étudiants" in warning
+        for warning in agent_service._result_item(
+            next(c for c in agent_service._rank_catalog([no_student_path], plan)), plan
+        )["warnings"]
+    )
+
+
+def test_ai_robotics_search_terms_ignore_constraints_and_presentation_words() -> None:
+    plan = agent_service.plan_instruction(
+        "Je recherche des bourses, stages et programmes en intelligence artificielle, "
+        "machine learning, deep learning et robotique, accessibles aux étudiants "
+        "béninois, avec une prise en charge financière complète."
+    )
+    assert set(plan["query_terms"]) == {
+        "artificial intelligence", "machine learning", "deep learning", "robotics"
+    }
+    assert plan["categories"] == ["SCHOLARSHIP", "INTERNSHIP"]
+    assert not set(plan["query_terms"]).intersection(
+        {"premiere", "annee", "prise", "charge", "complete", "financiere", "beninois"}
+    )
+
+
+
+def test_benin_specific_eligibility_requires_source_country_evidence() -> None:
+    plan = agent_service.plan_instruction(
+        "Trouve des bourses accessibles aux étudiants béninois."
+    )
+    item = _item(
+        title="Artificial Intelligence Student Scholarship",
+        opportunity_type="SCHOLARSHIP",
+        audience="INDIVIDUALS",
+        segments=["INDIVIDUALS", "STUDENTS"],
+        student_relevance="DIRECT",
+        international="EXPLICITLY_ALLOWED",
+    )
+    item["metadata"]["eligibility_text"] = (
+        "Applicants from Benin are eligible to apply."
+    )
+    candidate = agent_service._rank_catalog([item], plan)[0]
+
+    result = agent_service._result_item(candidate, plan)
+    assert result["benin_specific_eligibility"] == "EXPLICITLY_CONFIRMED"
+    assert result["match_level"] == "STRONG"
+
+
+
+def test_student_preference_keeps_individual_candidates_with_unknown_student_label_as_potential() -> None:
+    plan = agent_service.plan_instruction(
+        "Trouve des bourses accessibles aux étudiants béninois."
+    )
+    uncertain_student = _item(
+        title="AI scholarship for individual applicants",
+        opportunity_type="SCHOLARSHIP",
+        audience="INDIVIDUALS",
+        segments=["INDIVIDUALS"],
+        student_relevance="UNKNOWN",
+        international="EXPLICITLY_ALLOWED",
+    )
+    organization_only = _item(
+        title="AI university institutional grant",
+        opportunity_type="SCHOLARSHIP",
+        audience="ORGANIZATIONS",
+        segments=["HIGHER_EDUCATION_INSTITUTIONS"],
+        student_relevance="INDIRECT_INSTITUTIONAL",
+        international="EXPLICITLY_ALLOWED",
+    )
+    ranked = agent_service._rank_catalog([uncertain_student, organization_only], plan)
+    assert [candidate["item"]["title"] for candidate in ranked] == [
+        uncertain_student["title"]
+    ]
+    result = agent_service._result_item(ranked[0], plan)
+    assert result["match_level"] == "POTENTIAL"
+    assert any("ne confirme pas que les étudiants" in warning for warning in result["warnings"])
+
+
+def test_individual_request_keeps_unknown_applicant_route_as_potential_but_excludes_org_only() -> None:
+    plan = agent_service.plan_instruction(
+        "Trouve des bourses auxquelles je peux candidater individuellement, "
+        "et non des financements réservés aux organisations."
+    )
+    unknown_route = _item(
+        title="AI scholarship applicant type not specified",
+        opportunity_type="SCHOLARSHIP",
+        audience="NOT_SPECIFIED",
+        segments=["UNSPECIFIED"],
+        student_relevance="UNKNOWN",
+    )
+    unknown_route["metadata"]["applicant_types"] = []
+    organization_only = _item(
+        title="University-only AI grant",
+        opportunity_type="SCHOLARSHIP",
+        audience="ORGANIZATIONS",
+        segments=["HIGHER_EDUCATION_INSTITUTIONS"],
+        student_relevance="INDIRECT_INSTITUTIONAL",
+    )
+    ranked = agent_service._rank_catalog([unknown_route, organization_only], plan)
+    assert [candidate["item"]["title"] for candidate in ranked] == [
+        unknown_route["title"]
+    ]
+    result = agent_service._result_item(ranked[0], plan)
+    assert result["match_level"] == "POTENTIAL"
+    assert any("personne physique" in warning for warning in result["warnings"])
+
+
+def test_benin_name_in_program_title_does_not_prove_beninese_eligibility() -> None:
+    plan = agent_service.plan_instruction("Trouve des bourses accessibles aux étudiants béninois.")
+    item = _item(
+        title="Benin Artificial Intelligence Student Scholarship",
+        opportunity_type="SCHOLARSHIP",
+        audience="INDIVIDUALS",
+        segments=["INDIVIDUALS", "STUDENTS"],
+        student_relevance="DIRECT",
+        international="EXPLICITLY_ALLOWED",
+    )
+    item["metadata"]["eligibility_text"] = "International applicants are eligible."
+    ranked = agent_service._rank_catalog([item], plan)
+    result = agent_service._result_item(ranked[0], plan)
+    assert result["benin_specific_eligibility"] == "NOT_STATED"
+    assert result["match_level"] == "POTENTIAL"
+
+
+
+def test_long_detailed_request_extracts_only_relevant_subject_domains() -> None:
+    message = """Je suis étudiant béninois en première année de Génie mathématique et modélisation.
+Je recherche des bourses, des stages de recherche et des programmes internationaux dans les domaines suivants :
+Intelligence artificielle (IA), Machine Learning, Deep Learning, Robotique.
+Trouve des opportunités accessibles aux étudiants béninois. Je souhaite privilégier les programmes offrant une prise en charge financière complète : frais de formation, transport, hébergement, restauration et autres dépenses, lorsque ces éléments sont couverts.
+Je souhaite uniquement des programmes auxquels un étudiant peut candidater individuellement, et non des financements réservés aux universités ou aux organisations.
+Pour chaque opportunité, indique le nom du programme, l'organisme, le pays, le niveau d'études, les conditions d'éligibilité, les frais pris en charge, le montant, la date limite, la durée et le lien officiel.
+Classe les résultats selon l'éligibilité béninoise, l'éligibilité internationale à vérifier ou l'éligibilité non précisée. N'invente aucune information."""
+    plan = agent_service.plan_instruction(message)
+    assert set(plan["query_terms"]) == {
+        "artificial intelligence", "deep learning", "machine learning", "robotics"
+    }
+    assert plan["categories"] == ["SCHOLARSHIP", "INTERNSHIP"]
+    assert plan["require_individual_applicant"] is True
+    assert plan["benin_preference"] is True
+    assert plan["require_benin_specific_eligibility"] is True
+    assert plan["require_explicit_student_target"] is False
+
+
+
+def test_benin_eligibility_parser_distinguishes_positive_negative_and_unknown() -> None:
+    assert agent_service._benin_eligibility_status(
+        {"eligibility_text": "Applicants from Benin are eligible to apply."}
+    ) == "EXPLICITLY_CONFIRMED"
+    assert agent_service._benin_eligibility_status(
+        {"eligibility_text": "Applicants from Benin are not eligible to apply."}
+    ) == "EXPLICITLY_RESTRICTED"
+    assert agent_service._benin_eligibility_status(
+        {"eligibility_text": "International applicants are eligible to apply."}
+    ) == "NOT_STATED"
+    assert agent_service._benin_eligibility_status(
+        {"eligibility_text": "All nationalities may apply."}
+    ) == "EXPLICITLY_CONFIRMED"
+    assert agent_service._benin_eligibility_status(
+        {"eligibility_text": "All nationalities may apply except applicants from Benin."}
+    ) == "EXPLICITLY_RESTRICTED"
+
+
+
+def test_web_discovery_uses_clean_plan_not_long_presentation_message() -> None:
+    message = (
+        "Étudiant béninois en première année. Recherche des bourses et stages en "
+        "intelligence artificielle, machine learning, deep learning et robotique. "
+        "Indique le lieu, les dates, les frais, le montant, les conditions, la durée "
+        "et les liens officiels. Je veux des candidatures individuelles."
+    )
+    plan = agent_service.plan_instruction(message)
+    queries = agent_service._build_web_discovery_queries(message, plan=plan)
+    base = queries[0][1]
+    assert "artificial intelligence" in base
+    assert "machine learning" in base
+    assert "deep learning" in base
+    assert "robotics" in base
+    assert "Benin" in base
+    assert "individual applicants" in base
+    assert "durée" not in base
+    assert "conditions" not in base
+    assert "lieu" not in base
+
+
+
+def test_related_category_without_domain_match_is_not_promoted_as_contextual_result() -> None:
+    training = _item(
+        title="Crime Gun Intelligence Training and Technical Assistance",
+        opportunity_type="TRAINING",
+        audience="ORGANIZATIONS",
+        segments=["GOVERNMENT"],
+        student_relevance="INDIRECT_INSTITUTIONAL",
+    )
+    scholarship = _item(
+        title="Public Health Scholarship",
+        opportunity_type="SCHOLARSHIP",
+        audience="INDIVIDUALS",
+        segments=["INDIVIDUALS", "STUDENTS"],
+        student_relevance="DIRECT",
+    )
+    plan = agent_service.plan_instruction(
+        "Trouve des bourses et stages de recherche en intelligence artificielle"
+    )
+    ranked = agent_service._rank_catalog([training, scholarship], plan)
+    assert [candidate["item"]["title"] for candidate in ranked] == [
+        scholarship["title"]
+    ]
+
+
+
+def test_catalog_doctoral_offer_is_flagged_above_first_year_undergraduate_level() -> None:
+    item = _item(
+        title="Artificial Intelligence and Robotics Doctoral Fellowship",
+        opportunity_type="FELLOWSHIP",
+        audience="INDIVIDUALS",
+        segments=["INDIVIDUALS", "RESEARCHERS"],
+        student_relevance="EARLY_CAREER_RESEARCH",
+        international="EXPLICITLY_ALLOWED",
+    )
+    item["metadata"]["study_level"] = "DOCTORAL"
+    plan = agent_service.plan_instruction(
+        "Je suis étudiant béninois en première année de Génie mathématique. "
+        "Trouve des bourses en intelligence artificielle accessibles aux étudiants béninois."
+    )
+    ranked = agent_service._rank_catalog([item], plan)
+    assert ranked
+    result = agent_service._result_item(ranked[0], plan)
+    assert result["study_level"] == "DOCTORAL"
+    assert result["level_compatibility"] == "LIKELY_NOT_YET_ELIGIBLE"
+    assert result["match_level"] == "POTENTIAL"
+    assert any("semble supérieur à ton niveau actuel" in warning for warning in result["warnings"])
+
+
+def test_web_directory_detection_uses_only_the_discovery_title() -> None:
+    directory_titles = [
+        "Scholarships for Beninoi Students 2026 - 2027 - Page 4",
+        "Germany AI Scholarships 2026/27 | Fully Funded Master’s & PhD Opportunities",
+        "15 AI and Machine Learning Internships for Students and Graduates to Apply for in October 2026",
+        "Scholarships, grants and fellowships for Beninese applicants 2027",
+    ]
+    for title in directory_titles:
+        assert agent_service._web_search_title_is_directory(title) is True
+
+    individual_titles = [
+        "Fully Funded PhD Opportunity in the USA",
+        "AI Research Internship at a University Laboratory",
+        "AI Fellowship for African Researchers",
+    ]
+    for title in individual_titles:
+        assert agent_service._web_search_title_is_directory(title) is False
+
+
+def test_x_search_post_body_is_not_classified_or_retained_as_excerpt() -> None:
+    lead = agent_service._web_search_result_item(
+        {
+            "title": "Fully Funded AI Fellowship for International Students in Benin",
+            "url": "https://x.com/example/status/123",
+            "content": "Applicants from Benin are eligible. Fully funded PhD scholarship.",
+        },
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="x-recent-search-v2",
+        retrieved_at="2026-12-28T12:00:00Z",
+    )
+
+    assert lead is not None
+    assert lead["metadata"]["search_excerpt"] is None
+    assert lead["title"] == "Publication X (contenu non conservé)"
+    assert "Fully Funded AI Fellowship" not in lead["title"]
+    assert lead["classification"]["opportunity_type"] == "UNCLASSIFIED"
+    assert lead["classification"]["international_individual_eligibility"] == "NOT_STATED"
+    assert lead["classification"]["funding_coverage"] == "NOT_SPECIFIED"
+
+
+def test_user_study_level_is_extracted_for_personalized_result_warnings() -> None:
+    plan = agent_service.plan_instruction(
+        "Je suis étudiant béninois en première année de Génie mathématique et modélisation. "
+        "Trouve des bourses en intelligence artificielle accessibles aux étudiants béninois."
+    )
+    assert plan["user_study_level"] == "EARLY_UNDERGRADUATE"
+
+
+def test_source_date_parser_supports_month_name_metadata_without_reading_page_text() -> None:
+    assert agent_service._parse_source_date("26 October 2026") == date(2026, 10, 26)
+    assert agent_service._parse_source_date("03 November 2026") == date(2026, 11, 3)
+    assert agent_service._parse_source_date("3 novembre 2026") == date(2026, 11, 3)
+
+
+def test_web_directory_detection_uses_only_the_discovery_title() -> None:
+    directory_titles = [
+        "Scholarships for Beninoi Students 2026 - 2027 - Page 4",
+        "Germany AI Scholarships 2026/27 | Fully Funded Master’s & PhD Opportunities",
+        "15 AI and Machine Learning Internships for Students and Graduates to Apply for in October 2026",
+        "Scholarships, grants and fellowships for Beninese applicants 2027",
+    ]
+    for title in directory_titles:
+        assert agent_service._web_search_title_is_directory(title) is True
+
+    individual_titles = [
+        "Artificial Intelligence Fellowship for Students",
+        "Fully Funded AI Research Fellowship for Students",
+        "AI Research Internship at a University Laboratory",
+        "AI Fellowship for African Researchers",
+    ]
+    for title in individual_titles:
+        assert agent_service._web_search_title_is_directory(title) is False
+
+
+def test_tavily_discover_only_results_do_not_analyze_or_retain_original_site_snippets() -> None:
+    lead = agent_service._web_search_result_item(
+        {
+            "title": "Fully Funded AI Research Fellowship for Students",
+            "url": "https://example.org/ai-fellowship",
+            "content": (
+                "Applicants from Benin are eligible. Fully funded PhD scholarship "
+                "with tuition, travel and accommodation."
+            ),
+        },
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2026-12-28T12:00:00Z",
+    )
+    assert lead is not None
+    assert lead["metadata"]["source_use_mode"] == "LINK_ONLY"
+    assert lead["metadata"]["origin_host"] == "example.org"
+    assert lead["metadata"]["search_excerpt"] is None
+    assert lead["metadata"]["eligibility_text"] is None
+    assert lead["classification"]["opportunity_type"] == "UNCLASSIFIED"
+    assert lead["classification"]["international_individual_eligibility"] == "NOT_STATED"
+    assert lead["classification"]["funding_coverage"] == "NOT_SPECIFIED"
+    assert lead["metadata"]["applicant_types"] == []
+
+    plan = agent_service.plan_instruction(
+        "Trouve des bourses et stages de recherche en intelligence artificielle"
+    )
+    ranked = agent_service._rank_catalog([lead], plan)
+    assert ranked
+    result = agent_service._result_item(ranked[0], plan)
+    assert result["source_verification_status"] == "WEB_LINK_ONLY"
+    assert result["source_use_mode"] == "LINK_ONLY"
+    assert result["origin_host"] == "example.org"
+    assert result["benin_specific_eligibility"] == "NOT_STATED"
+    assert result["funding_coverage"] == "NOT_SPECIFIED"
+    assert any("n'a pas ouvert ni analysé" in warning for warning in result["warnings"])
+    assert result["eligibility_text"] is None
+
+
+def test_web_source_usage_policy_allows_only_query_scoped_unesco_content_and_blocks_restricted_hosts() -> None:
+    assert agent_service._web_source_usage_mode(
+        "https://www.unesco.org/opportunities/fellowship"
+    ) == ("LINK_ONLY", "www.unesco.org")
+    assert agent_service._web_source_usage_mode(
+        "https://twas.org/opportunity/phd-fellowship"
+    ) == ("LINK_ONLY", "twas.org")
+    assert agent_service._web_source_usage_mode(
+        "https://ai.aims.ac.za/apply"
+    ) == ("LINK_ONLY", "ai.aims.ac.za")
+    assert agent_service._web_source_usage_mode(
+        "https://research.university.edu/opportunities"
+    ) == ("LINK_ONLY", "research.university.edu")
+    assert agent_service._web_source_usage_mode(
+        "https://bourses.enseignementsuperieur.gouv.bj/annonce"
+    ) == ("BLOCKED", "bourses.enseignementsuperieur.gouv.bj")
+    assert agent_service._web_source_usage_mode(
+        "https://careers.enseignementsuperieur.gouv.bj/annonce"
+    ) == ("BLOCKED", "careers.enseignementsuperieur.gouv.bj")
+    assert agent_service._web_source_usage_mode(
+        "https://api.tech.ec.europa.eu/search-api"
+    ) == ("BLOCKED", "api.tech.ec.europa.eu")
+    assert agent_service._web_source_usage_mode(
+        "https://ec.europa.eu/info/funding-tenders/opportunities/portal/screen/home"
+    ) == ("BLOCKED", "ec.europa.eu")
+    assert agent_service._web_source_usage_mode(
+        "https://european-union.europa.eu/institutions-law-budget/institutions-and-bodies_en"
+    ) == ("LINK_ONLY", "european-union.europa.eu")
+
+
+def test_web_search_lead_from_restricted_dbau_and_eu_hosts_is_omitted() -> None:
+    for url in (
+        "https://bourses.enseignementsuperieur.gouv.bj/annonce",
+        "https://careers.enseignementsuperieur.gouv.bj/annonce",
+        "https://api.tech.ec.europa.eu/search-api",
+        "https://ec.europa.eu/info/funding-tenders/opportunities/portal/screen/home",
+    ):
+        assert agent_service._web_search_result_item(
+            {
+                "title": "Official AI scholarship",
+                "url": url,
+                "content": "A fully funded AI scholarship.",
+            },
+            source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+            provider_id="tavily-search-v1",
+            retrieved_at="2026-12-28T12:00:00Z",
+        ) is None
+
+
+def test_unesco_search_results_are_link_only_until_a_direct_fetch_path_exists() -> None:
+    lead = agent_service._web_search_result_item(
+        {
+            "title": "UNESCO AI Research Fellowship for African students",
+            "url": "https://www.unesco.org/opportunities/ai-research-fellowship",
+            "content": (
+                "Applicants from Benin may apply. The fellowship is fully funded and "
+                "provides a monthly stipend."
+            ),
+        },
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2026-12-28T12:00:00Z",
+    )
+    assert lead is not None
+    assert lead["metadata"]["source_use_mode"] == "LINK_ONLY"
+    assert lead["metadata"]["search_excerpt"] is None
+    assert lead["metadata"]["eligibility_text"] is None
+    assert lead["classification"]["opportunity_type"] == "UNCLASSIFIED"
+    assert lead["classification"]["international_individual_eligibility"] == "NOT_STATED"
+    assert lead["classification"]["funding_coverage"] == "NOT_SPECIFIED"
+
+    plan = agent_service.plan_instruction(
+        "Trouve des bourses en intelligence artificielle accessibles aux étudiants béninois."
+    )
+    ranked = agent_service._rank_catalog([lead], plan)
+    assert ranked
+    result = agent_service._result_item(ranked[0], plan)
+    assert result["source_verification_status"] == "WEB_LINK_ONLY"
+    assert result["attribution"].startswith("Lien découvert via Tavily Search")
+    assert result["eligibility_text"] is None
+    assert any("n'a pas ouvert ni analysé" in warning for warning in result["warnings"])
+
+
+def test_akin_summary_separates_catalog_fields_from_unanalysed_web_links() -> None:
+    plan = {
+        "international_preference": True,
+        "require_explicit_international_eligibility": False,
+    }
+    results = [
+        {
+            "international_individual_eligibility": "NOT_STATED",
+            "benin_specific_eligibility": "NOT_STATED",
+            "individual_application_eligibility": "NOT_STATED",
+            "student_target_eligibility": "NOT_STATED",
+            "funding_coverage": "NOT_SPECIFIED",
+            "source_verification_status": "WEB_LINK_ONLY",
+        },
+        {
+            "international_individual_eligibility": "EXPLICITLY_ALLOWED",
+            "benin_specific_eligibility": "EXPLICITLY_CONFIRMED",
+            "individual_application_eligibility": "EXPLICITLY_CONFIRMED",
+            "student_target_eligibility": "EXPLICITLY_CONFIRMED",
+            "funding_coverage": "FULLY_FUNDED_EXPLICIT",
+            "source_verification_status": "CATALOG_SOURCE_CLASSIFICATION",
+        },
+    ]
+    summary = agent_service._assistant_summary(
+        plan=plan,
+        raw_count=804,
+        results=results,
+        catalog_complete=True,
+        pages_read=17,
+        web_search_count=42,
+    )
+    assert "1 admissibilité(s) béninoise(s) explicitement confirmée(s)" in summary
+    assert "La recherche Web apporte 1 lien(s) institutionnel(s) à consulter" in summary
+    assert "leur contenu, leurs dates, leur public, leur éligibilité et leur financement n'ont pas été analysés par Akin" in summary
+
+
+def test_student_and_full_funding_preferences_deprioritize_unknown_fields() -> None:
+    confirmed = _item(
+        title="Artificial Intelligence Student Fellowship",
+        opportunity_type="FELLOWSHIP",
+        audience="INDIVIDUALS",
+        segments=["INDIVIDUALS", "STUDENTS"],
+        student_relevance="DIRECT",
+    )
+    confirmed["classification"]["funding_coverage"] = "FULLY_FUNDED_EXPLICIT"
+    unknown = _item(
+        title="Artificial Intelligence Research Training Program",
+        opportunity_type="TRAINING",
+        audience="NOT_SPECIFIED",
+        segments=[],
+        student_relevance="UNKNOWN",
+    )
+    unknown["classification"]["funding_coverage"] = "NOT_SPECIFIED"
+    unknown["classification"]["audience_segments"] = []
+    unknown["metadata"]["applicant_types"] = ["Others"]
+    plan = agent_service.plan_instruction(
+        "Trouve des bourses, stages de recherche et formations en intelligence artificielle "
+        "accessibles aux étudiants béninois ; privilégie les opportunités entièrement financées."
+    )
+
+    ranked = agent_service._rank_catalog([unknown, confirmed], plan)
+
+    assert [candidate["item"]["title"] for candidate in ranked] == [
+        "Artificial Intelligence Student Fellowship",
+        "Artificial Intelligence Research Training Program",
+    ]
+    assert any("Public cible non déterminé" in reason for reason in ranked[1]["reasons"])
+    assert any("Modalités de financement inconnues" in reason for reason in ranked[1]["reasons"])
