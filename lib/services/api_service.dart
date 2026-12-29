@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -19,19 +20,16 @@ class ApiService {
   final http.Client _client;
 
   ApiService({StorageService? storage, http.Client? client})
-      : _storage = storage ?? StorageService(),
-        _client = client ?? http.Client();
+    : _storage = storage ?? StorageService(),
+      _client = client ?? http.Client();
 
   Uri _uri(String path, [Map<String, dynamic>? query]) {
-    final cleanQuery =
-        query?.map((k, v) => MapEntry(k, v?.toString())) ?? {};
+    final cleanQuery = query?.map((k, v) => MapEntry(k, v?.toString())) ?? {};
 
     cleanQuery.removeWhere((k, v) => v == null);
 
-    return Uri.parse('${ApiConfig.baseUrl}$path').replace(
-      queryParameters:
-          cleanQuery.isEmpty ? null : cleanQuery,
-    );
+    return Uri.parse('${ApiConfig.baseUrl}$path')
+        .replace(queryParameters: cleanQuery.isEmpty ? null : cleanQuery);
   }
 
   Future<Map<String, String>> _headers({bool auth = true}) async {
@@ -56,12 +54,7 @@ class ApiService {
     Map<String, dynamic>? query,
     bool auth = true,
   }) {
-    return _request(
-      'GET',
-      path,
-      query: query,
-      auth: auth,
-    );
+    return _request('GET', path, query: query, auth: auth);
   }
 
   Future<dynamic> post(
@@ -69,6 +62,7 @@ class ApiService {
     Object? body,
     Map<String, dynamic>? query,
     bool auth = true,
+    Duration? timeout,
   }) {
     return _request(
       'POST',
@@ -76,33 +70,16 @@ class ApiService {
       body: body,
       query: query,
       auth: auth,
+      timeout: timeout,
     );
   }
 
-  Future<dynamic> put(
-    String path, {
-    Object? body,
-    bool auth = true,
-  }) {
-    return _request(
-      'PUT',
-      path,
-      body: body,
-      auth: auth,
-    );
+  Future<dynamic> put(String path, {Object? body, bool auth = true}) {
+    return _request('PUT', path, body: body, auth: auth);
   }
 
-  Future<dynamic> patch(
-    String path, {
-    Object? body,
-    bool auth = true,
-  }) {
-    return _request(
-      'PATCH',
-      path,
-      body: body,
-      auth: auth,
-    );
+  Future<dynamic> patch(String path, {Object? body, bool auth = true}) {
+    return _request('PATCH', path, body: body, auth: auth);
   }
 
   Future<dynamic> delete(
@@ -110,12 +87,7 @@ class ApiService {
     Map<String, dynamic>? query,
     bool auth = true,
   }) {
-    return _request(
-      'DELETE',
-      path,
-      query: query,
-      auth: auth,
-    );
+    return _request('DELETE', path, query: query, auth: auth);
   }
 
   /// Télécharge un média privé avec la session courante.
@@ -156,9 +128,46 @@ class ApiService {
     } on ApiException {
       rethrow;
     } catch (_) {
+      throw ApiException('Le téléchargement du média a échoué. Réessayez.');
+    }
+  }
+
+  /// Envoie du texte et récupère un média binaire protégé par la session.
+  Future<List<int>> postBytes(
+    String path, {
+    Object? body,
+    bool auth = true,
+    bool isRetry = false,
+  }) async {
+    final headers = await _headers(auth: auth);
+    headers['Content-Type'] = 'application/json';
+    try {
+      final response = await _client
+          .post(_uri(path), headers: headers, body: jsonEncode(body))
+          .timeout(const Duration(seconds: 70));
+      if (response.statusCode == 401 && auth && !isRetry) {
+        final refreshed = await _tryRefreshToken();
+        if (refreshed) {
+          return await postBytes(path, body: body, auth: auth, isRetry: true);
+        }
+        throw ApiException(
+          'Votre session a expiré. Merci de vous reconnecter.',
+          statusCode: 401,
+        );
+      }
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        return response.bodyBytes;
+      }
       throw ApiException(
-        'Le téléchargement du média a échoué. Réessayez.',
+        _messagePourErreur(response),
+        statusCode: response.statusCode,
       );
+    } on SocketException {
+      throw ApiException('Impossible de joindre le moteur vocal.');
+    } on ApiException {
+      rethrow;
+    } catch (_) {
+      throw ApiException('La génération de la voix a échoué.');
     }
   }
 
@@ -190,17 +199,14 @@ class ApiService {
       }
 
       request.files.add(
-        await http.MultipartFile.fromPath(
-          fieldName,
-          file.path,
-        ),
+        await http.MultipartFile.fromPath(fieldName, file.path),
       );
 
-      final streamedResponse =
-          await _client.send(request).timeout(ApiConfig.timeout);
+      final streamedResponse = await _client
+          .send(request)
+          .timeout(ApiConfig.timeout);
 
-      final response =
-          await http.Response.fromStream(streamedResponse);
+      final response = await http.Response.fromStream(streamedResponse);
 
       if (response.statusCode == 401 && auth) {
         final renouvele = await _tryRefreshToken();
@@ -222,13 +228,10 @@ class ApiService {
         );
       }
 
-      if (response.statusCode >= 200 &&
-          response.statusCode < 300) {
+      if (response.statusCode >= 200 && response.statusCode < 300) {
         if (response.body.isEmpty) return null;
 
-        return jsonDecode(
-          utf8.decode(response.bodyBytes),
-        );
+        return jsonDecode(utf8.decode(response.bodyBytes));
       }
 
       throw ApiException(
@@ -248,9 +251,7 @@ class ApiService {
     } on ApiException {
       rethrow;
     } catch (_) {
-      throw ApiException(
-        'Une erreur de connexion est survenue. Réessayez.',
-      );
+      throw ApiException('Une erreur de connexion est survenue. Réessayez.');
     }
   }
 
@@ -265,64 +266,51 @@ class ApiService {
     Map<String, dynamic>? query,
     bool auth = true,
     bool isRetry = false,
+    Duration? timeout,
   }) async {
     final uri = _uri(path, query);
+    final requestTimeout = timeout ?? ApiConfig.timeout;
     final headers = await _headers(auth: auth);
 
     headers['Content-Type'] = 'application/json';
 
     try {
       final http.Response response;
-      final encodedBody =
-          body != null ? jsonEncode(body) : null;
+      final encodedBody = body != null ? jsonEncode(body) : null;
 
       switch (method) {
         case 'GET':
           response = await _client
               .get(uri, headers: headers)
-              .timeout(ApiConfig.timeout);
+              .timeout(requestTimeout);
           break;
 
         case 'POST':
           response = await _client
-              .post(
-                uri,
-                headers: headers,
-                body: encodedBody,
-              )
-              .timeout(ApiConfig.timeout);
+              .post(uri, headers: headers, body: encodedBody)
+              .timeout(requestTimeout);
           break;
 
         case 'PUT':
           response = await _client
-              .put(
-                uri,
-                headers: headers,
-                body: encodedBody,
-              )
-              .timeout(ApiConfig.timeout);
+              .put(uri, headers: headers, body: encodedBody)
+              .timeout(requestTimeout);
           break;
 
         case 'PATCH':
           response = await _client
-              .patch(
-                uri,
-                headers: headers,
-                body: encodedBody,
-              )
-              .timeout(ApiConfig.timeout);
+              .patch(uri, headers: headers, body: encodedBody)
+              .timeout(requestTimeout);
           break;
 
         case 'DELETE':
           response = await _client
               .delete(uri, headers: headers)
-              .timeout(ApiConfig.timeout);
+              .timeout(requestTimeout);
           break;
 
         default:
-          throw ApiException(
-            'Méthode HTTP non supportée',
-          );
+          throw ApiException('Méthode HTTP non supportée');
       }
 
       return await _handleResponse(
@@ -333,6 +321,11 @@ class ApiService {
         query: query,
         auth: auth,
         isRetry: isRetry,
+        timeout: timeout,
+      );
+    } on TimeoutException {
+      throw ApiException(
+        'La recherche prend plus de temps que prévu. Vérifie l’historique avant de renvoyer la même demande.',
       );
     } on SocketException {
       throw ApiException(
@@ -343,15 +336,11 @@ class ApiService {
         'Le serveur est indisponible pour le moment. Réessayez plus tard.',
       );
     } on FormatException {
-      throw ApiException(
-        'Réponse du serveur invalide.',
-      );
+      throw ApiException('Réponse du serveur invalide.');
     } catch (e) {
       if (e is ApiException) rethrow;
 
-      throw ApiException(
-        'Une erreur de connexion est survenue. Réessayez.',
-      );
+      throw ApiException('Une erreur de connexion est survenue. Réessayez.');
     }
   }
 
@@ -363,10 +352,9 @@ class ApiService {
     Map<String, dynamic>? query,
     required bool auth,
     required bool isRetry,
+    Duration? timeout,
   }) async {
-    if (response.statusCode == 401 &&
-        auth &&
-        !isRetry) {
+    if (response.statusCode == 401 && auth && !isRetry) {
       final renouvele = await _tryRefreshToken();
 
       if (renouvele) {
@@ -377,6 +365,7 @@ class ApiService {
           query: query,
           auth: auth,
           isRetry: true,
+          timeout: timeout,
         );
       }
 
@@ -386,13 +375,10 @@ class ApiService {
       );
     }
 
-    if (response.statusCode >= 200 &&
-        response.statusCode < 300) {
+    if (response.statusCode >= 200 && response.statusCode < 300) {
       if (response.body.isEmpty) return null;
 
-      return jsonDecode(
-        utf8.decode(response.bodyBytes),
-      );
+      return jsonDecode(utf8.decode(response.bodyBytes));
     }
 
     throw ApiException(
@@ -406,8 +392,7 @@ class ApiService {
   // ---------------------------------------------------------------------
 
   Future<bool> _tryRefreshToken() async {
-    final refreshToken =
-        await _storage.getRefreshToken();
+    final refreshToken = await _storage.getRefreshToken();
 
     if (refreshToken == null) return false;
 
@@ -415,23 +400,15 @@ class ApiService {
       final response = await _client
           .post(
             _uri('/auth/refresh'),
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            body: jsonEncode({
-              'refresh_token': refreshToken,
-            }),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'refresh_token': refreshToken}),
           )
           .timeout(ApiConfig.timeout);
 
       if (response.statusCode == 200) {
-        final data =
-            jsonDecode(response.body)
-                as Map<String, dynamic>;
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
 
-        await _storage.saveAccessToken(
-          data['access_token'] as String,
-        );
+        await _storage.saveAccessToken(data['access_token'] as String);
 
         return true;
       }
@@ -449,18 +426,16 @@ class ApiService {
   String _messagePourErreur(http.Response response) {
     switch (response.statusCode) {
       case 400:
-        return _extraireDetail(response) ??
-            'Requête invalide.';
+        return _extraireDetail(response) ?? 'Requête invalide.';
 
       case 403:
         return _extraireDetail(response) ??
             "Vous n'avez pas accès à cette ressource.";
 
       case 404:
-        return _extraireDetail(response) ??
-            'Ressource introuvable.';
+        return _extraireDetail(response) ?? 'Ressource introuvable.';
 
-      case 422:  
+      case 422:
         return _extraireDetailValidation(response) ??
             _extraireDetail(response) ??
             'Certaines informations saisies sont invalides.';
@@ -478,12 +453,9 @@ class ApiService {
 
   String? _extraireDetail(http.Response response) {
     try {
-      final data = jsonDecode(
-        utf8.decode(response.bodyBytes),
-      );
+      final data = jsonDecode(utf8.decode(response.bodyBytes));
 
-      if (data is Map &&
-          data['detail'] is String) {
+      if (data is Map && data['detail'] is String) {
         return data['detail'] as String;
       }
     } catch (_) {}
@@ -493,9 +465,7 @@ class ApiService {
 
   String? _extraireDetailValidation(http.Response response) {
     try {
-      final data = jsonDecode(
-        utf8.decode(response.bodyBytes),
-      );
+      final data = jsonDecode(utf8.decode(response.bodyBytes));
 
       if (data is! Map || data['detail'] == null) {
         return null;
