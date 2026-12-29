@@ -123,6 +123,31 @@ void main() {
       },
     );
 
+    test('decodes Benin, applicant and published award details', () {
+      final result = AgentOpportunityResult.fromJson({
+        'title': 'Example research opportunity',
+        'target_audience': 'ORGANIZATIONS',
+        'individual_application_eligibility': 'EXPLICITLY_RESTRICTED',
+        'student_target_eligibility': 'NOT_STATED',
+        'benin_specific_eligibility': 'NOT_STATED',
+        'international_individual_eligibility': 'NOT_STATED',
+        'funding_coverage': 'AWARD_AMOUNT_PUBLISHED',
+        'award_floor': '15,000',
+        'award_ceiling': '75,000',
+        'award_amount_text': 'Up to 75,000',
+        'funding_benefits': ['Research materials'],
+      });
+
+      expect(result.targetAudience, 'ORGANIZATIONS');
+      expect(result.individualApplicationEligibility, 'EXPLICITLY_RESTRICTED');
+      expect(result.studentTargetEligibility, 'NOT_STATED');
+      expect(result.beninSpecificEligibility, 'NOT_STATED');
+      expect(result.awardFloor, '15,000');
+      expect(result.awardCeiling, '75,000');
+      expect(result.awardAmountText, 'Up to 75,000');
+      expect(result.fundingBenefits, ['Research materials']);
+    });
+
     test(
       'does not classify official catalog results as Web discovery leads',
       () {
@@ -134,6 +159,27 @@ void main() {
         expect(result.isWebSearchLead, isFalse);
       },
     );
+  });
+
+  test('decodes application availability and publication freshness', () {
+    final result = AgentOpportunityResult.fromJson({
+      'title': 'Upcoming research fellowship',
+      'open_date': '15/01/2027',
+      'close_date': '07/05/2027',
+      'application_status': 'UPCOMING',
+      'application_status_label':
+          'Candidatures pas encore ouvertes selon les dates de la source',
+      'publication_freshness': 'RECENT_PUBLICATION',
+    });
+
+    expect(result.openDate, '15/01/2027');
+    expect(result.closeDate, '07/05/2027');
+    expect(result.applicationStatus, 'UPCOMING');
+    expect(
+      result.applicationStatusLabel,
+      'Candidatures pas encore ouvertes selon les dates de la source',
+    );
+    expect(result.publicationFreshness, 'RECENT_PUBLICATION');
   });
 
   group('AgentConversationDetail', () {
