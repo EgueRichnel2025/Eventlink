@@ -1,6 +1,6 @@
 # Akin — recherche Web complémentaire
 
-**État au 27 décembre 2026**
+**État au 30 décembre 2026**
 
 ## Fonctionnement
 
@@ -20,6 +20,29 @@ Le backend EventLink appelle `POST /api/v1/search/web` avec le même client inte
 Les résultats Web sont des pistes, pas des annonces officielles vérifiées. Akin leur applique toujours `match_level = POTENTIAL`, une éligibilité internationale `NOT_STATED`, un financement `NOT_SPECIFIED` et un avertissement demandant la vérification auprès de l'organisateur. Un score de pertinence du moteur peut aider au tri, mais ne peut jamais confirmer l'éligibilité ou produire une correspondance forte.
 
 Les extraits fournis par le moteur sont utilisés uniquement pendant le classement en mémoire. La réponse destinée au client contient le titre, l'URL, la date publiée lorsqu'elle existe, l'attribution et les avertissements ; le texte brut des extraits n'est pas ajouté à l'historique Akin.
+
+## Planification bilingue côté Opportunity Agent
+
+Depuis le 30 décembre 2026, lorsqu'une source Web est déjà configurée et que le plan Akin contient une catégorie prise en charge, EventLink demande d'abord un plan au nouvel endpoint interne :
+
+    POST /api/v1/search/plan
+    Authorization: Bearer <service-token>
+
+Le corps est construit à partir des catégories et critères déjà extraits par Akin. Il contient les thèmes FR/EN, les termes géographiques séparés des conditions d'éligibilité, les contraintes strictes, les préférences souples et un plafond de cinq requêtes. L'endpoint Agent ne contacte aucun fournisseur ; il retourne un plan déterministe et traçable.
+
+Akin applique ensuite les cinq familles de recherche déjà existantes aux requêtes planifiées :
+
+1. recherche Web générale ;
+2. liens officiels UNESCO ;
+3. institutions scientifiques africaines ;
+4. universités et laboratoires ;
+5. portails officiels de programmes.
+
+Le plafond de cinq appels Tavily n'a pas été augmenté. Les pistes sont toujours dédupliquées par URL et conservent dans leurs métadonnées la version du plan, l'identifiant de requête, la langue, la catégorie, la justification et les références des critères. L'interface affiche les familles institutionnelles avec des libellés lisibles, toujours marqués « non vérifiée ».
+
+Si l'endpoint de planification n'existe pas encore (HTTP 404), Akin reprend l'ancien générateur de requêtes. Une erreur d'authentification, une réponse invalide ou une erreur de service ne déclenche pas silencieusement l'ancien parcours : Akin signale un avertissement et n'engage pas de recherches Web supplémentaires. Si aucune catégorie normalisée n'est détectée, le parcours de recherche existant reste utilisé.
+
+Ce raccordement ne change aucune permission fournisseur : Tavily reste limité à la découverte (DISCOVER) ; les pistes ne deviennent pas des opportunités vérifiées ; les contenus EU sans REDISTRIBUTE_CONTENT ne sont pas diffusés ; Brave et X restent inactifs. L'API du planificateur ne réalise pas de recherche réseau et son appel ne consomme pas de crédit fournisseur.
 
 ## Activation Tavily
 
@@ -59,4 +82,6 @@ L'authentification service-à-service utilise le contrat déjà documenté dans 
 - Akin ne doit pas considérer un résultat Web comme vérifié avant inspection de la page officielle par un flux autorisé.
 - Toute autre source (Brave, moteurs additionnels, RSS ou API institutionnelles) exige son propre connecteur, sa propre configuration et une décision de gouvernance adaptée. L'approbation Brave actuelle est limitée à la découverte temporaire et n'active pas encore son connecteur.
 
-Tests backend ciblés : `backend/tests/test_agent_service.py` couvre la transformation d'une piste Web, le refus de statut fort, la propagation du Bearer et le comportement désactivé lorsque l'identifiant de source est vide.
+Tests backend ciblés : le module test_agent_service.py couvre la transformation d'une piste Web, le refus de statut fort, la propagation du Bearer, l'absence d'appel fournisseur du planificateur, le repli 404 et le respect du plafond de cinq recherches. Au 30 décembre 2026, les 68 tests de ce module passent dans l'environnement isolé de tests. Les tests Flutter de l'application passent également ; l'analyse statique Flutter signale des informations préexistantes de dépréciation et de style, sans erreur de compilation.
+
+Le raccordement est développé localement sur la branche feat/akin-agent-search-planner-2026-12-30. Il n'est ni poussé ni déployé ; l'instance de production n'a pas été redémarrée. Aucun appel Tavily live n'a été lancé dans le cadre de ce travail.
