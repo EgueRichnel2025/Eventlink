@@ -764,6 +764,11 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
       'institutions_academia_communities' =>
         'Sources institutionnelles et académiques',
       'general_web' => 'Recherche Web générale',
+      'unesco_official_links' => 'Liens officiels UNESCO',
+      'african_science_institution_links' =>
+        'Institutions scientifiques africaines',
+      'university_lab_links' => 'Universités et laboratoires',
+      'official_programme_portals' => 'Portails officiels de programmes',
       _ => 'Piste Web',
     };
     return '$familyLabel · non vérifiée';
