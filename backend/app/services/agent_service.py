@@ -2152,11 +2152,62 @@ async def _fetch_agent_search_plan_queries(
     return normalized, None, planning_note
 
 
+def _web_discovery_source_families(base: str) -> list[tuple[str, str]]:
+    """Build five bounded searches across distinct opportunity ecosystems."""
+    discovery_terms = (
+        "(scholarship fellowship internship job training course grant funding "
+        "call competition hackathon volunteer)"
+    )
+    source_expressions = [
+        (
+            "african_opportunity_aggregators",
+            "(site:opportunitiesforafricans.com OR site:opportunitiesforyouth.org "
+            "OR site:opportunitydesk.org OR site:afterschoolafrica.com "
+            "OR site:opportunity.africanofilter.org OR site:hub.africa "
+            "OR site:setondji.org OR site:youthmedia.net OR site:jobrapide.org "
+            "OR site:humanitairejobs.org OR site:africopportunities.com)",
+            discovery_terms,
+        ),
+        (
+            "benin_west_africa_opportunity_portals",
+            "(site:anpe.bj OR site:sica.anpe.bj OR site:jobsbenin.org "
+            "OR site:postulo.bj OR site:benin4you.com OR site:banouto.bj "
+            "OR site:youthforchallenge.africa OR site:auf.org OR site:ecowas.int "
+            "OR site:boad.org OR site:agenceemploijeunes.ci OR site:educarriere.ci "
+            "OR site:jobguinee-pro.com OR site:anpetogo.org)",
+            discovery_terms,
+        ),
+        (
+            "international_organizations_humanitarian",
+            "(site:unesco.org OR site:jobs.fao.org OR site:unfccc.int "
+            "OR site:agora.unicef.org OR site:jobs.unicef.org OR site:reliefweb.int "
+            "OR site:devex.com OR site:developmentaid.org OR site:careers.un.org "
+            "OR site:unv.org OR site:usembassy.gov)",
+            discovery_terms,
+        ),
+        (
+            "universities_scholarships_research_training",
+            "(site:euraxess.ec.europa.eu OR site:daad.de OR site:campusfrance.org "
+            "OR site:erasmus-plus.ec.europa.eu OR site:iccr.gov.in "
+            "OR site:studyinjapan.go.jp OR site:unavarra.es OR site:uquebec.ca "
+            "OR site:cern.ch OR site:univ-iuit.com OR site:aims.ac.za OR site:twas.org)",
+            "(scholarships admissions research grants internships PhD masters training)",
+        ),
+    ]
+
+    candidates: list[tuple[str, str]] = [("general_web", base)]
+    for family, source_expression, suffix in source_expressions:
+        base_budget = max(0, 500 - len(source_expression) - len(suffix) - 2)
+        expanded = f"{source_expression} {base[:base_budget]} {suffix}"
+        candidates.append((family, expanded[:500]))
+    return candidates[:MAX_WEB_DISCOVERY_QUERIES]
+
+
 def _build_web_discovery_queries(
     query: str,
     plan: dict[str, Any] | None = None,
 ) -> list[tuple[str, str]]:
-    """Expand an opportunity request using subject terms, not presentation instructions."""
+    """Expand an opportunity request across primary and discovery sources."""
     if plan is None:
         base = re.sub(r"\s+", " ", query).strip()[:260]
     else:
@@ -2193,105 +2244,30 @@ def _build_web_discovery_queries(
         ).strip()[:260]
     if not base:
         return []
-
-    opportunity_terms = (
-        "scholarship fellowship internship training hackathon competition grant "
-        "research call for applications call for proposals volunteer"
-    )
-    candidates = [
-        ("general_web", base),
-        (
-            "unesco_official_links",
-            f'site:unesco.org {base} ({opportunity_terms})',
-        ),
-        (
-            "african_science_institution_links",
-            f'(site:auf.org OR site:au.int OR site:careers.au.int OR site:ecowas.int '
-            f'OR site:afdb.org OR site:afdb.jobs2web.com OR site:aims.ac.za '
-            f'OR site:ai.aims.ac.za OR site:twas.org OR site:isdb.org '
-            f'OR site:mastercardfdn.org OR site:worldbank.org) '
-            f'{base[:150]} ({opportunity_terms})',
-        ),
-        (
-            "university_lab_links",
-            f'(site:.edu OR site:.ac.uk OR site:.ac.za OR site:.edu.ng OR site:.edu.gh '
-            f'OR site:.edu.ke OR site:.edu.au OR site:.ac.in '
-            f'OR site:euraxess.ec.europa.eu) '
-            f'{base[:150]} (research fellowship scholarship internship graduate students)',
-        ),
-        (
-            "official_programme_portals",
-            f'(site:bourses.enseignementsuperieur.gouv.bj OR site:bj.emb-japan.go.jp '
-            f'OR site:erasmus-plus.ec.europa.eu OR site:daad.de OR site:campusfrance.org '
-            f'OR site:iccr.gov.in OR site:isdb.org OR site:careers.un.org OR site:unv.org) '
-            f'{base[:120]} ({opportunity_terms})',
-        ),
-    ]
-    unique: list[tuple[str, str]] = []
-    seen: set[str] = set()
-    for family, expanded in candidates[:MAX_WEB_DISCOVERY_QUERIES]:
-        normalized = expanded.casefold()
-        if normalized not in seen:
-            seen.add(normalized)
-            unique.append((family, expanded[:500]))
-    return unique
+    return _web_discovery_source_families(base)
 
 
 def _build_planned_web_discovery_queries(
     planned_queries: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Apply the existing institution-focused source families to Agent-planned terms."""
+    """Apply the broad source network to Agent-planned bilingual terms."""
     if not planned_queries:
         return []
-    opportunity_terms = (
-        "scholarship fellowship internship training hackathon competition grant "
-        "research call for applications call for proposals volunteer"
-    )
-    source_families = [
-        ("general_web", lambda base: base),
-        (
-            "unesco_official_links",
-            lambda base: f"site:unesco.org {base} ({opportunity_terms})",
-        ),
-        (
-            "african_science_institution_links",
-            lambda base: (
-                "(site:auf.org OR site:au.int OR site:careers.au.int OR site:ecowas.int "
-                "OR site:afdb.org OR site:afdb.jobs2web.com OR site:aims.ac.za "
-                "OR site:ai.aims.ac.za OR site:twas.org OR site:isdb.org "
-                "OR site:mastercardfdn.org OR site:worldbank.org) "
-                f"{base[:150]} ({opportunity_terms})"
-            ),
-        ),
-        (
-            "university_lab_links",
-            lambda base: (
-                "(site:.edu OR site:.ac.uk OR site:.ac.za OR site:.edu.ng OR site:.edu.gh "
-                "OR site:.edu.ke OR site:.edu.au OR site:.ac.in "
-                "OR site:euraxess.ec.europa.eu) "
-                f"{base[:150]} (research fellowship scholarship internship graduate students)"
-            ),
-        ),
-        (
-            "official_programme_portals",
-            lambda base: (
-                "(site:bourses.enseignementsuperieur.gouv.bj OR site:bj.emb-japan.go.jp "
-                "OR site:erasmus-plus.ec.europa.eu OR site:daad.de OR site:campusfrance.org "
-                "OR site:iccr.gov.in OR site:isdb.org OR site:careers.un.org OR site:unv.org) "
-                f"{base[:120]} ({opportunity_terms})"
-            ),
-        ),
+    family_sets = [
+        _web_discovery_source_families(
+            re.sub(r"\s+", " ", entry["query"]).strip()[:260]
+        )
+        for entry in planned_queries
     ]
     query_details: list[dict[str, Any]] = []
-    for index, (family, formatter) in enumerate(source_families):
-        entry = planned_queries[index % len(planned_queries)]
-        base = re.sub(r"\s+", " ", entry["query"]).strip()[:260]
-        expanded_query = formatter(base)[:500]
+    for index in range(MAX_WEB_DISCOVERY_QUERIES):
+        plan_index = index % len(planned_queries)
+        family, expanded_query = family_sets[plan_index][index]
         query_details.append(
             {
                 "family": family,
                 "query": expanded_query,
-                "plan_metadata": entry,
+                "plan_metadata": planned_queries[plan_index],
             }
         )
     return query_details

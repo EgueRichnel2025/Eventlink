@@ -558,7 +558,7 @@ async def _none():
     return None
 
 
-def test_web_discovery_query_expansion_covers_social_and_institutional_families() -> None:
+def test_web_discovery_query_expansion_covers_diverse_opportunity_sources() -> None:
     queries = agent_service._build_web_discovery_queries(
         "Trouve des stages de recherche en intelligence artificielle au Bénin"
     )
@@ -566,45 +566,73 @@ def test_web_discovery_query_expansion_covers_social_and_institutional_families(
     families = [family for family, _query in queries]
     assert families == [
         "general_web",
-        "unesco_official_links",
-        "african_science_institution_links",
-        "university_lab_links",
-        "official_programme_portals",
+        "african_opportunity_aggregators",
+        "benin_west_africa_opportunity_portals",
+        "international_organizations_humanitarian",
+        "universities_scholarships_research_training",
     ]
     assert len(queries) == agent_service.MAX_WEB_DISCOVERY_QUERIES
     assert all(len(expanded_query) <= 500 for _, expanded_query in queries)
-    assert "site:unesco.org" in queries[1][1]
 
-    regional_query = queries[2][1]
+    aggregator_query = queries[1][1]
     for domain in (
-        "site:auf.org",
-        "site:au.int",
-        "site:ecowas.int",
-        "site:afdb.org",
-        "site:aims.ac.za",
-        "site:twas.org",
-        "site:isdb.org",
-        "site:mastercardfdn.org",
+        "site:opportunitiesforafricans.com",
+        "site:opportunitiesforyouth.org",
+        "site:opportunitydesk.org",
+        "site:afterschoolafrica.com",
+        "site:opportunity.africanofilter.org",
+        "site:hub.africa",
+        "site:setondji.org",
+        "site:youthmedia.net",
+        "site:jobrapide.org",
+        "site:humanitairejobs.org",
     ):
-        assert domain in regional_query
+        assert domain in aggregator_query
 
-    academic_query = queries[3][1]
-    assert "site:.edu" in academic_query
-    assert "site:euraxess.ec.europa.eu" in academic_query
-
-    portal_query = queries[4][1]
+    benin_query = queries[2][1]
     for domain in (
-        "site:bourses.enseignementsuperieur.gouv.bj",
-        "site:bj.emb-japan.go.jp",
-        "site:erasmus-plus.ec.europa.eu",
-        "site:daad.de",
-        "site:campusfrance.org",
-        "site:iccr.gov.in",
-        "site:isdb.org",
+        "site:anpe.bj",
+        "site:sica.anpe.bj",
+        "site:jobsbenin.org",
+        "site:postulo.bj",
+        "site:benin4you.com",
+        "site:banouto.bj",
+        "site:auf.org",
+        "site:ecowas.int",
+        "site:agenceemploijeunes.ci",
+        "site:educarriere.ci",
+    ):
+        assert domain in benin_query
+
+    international_query = queries[3][1]
+    for domain in (
+        "site:unesco.org",
+        "site:jobs.fao.org",
+        "site:unfccc.int",
+        "site:agora.unicef.org",
+        "site:reliefweb.int",
+        "site:devex.com",
         "site:careers.un.org",
         "site:unv.org",
+        "site:usembassy.gov",
     ):
-        assert domain in portal_query
+        assert domain in international_query
+
+    academic_query = queries[4][1]
+    for domain in (
+        "site:euraxess.ec.europa.eu",
+        "site:daad.de",
+        "site:campusfrance.org",
+        "site:erasmus-plus.ec.europa.eu",
+        "site:iccr.gov.in",
+        "site:unavarra.es",
+        "site:uquebec.ca",
+        "site:cern.ch",
+        "site:univ-iuit.com",
+        "site:aims.ac.za",
+        "site:twas.org",
+    ):
+        assert domain in academic_query
     assert agent_service._build_web_discovery_queries("   ") == []
 
 
@@ -840,9 +868,9 @@ async def test_multi_source_web_discovery_uses_agent_plan_and_merges_urls(monkey
     assert len(items) == 4
     assert family_counts == {
         "general_web": 1,
-        "african_science_institution_links": 1,
-        "university_lab_links": 1,
-        "official_programme_portals": 1,
+        "benin_west_africa_opportunity_portals": 1,
+        "international_organizations_humanitarian": 1,
+        "universities_scholarships_research_training": 1,
     }
     assert all(item["metadata"]["_akin_web_search_lead"] for item in items)
     assert all(
@@ -850,17 +878,18 @@ async def test_multi_source_web_discovery_uses_agent_plan_and_merges_urls(monkey
         for item in items
     )
     assert all(item["metadata"].get("_akin_discovery_family") for item in items)
-    assert client.search_calls[1]["json"]["query"].startswith("site:unesco.org")
-    regional_query = client.search_calls[2]["json"]["query"]
-    assert "site:auf.org" in regional_query
-    assert "site:twas.org" in regional_query
-    assert "site:isdb.org" in regional_query
-    assert "site:mastercardfdn.org" in regional_query
-    assert "site:euraxess.ec.europa.eu" in client.search_calls[3]["json"]["query"]
-    portal_query = client.search_calls[4]["json"]["query"]
-    assert "site:bourses.enseignementsuperieur.gouv.bj" in portal_query
-    assert "site:erasmus-plus.ec.europa.eu" in portal_query
-    assert "site:unv.org" in portal_query
+    aggregator_query = client.search_calls[1]["json"]["query"]
+    assert "site:opportunitiesforafricans.com" in aggregator_query
+    assert "site:jobrapide.org" in aggregator_query
+    benin_query = client.search_calls[2]["json"]["query"]
+    assert "site:postulo.bj" in benin_query
+    assert "site:auf.org" in benin_query
+    international_query = client.search_calls[3]["json"]["query"]
+    assert "site:jobs.fao.org" in international_query
+    assert "site:unfccc.int" in international_query
+    academic_query = client.search_calls[4]["json"]["query"]
+    assert "site:euraxess.ec.europa.eu" in academic_query
+    assert "site:erasmus-plus.ec.europa.eu" in academic_query
     assert all(len(call["json"]["query"]) <= 500 for call in client.search_calls)
 
 
