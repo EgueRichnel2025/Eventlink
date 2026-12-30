@@ -1625,6 +1625,11 @@ def _web_search_title_is_directory(title: str) -> bool:
         r"(?:tech|technology|research|innovation) opportunities\b",
         r"\b\d+ ai (?:and|&) machine learning internships\b",
         r"\b\d+ .* internships for students\b",
+        r"\bscholarships\s+in\s+[a-z][a-z\s'-]{1,40}\s+for\s+"
+        r"(?:international|african|beninese)\s+students?\b",
+        r"\b(?:scholarships?|fellowships?|grants?)\b.{0,100}"
+        r"\b(?:scholarships?|fellowships?|grants?|programmes?|programs?)\b.{0,100}"
+        r"\b(?:open now|updated|latest|available)\b",
     )
     return any(re.search(pattern, normalized_title) for pattern in patterns)
 

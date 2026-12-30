@@ -1907,7 +1907,7 @@ def test_catalog_doctoral_offer_is_flagged_above_first_year_undergraduate_level(
     assert any("semble supérieur à ton niveau actuel" in warning for warning in result["warnings"])
 
 
-def test_web_directory_detection_uses_only_the_discovery_title() -> None:
+def test_web_directory_detection_handles_page_numbers_and_broad_roundups() -> None:
     directory_titles = [
         "Scholarships for Beninoi Students 2026 - 2027 - Page 4",
         "Germany AI Scholarships 2026/27 | Fully Funded Master’s & PhD Opportunities",
@@ -1967,6 +1967,9 @@ def test_web_directory_detection_uses_only_the_discovery_title() -> None:
         "Germany AI Scholarships 2026/27 | Fully Funded Master’s & PhD Opportunities",
         "15 AI and Machine Learning Internships for Students and Graduates to Apply for in October 2026",
         "Scholarships, grants and fellowships for Beninese applicants 2027",
+        "Scholarships in Benin for International students 2026-2027 | ScholarshipTab",
+        "Scholarships In Chad for African Students 2026-2027 | ScholarshipTab",
+        "AI and Tech Fellowships, Grants and Programmes Open Now",
     ]
     for title in directory_titles:
         assert agent_service._web_search_title_is_directory(title) is True
