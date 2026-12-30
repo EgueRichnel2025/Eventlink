@@ -99,7 +99,7 @@ void main() {
     },
   );
 
-  testWidgets('Akin labels new institution-focused Web search families', (
+  testWidgets('Akin labels expanded opportunity source families', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1280, 1200);
@@ -119,7 +119,7 @@ void main() {
         'Piste découverte par recherche Web, pas encore vérifiée auprès de l’organisateur.',
       ],
       attribution: 'Lien découvert via Tavily. Consulte la source originale.',
-      discoveryFamily: 'african_science_institution_links',
+      discoveryFamily: 'african_opportunity_aggregators',
     );
 
     await tester.pumpWidget(
@@ -135,7 +135,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      find.textContaining('Institutions africaines et francophones'),
+      find.textContaining('Agrégateurs d’opportunités Afrique'),
       findsOneWidget,
     );
   });
