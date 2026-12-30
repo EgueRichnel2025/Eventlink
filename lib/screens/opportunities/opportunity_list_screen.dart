@@ -766,7 +766,7 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
       'general_web' => 'Recherche Web générale',
       'unesco_official_links' => 'Liens officiels UNESCO',
       'african_science_institution_links' =>
-        'Institutions scientifiques africaines',
+        'Institutions africaines et francophones',
       'university_lab_links' => 'Universités et laboratoires',
       'official_programme_portals' => 'Portails officiels de programmes',
       _ => 'Piste Web',

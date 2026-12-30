@@ -135,7 +135,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      find.textContaining('Institutions scientifiques africaines'),
+      find.textContaining('Institutions africaines et francophones'),
       findsOneWidget,
     );
   });

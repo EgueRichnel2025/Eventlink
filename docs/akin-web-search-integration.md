@@ -21,6 +21,18 @@ Les résultats Web sont des pistes, pas des annonces officielles vérifiées. Ak
 
 Les extraits fournis par le moteur sont utilisés uniquement pendant le classement en mémoire. La réponse destinée au client contient le titre, l'URL, la date publiée lorsqu'elle existe, l'attribution et les avertissements ; le texte brut des extraits n'est pas ajouté à l'historique Akin.
 
+## Répertoire des sites ciblés
+
+Akin cible maintenant des portails identifiables au lieu de dépendre uniquement d'une requête Web générale. Le répertoire détaillé et les règles propres à chaque source sont maintenus dans le dépôt Opportunity Agent, fichier docs/source-governance/2026-12-30-priority-opportunity-sites.md.
+
+Les groupes de recherche actuels couvrent :
+- l'AUF, l'Union africaine, la CEDEAO, la BAD, AIMS, TWAS, la BID et Mastercard Foundation ;
+- les universités, laboratoires et EURAXESS ;
+- la DBAU, l'Ambassade du Japon au Bénin, Erasmus Mundus, DAAD, Campus France, ICCR, UN Careers et UNV ;
+- UNESCO et la recherche Web générale.
+
+Les cinq groupes restent bornés à cinq appels Tavily au maximum. La recherche retourne uniquement des cartes de lien non vérifiées : Akin ne récupère pas le texte des pages, ne crée pas de résumé du contenu externe et conserve search_excerpt=null. Les sites dont les droits d'accès automatisé, d'analyse, de stockage ou d'affichage ne sont pas établis ne sont pas aspirés directement. Les flux DBAU et les agrégateurs tiers restent désactivés ; le répertoire n'accorde aucun droit supplémentaire.
+
 ## Planification bilingue côté Opportunity Agent
 
 Depuis le 30 décembre 2026, lorsqu'une source Web est déjà configurée et que le plan Akin contient une catégorie prise en charge, EventLink demande d'abord un plan au nouvel endpoint interne :
