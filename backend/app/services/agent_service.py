@@ -1824,6 +1824,46 @@ async def _fetch_web_search_leads(
 
 MAX_WEB_DISCOVERY_QUERIES = 5
 
+_AGENT_SEARCH_CATEGORY_MAP = {
+    "SCHOLARSHIP": "scholarship",
+    "FELLOWSHIP": "scholarship",
+    "INTERNSHIP": "internship",
+    "TRAINING": "training",
+    "RESEARCH_FUNDING": "funding",
+    "BUSINESS_SUPPORT": "funding",
+    "OTHER_FUNDING": "funding",
+}
+
+_TOPIC_TRANSLATIONS = {
+    "artificial intelligence": {"fr": "intelligence artificielle", "en": "artificial intelligence"},
+    "machine learning": {"fr": "apprentissage automatique", "en": "machine learning"},
+    "deep learning": {"fr": "apprentissage profond", "en": "deep learning"},
+    "computer vision": {"fr": "vision par ordinateur", "en": "computer vision"},
+    "natural language processing": {
+        "fr": "traitement du langage naturel",
+        "en": "natural language processing",
+    },
+    "reinforcement learning": {
+        "fr": "apprentissage par renforcement",
+        "en": "reinforcement learning",
+    },
+    "robotics": {"fr": "robotique", "en": "robotics"},
+    "data science": {"fr": "science des données", "en": "data science"},
+    "computer science": {"fr": "informatique", "en": "computer science"},
+    "cybersecurity": {"fr": "cybersécurité", "en": "cybersecurity"},
+    "renewable energy": {"fr": "énergies renouvelables", "en": "renewable energy"},
+    "public health": {"fr": "santé publique", "en": "public health"},
+    "environmental science": {"fr": "sciences de l'environnement", "en": "environmental science"},
+    "climate change": {"fr": "changement climatique", "en": "climate change"},
+    "mathematics": {"fr": "mathématiques", "en": "mathematics"},
+    "physics": {"fr": "physique", "en": "physics"},
+    "chemistry": {"fr": "chimie", "en": "chemistry"},
+    "biology": {"fr": "biologie", "en": "biology"},
+    "biotechnology": {"fr": "biotechnologie", "en": "biotechnology"},
+    "engineering": {"fr": "génie", "en": "engineering"},
+    "agriculture": {"fr": "agriculture", "en": "agriculture"},
+}
+
 # Tavily is approved for DISCOVER only. Its snippets are not automatically
 # licensed for downstream AI analysis, storage or republication. Akin therefore
 # uses only the title and original URL until a separately governed direct-source
@@ -1856,6 +1896,260 @@ def _web_source_usage_mode(publication_url: str) -> tuple[str, str | None]:
     if host == "ec.europa.eu" and parts.path.startswith("/info/funding-tenders/"):
         return "BLOCKED", host
     return "LINK_ONLY", host
+
+
+def _search_primary_language(message: str, plan: dict[str, Any]) -> str:
+    """Choose a conservative FR/EN locale while preserving explicit model hints."""
+    hinted = plan.get("primary_language") or plan.get("language")
+    if hinted in {"fr", "en"}:
+        return hinted
+    normalized = _normalise(message)
+    french_markers = {
+        "bonjour", "cherche", "trouve", "bourse", "bourses", "stage", "stages",
+        "formation", "formations", "etudiant", "etudiants", "au", "aux", "pour",
+        "des", "avec", "benin", "afrique", "opportunites", "entierement",
+    }
+    english_markers = {
+        "find", "search", "scholarship", "scholarships", "internship", "internships",
+        "training", "students", "student", "open", "fully", "funded", "with", "from",
+    }
+    tokens = _tokens(normalized)
+    french_score = len(tokens.intersection(french_markers))
+    english_score = len(tokens.intersection(english_markers))
+    return "en" if english_score > french_score else "fr"
+
+
+def _build_agent_search_plan_payload(
+    query: str,
+    plan: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Adapt Akin's conservative intent plan to the Agent's provider-neutral contract."""
+    categories = list(
+        dict.fromkeys(
+            _AGENT_SEARCH_CATEGORY_MAP[category]
+            for category in plan.get("categories", [])
+            if category in _AGENT_SEARCH_CATEGORY_MAP
+        )
+    )
+    normalized = _normalise(query)
+    if re.search(
+        r"\b(?:hackathon|marathon du code|concours d[' ]innovation)\b",
+        normalized,
+    ):
+        categories.append("hackathon")
+    if re.search(
+        r"\b(?:mooc|cours en ligne|online course|certification|learning resource)\b",
+        normalized,
+    ):
+        categories.append("learning_resource")
+    if re.search(
+        r"\b(?:emploi|job opportunity|professional opportunity|career opportunity)\b",
+        normalized,
+    ):
+        categories.append("professional_opportunity")
+    if re.search(
+        r"\b(?:conference|conferences|evenement|evenements|webinar|event)\b",
+        normalized,
+    ):
+        categories.append("event")
+    categories = list(dict.fromkeys(categories))
+    if not categories:
+        return None
+
+    primary_language = _search_primary_language(query, plan)
+    topic_terms = [term for term in plan.get("query_terms", []) if isinstance(term, str)]
+    topics_by_language: dict[str, list[str]] = {"fr": [], "en": []}
+    for term in topic_terms[:10]:
+        translated = _TOPIC_TRANSLATIONS.get(term.casefold())
+        for language in ("fr", "en"):
+            localized = translated[language] if translated else term
+            if localized not in topics_by_language[language]:
+                topics_by_language[language].append(localized)
+
+    hard_constraints: list[str] = []
+    soft_preferences: list[str] = []
+    if plan.get("require_explicit_international_eligibility"):
+        hard_constraints.extend(
+            [
+                "éligibilité internationale explicitement confirmée",
+                "international eligibility explicitly confirmed",
+            ]
+        )
+    elif plan.get("international_preference"):
+        soft_preferences.extend(["candidats internationaux", "international applicants"])
+    if plan.get("require_explicit_student_target"):
+        hard_constraints.extend(
+            [
+                "public étudiant explicitement confirmé",
+                "student audience explicitly confirmed",
+            ]
+        )
+    elif plan.get("student_preference"):
+        soft_preferences.extend(["étudiants", "students"])
+    if plan.get("require_explicit_full_funding"):
+        hard_constraints.extend(["entièrement financé", "fully funded"])
+    elif plan.get("funding_preference"):
+        soft_preferences.extend(["financement", "funding"])
+    if plan.get("require_individual_applicant"):
+        hard_constraints.extend(["candidature individuelle", "individual applicants"])
+    if plan.get("require_benin_specific_eligibility"):
+        hard_constraints.extend(
+            [
+                "éligibilité confirmée pour les candidats béninois",
+                "eligibility confirmed for Beninese applicants",
+            ]
+        )
+    elif plan.get("benin_preference"):
+        soft_preferences.extend(["candidats béninois", "Beninese applicants"])
+
+    benin_location = bool(
+        re.search(r"\b(?:au|en|dans|a|in|within)\s+(?:le\s+)?benin\b", normalized)
+    )
+    geographic_scope = ["Bénin"] if benin_location else []
+    geographic_terms_by_language = (
+        {"fr": ["Bénin"], "en": ["Benin"]} if benin_location else {}
+    )
+
+    return {
+        "intent": query.strip()[:1000],
+        "categories": categories[:8],
+        "topics_by_language": topics_by_language,
+        "geographic_scope": geographic_scope,
+        "geographic_terms_by_language": geographic_terms_by_language,
+        "hard_constraints": list(dict.fromkeys(hard_constraints))[:10],
+        "soft_preferences": list(dict.fromkeys(soft_preferences))[:10],
+        "primary_language": primary_language,
+        "languages": ["fr", "en"],
+        "max_queries": MAX_WEB_DISCOVERY_QUERIES,
+        "max_results_per_query": 10,
+    }
+
+
+async def _fetch_agent_search_plan_queries(
+    client: httpx.AsyncClient,
+    query: str,
+    *,
+    plan: dict[str, Any],
+) -> tuple[list[dict[str, Any]] | None, str | None, str | None]:
+    """Ask Opportunity Agent for a bounded plan; 404 keeps the legacy fallback alive."""
+    request_body = _build_agent_search_plan_payload(query, plan)
+    if request_body is None:
+        return None, None, None
+    try:
+        response = await client.post(
+            f"{settings.OPPORTUNITY_AGENT_BASE_URL}/api/v1/search/plan",
+            json=request_body,
+            headers=opportunity_agent_headers(),
+        )
+        if response.status_code == 404:
+            return None, None, None
+        if response.status_code == 401:
+            return (
+                None,
+                "La planification de recherche nécessite l'authentification du service.",
+                None,
+            )
+        if response.status_code == 403:
+            return (
+                None,
+                "La planification de recherche n'est pas autorisée pour ce service.",
+                None,
+            )
+        response.raise_for_status()
+        payload = response.json()
+    except (httpx.RequestError, httpx.HTTPStatusError, ValueError) as exc:
+        logger.warning("Akin Agent search planning failed: %s", type(exc).__name__)
+        return None, "La planification multi-sources est momentanément indisponible.", None
+
+    if not isinstance(payload, dict) or payload.get("plan_version") != "search-plan-v1":
+        return None, "La réponse du planificateur de recherche est invalide.", None
+    if (
+        type(payload.get("provider_calls_executed")) is not int
+        or payload.get("provider_calls_executed") != 0
+    ):
+        return None, "Le planificateur a retourné un statut d'exécution inattendu.", None
+    planned_queries = payload.get("queries")
+    if not isinstance(planned_queries, list):
+        return None, "Le planificateur n'a pas retourné de liste de requêtes valide.", None
+
+    normalized: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for entry in planned_queries[:MAX_WEB_DISCOVERY_QUERIES]:
+        if not isinstance(entry, dict):
+            return None, "Une requête du planificateur est invalide.", None
+        value = entry.get("query")
+        language = entry.get("language")
+        family = entry.get("family")
+        if (
+            not isinstance(value, str)
+            or not value.strip()
+            or len(value) > 500
+            or language not in {"fr", "en"}
+            or family not in {"original", "category_expansion"}
+        ):
+            return (
+                None,
+                "Une requête du planificateur ne respecte pas le contrat attendu.",
+                None,
+            )
+        fingerprint = value.casefold().strip()
+        if fingerprint in seen:
+            continue
+        seen.add(fingerprint)
+        normalized.append(
+            {
+                "query_id": (
+                    entry.get("query_id")
+                    if isinstance(entry.get("query_id"), str)
+                    and len(entry["query_id"]) <= 32
+                    else None
+                ),
+                "query": value.strip(),
+                "language": language,
+                "category": (
+                    entry.get("category")
+                    if isinstance(entry.get("category"), str)
+                    and entry["category"] in {
+                        "scholarship",
+                        "internship",
+                        "training",
+                        "hackathon",
+                        "funding",
+                        "event",
+                        "professional_opportunity",
+                        "learning_resource",
+                    }
+                    else None
+                ),
+                "rationale": (
+                    entry.get("rationale")[:500]
+                    if isinstance(entry.get("rationale"), str)
+                    else None
+                ),
+                "criteria_refs": (
+                    [
+                        reference[:120]
+                        for reference in entry.get("criteria_refs", [])
+                        if isinstance(reference, str)
+                    ][:20]
+                    if isinstance(entry.get("criteria_refs", []), list)
+                    else []
+                ),
+            }
+        )
+    if not normalized:
+        return [], None, "Le planificateur n'a produit aucune requête exploitable."
+    omitted = payload.get("unexpanded_category_languages", [])
+    planning_note = None
+    if isinstance(omitted, list):
+        omitted_labels = [value for value in omitted if isinstance(value, str)]
+        if omitted_labels:
+            planning_note = (
+                "Le budget de planification n'a pas couvert toutes les variantes : "
+                + ", ".join(omitted_labels[:8])
+                + "."
+            )
+    return normalized, None, planning_note
 
 
 def _build_web_discovery_queries(
@@ -1935,24 +2229,104 @@ def _build_web_discovery_queries(
     return unique
 
 
+def _build_planned_web_discovery_queries(
+    planned_queries: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Apply the existing institution-focused source families to Agent-planned terms."""
+    if not planned_queries:
+        return []
+    opportunity_terms = "scholarship fellowship grant internship research call for applications"
+    source_families = [
+        ("general_web", lambda base: base),
+        (
+            "unesco_official_links",
+            lambda base: f"site:unesco.org {base} ({opportunity_terms})",
+        ),
+        (
+            "african_science_institution_links",
+            lambda base: (
+                "(site:twas.org OR site:aims.ac.za OR site:ai.aims.ac.za OR site:au.int "
+                "OR site:ecowas.int OR site:sadc.int OR site:afdb.org OR site:worldbank.org) "
+                f"{base} ({opportunity_terms})"
+            ),
+        ),
+        (
+            "university_lab_links",
+            lambda base: (
+                "(site:.edu OR site:.ac.uk OR site:.ac.za OR site:.edu.ng OR site:.edu.gh "
+                "OR site:.edu.ke OR site:.edu.au OR site:.ac.in) "
+                f"{base} (research fellowship scholarship internship graduate students)"
+            ),
+        ),
+        (
+            "official_programme_portals",
+            lambda base: (
+                f"{base} (official university OR research institute OR public scholarship body "
+                f"OR ministry of education OR science academy) ({opportunity_terms})"
+            ),
+        ),
+    ]
+    query_details: list[dict[str, Any]] = []
+    for index, (family, formatter) in enumerate(source_families):
+        entry = planned_queries[index % len(planned_queries)]
+        base = re.sub(r"\s+", " ", entry["query"]).strip()[:260]
+        expanded_query = formatter(base)[:500]
+        query_details.append(
+            {
+                "family": family,
+                "query": expanded_query,
+                "plan_metadata": entry,
+            }
+        )
+    return query_details
+
+
 async def _fetch_multi_source_web_discovery(
     client: httpx.AsyncClient,
     query: str,
     *,
     plan: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], str | None, bool, dict[str, int]]:
-    """Run bounded source-focused searches and merge unverified leads by canonical URL."""
-    queries = _build_web_discovery_queries(query, plan=plan)
-    if not queries or not settings.OPPORTUNITY_AGENT_WEB_SEARCH_SOURCE_ID:
+    """Run bounded planned searches and merge unverified leads by canonical URL."""
+    if not settings.OPPORTUNITY_AGENT_WEB_SEARCH_SOURCE_ID:
         return [], None, False, {}
+
+    planner_queries: list[dict[str, Any]] | None = None
+    planning_note: str | None = None
+    if plan is not None:
+        planner_queries, planner_error, planning_note = await _fetch_agent_search_plan_queries(
+            client,
+            query,
+            plan=plan,
+        )
+        if planner_error:
+            return [], planner_error, False, {}
+
+    if planner_queries is None:
+        query_details = [
+            {
+                "family": family,
+                "query": expanded_query,
+                "plan_metadata": None,
+            }
+            for family, expanded_query in _build_web_discovery_queries(query, plan=plan)
+        ]
+    else:
+        query_details = _build_planned_web_discovery_queries(planner_queries)
+    if not query_details:
+        return [], planning_note, False, {}
 
     merged: list[dict[str, Any]] = []
     seen_urls: set[str] = set()
     family_counts: dict[str, int] = {}
     warnings: list[str] = []
     attempted = False
+    if planning_note:
+        warnings.append(planning_note)
 
-    for family, expanded_query in queries:
+    for detail in query_details[:MAX_WEB_DISCOVERY_QUERIES]:
+        family = detail["family"]
+        expanded_query = detail["query"]
         items, warning, search_attempted = await _fetch_web_search_leads(
             client, expanded_query
         )
@@ -1966,8 +2340,17 @@ async def _fetch_multi_source_web_discovery(
             if url in seen_urls:
                 continue
             seen_urls.add(url)
-            item["metadata"]["_akin_discovery_family"] = family
-            item["metadata"]["discovery_query"] = expanded_query
+            metadata = item["metadata"]
+            metadata["_akin_discovery_family"] = family
+            metadata["discovery_query"] = expanded_query
+            plan_metadata = detail["plan_metadata"]
+            if plan_metadata is not None:
+                metadata["search_plan_version"] = "search-plan-v1"
+                metadata["search_plan_query_id"] = plan_metadata.get("query_id")
+                metadata["search_plan_language"] = plan_metadata.get("language")
+                metadata["search_plan_category"] = plan_metadata.get("category")
+                metadata["search_plan_rationale"] = plan_metadata.get("rationale")
+                metadata["search_plan_criteria_refs"] = plan_metadata.get("criteria_refs", [])
             merged.append(item)
             family_counts[family] = family_counts.get(family, 0) + 1
 
