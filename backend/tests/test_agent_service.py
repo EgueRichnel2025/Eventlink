@@ -571,13 +571,40 @@ def test_web_discovery_query_expansion_covers_social_and_institutional_families(
         "university_lab_links",
         "official_programme_portals",
     ]
-    assert len(queries) <= agent_service.MAX_WEB_DISCOVERY_QUERIES
+    assert len(queries) == agent_service.MAX_WEB_DISCOVERY_QUERIES
+    assert all(len(expanded_query) <= 500 for _, expanded_query in queries)
     assert "site:unesco.org" in queries[1][1]
-    assert "site:twas.org" in queries[2][1]
-    assert "site:aims.ac.za" in queries[2][1]
-    assert "site:au.int" in queries[2][1]
-    assert "site:.edu" in queries[3][1]
-    assert "university" in queries[4][1]
+
+    regional_query = queries[2][1]
+    for domain in (
+        "site:auf.org",
+        "site:au.int",
+        "site:ecowas.int",
+        "site:afdb.org",
+        "site:aims.ac.za",
+        "site:twas.org",
+        "site:isdb.org",
+        "site:mastercardfdn.org",
+    ):
+        assert domain in regional_query
+
+    academic_query = queries[3][1]
+    assert "site:.edu" in academic_query
+    assert "site:euraxess.ec.europa.eu" in academic_query
+
+    portal_query = queries[4][1]
+    for domain in (
+        "site:bourses.enseignementsuperieur.gouv.bj",
+        "site:bj.emb-japan.go.jp",
+        "site:erasmus-plus.ec.europa.eu",
+        "site:daad.de",
+        "site:campusfrance.org",
+        "site:iccr.gov.in",
+        "site:isdb.org",
+        "site:careers.un.org",
+        "site:unv.org",
+    ):
+        assert domain in portal_query
     assert agent_service._build_web_discovery_queries("   ") == []
 
 
@@ -824,7 +851,17 @@ async def test_multi_source_web_discovery_uses_agent_plan_and_merges_urls(monkey
     )
     assert all(item["metadata"].get("_akin_discovery_family") for item in items)
     assert client.search_calls[1]["json"]["query"].startswith("site:unesco.org")
-    assert "site:twas.org" in client.search_calls[2]["json"]["query"]
+    regional_query = client.search_calls[2]["json"]["query"]
+    assert "site:auf.org" in regional_query
+    assert "site:twas.org" in regional_query
+    assert "site:isdb.org" in regional_query
+    assert "site:mastercardfdn.org" in regional_query
+    assert "site:euraxess.ec.europa.eu" in client.search_calls[3]["json"]["query"]
+    portal_query = client.search_calls[4]["json"]["query"]
+    assert "site:bourses.enseignementsuperieur.gouv.bj" in portal_query
+    assert "site:erasmus-plus.ec.europa.eu" in portal_query
+    assert "site:unv.org" in portal_query
+    assert all(len(call["json"]["query"]) <= 500 for call in client.search_calls)
 
 
 def test_web_search_lead_is_always_potential_and_warns_about_unverified_fields() -> (
