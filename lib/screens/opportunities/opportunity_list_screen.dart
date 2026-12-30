@@ -764,8 +764,7 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
       'institutions_academia_communities' =>
         'Sources institutionnelles et académiques',
       'general_web' => 'Recherche Web générale',
-      'african_opportunity_aggregators' =>
-        'Agrégateurs d’opportunités Afrique',
+      'african_opportunity_aggregators' => 'Agrégateurs d’opportunités Afrique',
       'benin_west_africa_opportunity_portals' =>
         'Portails Bénin et Afrique de l’Ouest',
       'international_organizations_humanitarian' =>
