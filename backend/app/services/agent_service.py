@@ -2194,7 +2194,10 @@ def _build_web_discovery_queries(
     if not base:
         return []
 
-    opportunity_terms = "scholarship fellowship grant internship research call for applications"
+    opportunity_terms = (
+        "scholarship fellowship internship training hackathon competition grant "
+        "research call for applications call for proposals volunteer"
+    )
     candidates = [
         ("general_web", base),
         (
@@ -2203,20 +2206,25 @@ def _build_web_discovery_queries(
         ),
         (
             "african_science_institution_links",
-            f'(site:twas.org OR site:aims.ac.za OR site:ai.aims.ac.za OR site:au.int '
-            f'OR site:ecowas.int OR site:sadc.int OR site:afdb.org OR site:worldbank.org) '
-            f'{base} ({opportunity_terms})',
+            f'(site:auf.org OR site:au.int OR site:careers.au.int OR site:ecowas.int '
+            f'OR site:afdb.org OR site:afdb.jobs2web.com OR site:aims.ac.za '
+            f'OR site:ai.aims.ac.za OR site:twas.org OR site:isdb.org '
+            f'OR site:mastercardfdn.org OR site:worldbank.org) '
+            f'{base[:150]} ({opportunity_terms})',
         ),
         (
             "university_lab_links",
             f'(site:.edu OR site:.ac.uk OR site:.ac.za OR site:.edu.ng OR site:.edu.gh '
-            f'OR site:.edu.ke OR site:.edu.au OR site:.ac.in) '
-            f'{base} (research fellowship scholarship internship graduate students)',
+            f'OR site:.edu.ke OR site:.edu.au OR site:.ac.in '
+            f'OR site:euraxess.ec.europa.eu) '
+            f'{base[:150]} (research fellowship scholarship internship graduate students)',
         ),
         (
             "official_programme_portals",
-            f'{base} (official university OR research institute OR public scholarship body '
-            f'OR ministry of education OR science academy) ({opportunity_terms})',
+            f'(site:bourses.enseignementsuperieur.gouv.bj OR site:bj.emb-japan.go.jp '
+            f'OR site:erasmus-plus.ec.europa.eu OR site:daad.de OR site:campusfrance.org '
+            f'OR site:iccr.gov.in OR site:isdb.org OR site:careers.un.org OR site:unv.org) '
+            f'{base[:120]} ({opportunity_terms})',
         ),
     ]
     unique: list[tuple[str, str]] = []
@@ -2235,7 +2243,10 @@ def _build_planned_web_discovery_queries(
     """Apply the existing institution-focused source families to Agent-planned terms."""
     if not planned_queries:
         return []
-    opportunity_terms = "scholarship fellowship grant internship research call for applications"
+    opportunity_terms = (
+        "scholarship fellowship internship training hackathon competition grant "
+        "research call for applications call for proposals volunteer"
+    )
     source_families = [
         ("general_web", lambda base: base),
         (
@@ -2245,24 +2256,29 @@ def _build_planned_web_discovery_queries(
         (
             "african_science_institution_links",
             lambda base: (
-                "(site:twas.org OR site:aims.ac.za OR site:ai.aims.ac.za OR site:au.int "
-                "OR site:ecowas.int OR site:sadc.int OR site:afdb.org OR site:worldbank.org) "
-                f"{base} ({opportunity_terms})"
+                "(site:auf.org OR site:au.int OR site:careers.au.int OR site:ecowas.int "
+                "OR site:afdb.org OR site:afdb.jobs2web.com OR site:aims.ac.za "
+                "OR site:ai.aims.ac.za OR site:twas.org OR site:isdb.org "
+                "OR site:mastercardfdn.org OR site:worldbank.org) "
+                f"{base[:150]} ({opportunity_terms})"
             ),
         ),
         (
             "university_lab_links",
             lambda base: (
                 "(site:.edu OR site:.ac.uk OR site:.ac.za OR site:.edu.ng OR site:.edu.gh "
-                "OR site:.edu.ke OR site:.edu.au OR site:.ac.in) "
-                f"{base} (research fellowship scholarship internship graduate students)"
+                "OR site:.edu.ke OR site:.edu.au OR site:.ac.in "
+                "OR site:euraxess.ec.europa.eu) "
+                f"{base[:150]} (research fellowship scholarship internship graduate students)"
             ),
         ),
         (
             "official_programme_portals",
             lambda base: (
-                f"{base} (official university OR research institute OR public scholarship body "
-                f"OR ministry of education OR science academy) ({opportunity_terms})"
+                "(site:bourses.enseignementsuperieur.gouv.bj OR site:bj.emb-japan.go.jp "
+                "OR site:erasmus-plus.ec.europa.eu OR site:daad.de OR site:campusfrance.org "
+                "OR site:iccr.gov.in OR site:isdb.org OR site:careers.un.org OR site:unv.org) "
+                f"{base[:120]} ({opportunity_terms})"
             ),
         ),
     ]
