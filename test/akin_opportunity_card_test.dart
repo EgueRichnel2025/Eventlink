@@ -98,4 +98,45 @@ void main() {
       expect(find.text('UNKNOWN'), findsNothing);
     },
   );
+
+  testWidgets('Akin labels new institution-focused Web search families', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    const result = AgentOpportunityResult(
+      title: 'Bourse de recherche en intelligence artificielle',
+      sourceItemId: 'web-search:tavily:q001',
+      audienceSegments: ['STUDENTS', 'INDIVIDUALS'],
+      evidence: [],
+      applicantTypes: [],
+      publicationUrl: 'https://example.org/opportunities/ai',
+      matchLevel: 'POTENTIAL',
+      warnings: [
+        'Piste découverte par recherche Web, pas encore vérifiée auprès de l’organisateur.',
+      ],
+      attribution: 'Lien découvert via Tavily. Consulte la source originale.',
+      discoveryFamily: 'african_science_institution_links',
+    );
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: OpportunityListScreen(
+          navigationArgs: OpportunityListNavigationArgs(
+            initialQuery: 'Bourses IA en Afrique',
+            akinResults: [result],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('Institutions scientifiques africaines'),
+      findsOneWidget,
+    );
+  });
 }
