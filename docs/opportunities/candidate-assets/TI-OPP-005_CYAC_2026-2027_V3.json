@@ -21,12 +21,22 @@
   "caption": "Illustration éditoriale d'une équipe de jeunes innovateurs travaillant ensemble sur une idée d'IA. Elle ne représente ni les participants réels, ni le lieu, ni une catégorie particulière du concours.",
   "split": "needs_review",
   "review_status": "needs_review",
-  "publication_status": "blocked_until_catalog_record_and_human_review",
+  "publication_status": "blocked_until_written_source_permission_catalog_record_and_human_review",
   "source_item_present_in_current_eventlink_catalog": false,
   "source_governance_approval_confirmed": false,
   "factual_pipeline_approval": false,
   "visual_review": "assisted_pass_human_review_pending",
   "gpu_used_for_retouch": false,
   "training_performed": false,
-  "review_notes": "Official CYAC page verified on 2026-12-30: open to entrants under 40 from any country; individuals or teams may enter; free to enter; one entry per applicant; submission deadline 2027-02-28. This image is generic and intentionally avoids depicting an actual venue, participants, named product, or one of the nine tracks. The live EventLink Opportunity Agent catalog currently returns no item for the CYAC title/domain. Do not publish a manually seeded catalog row or bypass source-governance approval. Revisit this mapping only after a canonical source item is ingested under an approved redistribution scope. Output-rights and human publication review remain pending."
+  "review_notes": "Official CYAC page verified on 2026-12-30: open to entrants under 40 from any country; individuals or teams may enter; free to enter; one entry per applicant; submission deadline 2027-02-28. This image is generic and intentionally avoids depicting an actual venue, participants, named product, or one of the nine tracks. The live EventLink Opportunity Agent catalog currently returns no item for the CYAC title/domain. Do not publish a manually seeded catalog row or bypass source-governance approval. Revisit this mapping only after a canonical source item is ingested under an approved redistribution scope. Output-rights and human publication review remain pending. Parent-site Terms of Use reviewed on 2026-12-30: prior written permission is stated for public/commercial use, reproduction, transmission, modification and linking. Whether those terms apply to the CYAC campaign subdomain is not established by the reviewed text. CYAC-specific terms have not yet been obtained. No written permission has been requested or received; keep the source and image unpublished.",
+  "source_terms_review": {
+    "checked_at": "2026-12-30",
+    "parent_site_terms_reference": "https://www.quiviveglobal.com/termsofuse",
+    "permission_status": "written_permission_required_before_public_or_commercial_use",
+    "campaign_subdomain_scope_confirmed": false,
+    "cyac_specific_terms_received": false,
+    "written_permission_received": false,
+    "written_permission_requested": false,
+    "notes": "QuiVive Global parent-site Terms of Use require prior written permission for public/commercial use and mention reproduction, transmission, modification and linking. The reviewed text does not establish whether those terms apply contractually to cyaclive.quiviveglobal.org. CYAC FAQ/rules point to separate competition terms available from cyacsupport@quiviveglobal.org. Do not infer permission or scope; obtain written clarification and authorization before any public EventLink use."
+  }
 }
