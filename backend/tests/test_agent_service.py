@@ -636,6 +636,124 @@ def test_web_discovery_query_expansion_covers_diverse_opportunity_sources() -> N
     assert agent_service._build_web_discovery_queries("   ") == []
 
 
+def test_web_discovery_routes_additional_source_packs_by_request_category() -> None:
+    scenarios = [
+        (
+            "Find startup grants and hackathons in Africa",
+            {
+                "african_opportunity_aggregators": (
+                    "site:opportunitylab.net",
+                    "site:f6s.com",
+                    "site:vc4a.com",
+                ),
+                "benin_west_africa_opportunity_portals": (
+                    "site:anpetogo.org",
+                    "site:tekkijob.com",
+                    "site:jobsinghana.com",
+                ),
+                "universities_scholarships_research_training": (
+                    "site:zindi.world",
+                    "site:codefest.africa",
+                    "site:onthetable.africa",
+                ),
+            },
+        ),
+        (
+            "Find climate grants and journalism fellowships in Africa",
+            {
+                "international_organizations_humanitarian": (
+                    "site:climateshieldhub.com",
+                    "site:pulitzercenter.org",
+                    "site:informedstories.org",
+                ),
+            },
+        ),
+        (
+            "Find training courses and certificates in Africa",
+            {
+                "universities_scholarships_research_training": (
+                    "site:alxafrica.com",
+                    "site:openwho.org",
+                    "site:kayaconnect.org",
+                    "site:coursera.org",
+                    "site:edx.org",
+                ),
+            },
+        ),
+        (
+            "Find volunteer opportunities and ambassador programmes in Africa",
+            {
+                "international_organizations_humanitarian": (
+                    "site:volunteer.africa",
+                    "site:idealist.org",
+                    "site:oneyoungworld.com",
+                    "site:globalshapers.org",
+                ),
+            },
+        ),
+        (
+            "Find NGO jobs and humanitarian vacancies in Africa",
+            {
+                "international_organizations_humanitarian": (
+                    "site:ngoportal.africa",
+                    "site:jobs.ngoportal.africa",
+                    "site:impactpool.org",
+                    "site:unjobs.org",
+                    "site:unfccc.int",
+                    "site:usembassy.gov",
+                ),
+            },
+        ),
+    ]
+
+    for request, expected_domains_by_family in scenarios:
+        queries = agent_service._build_web_discovery_queries(request)
+        assert len(queries) == agent_service.MAX_WEB_DISCOVERY_QUERIES
+        query_by_family = dict(queries)
+        assert all(len(expanded_query) <= 500 for _, expanded_query in queries)
+        for family, expected_domains in expected_domains_by_family.items():
+            for domain in expected_domains:
+                assert domain in query_by_family[family], (
+                    f"{domain} missing for {request!r} in {family}"
+                )
+        assert all(query.startswith("(") for _family, query in queries[1:])
+        assert all(query.endswith(")") for _family, query in queries[1:])
+
+
+def test_planned_web_discovery_selects_the_best_variant_for_each_source_family() -> None:
+    planned_queries = [
+        {"query_id": "q001", "query": "Find opportunities in Benin"},
+        {"query_id": "q002", "query": "startup grants and accelerators in Africa"},
+        {
+            "query_id": "q003",
+            "query": "climate grants and journalism fellowships in Africa",
+        },
+        {"query_id": "q004", "query": "training courses in Africa"},
+        {"query_id": "q005", "query": "Find NGO jobs in West Africa"},
+    ]
+
+    details = agent_service._build_planned_web_discovery_queries(planned_queries)
+
+    assert [entry["family"] for entry in details] == [
+        "general_web",
+        "african_opportunity_aggregators",
+        "benin_west_africa_opportunity_portals",
+        "international_organizations_humanitarian",
+        "universities_scholarships_research_training",
+    ]
+    assert "site:f6s.com" in details[1]["query"]
+    assert "site:vc4a.com" in details[1]["query"]
+    assert "site:postulo.bj" in details[2]["query"]
+    assert "site:climateshieldhub.com" in details[3]["query"]
+    assert "site:pulitzercenter.org" in details[3]["query"]
+    assert "site:alxafrica.com" in details[4]["query"]
+    assert details[1]["plan_metadata"]["query_id"] == "q002"
+    assert details[2]["plan_metadata"]["query_id"] == "q001"
+    assert details[3]["plan_metadata"]["query_id"] == "q003"
+    assert details[4]["plan_metadata"]["query_id"] == "q004"
+    assert all(len(entry["query"]) <= 500 for entry in details)
+
+
 def test_agent_search_plan_payload_maps_categories_topics_and_benin_scope() -> None:
     query = "Trouve des bourses et stages en intelligence artificielle au Bénin"
     plan = agent_service.plan_instruction(query)
