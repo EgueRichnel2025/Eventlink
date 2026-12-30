@@ -537,6 +537,51 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
     );
   }
 
+  Widget _buildOpportunityIllustration(OpportunityModel opportunity) {
+    final asset = opportunity.illustrationAsset;
+    if (asset == null) return const SizedBox.shrink();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(AppRadius.card),
+          child: AspectRatio(
+            aspectRatio: 16 / 9,
+            child: Image.asset(
+              asset,
+              width: double.infinity,
+              fit: BoxFit.cover,
+              excludeFromSemantics: true,
+            ),
+          ),
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        const Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              Icons.info_outline_rounded,
+              size: 14,
+              color: AppColors.textSecondary,
+            ),
+            SizedBox(width: 5),
+            Expanded(
+              child: Text(
+                'Illustration éditoriale : elle ne représente ni les participants réels ni le lieu du concours.',
+                style: TextStyle(
+                  fontSize: 11,
+                  height: 1.35,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
   Widget _buildOpportunityCard(OpportunityModel opportunity) {
     final fundingCategories = opportunity.categoriesFinancement;
     final awardFloor = opportunity.montantMinimum;
@@ -594,6 +639,10 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
                 ),
               ],
             ),
+            if (opportunity.illustrationAsset != null) ...[
+              const SizedBox(height: AppSpacing.md),
+              _buildOpportunityIllustration(opportunity),
+            ],
             if (fundingCategories.isNotEmpty) ...[
               const SizedBox(height: AppSpacing.sm),
               Wrap(
