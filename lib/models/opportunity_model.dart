@@ -1,5 +1,7 @@
 import 'package:html/parser.dart' show parseFragment;
 
+import '../utils/opportunity_illustrations.dart';
+
 /// Nettoie le texte HTML fourni par Grants.gov sans modifier les données source.
 String decodeOpportunityText(String source) {
   var value = source
@@ -333,6 +335,10 @@ class OpportunityModel {
   String get publicCibleResume => classification.targetAudienceLabel;
 
   String get titreAffiche => title ?? 'Titre non communiqué';
+
+  /// Illustration éditoriale locale, sélectionnée uniquement par URL officielle.
+  String? get illustrationAsset =>
+      OpportunityIllustrations.assetForPublicationUrl(publicationUrl);
 }
 
 class OpportunityCatalogPage {
