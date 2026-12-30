@@ -334,10 +334,9 @@ def test_funding_preference_keeps_unreported_funding_unless_full_funding_is_requ
 
 
 class FakeUpstreamResponse:
-    status_code = 200
-
-    def __init__(self, payload: dict) -> None:
+    def __init__(self, payload: dict, *, status_code: int = 200) -> None:
         self._payload = payload
+        self.status_code = status_code
 
     def json(self) -> dict:
         return self._payload
@@ -582,18 +581,195 @@ def test_web_discovery_query_expansion_covers_social_and_institutional_families(
     assert agent_service._build_web_discovery_queries("   ") == []
 
 
+def test_agent_search_plan_payload_maps_categories_topics_and_benin_scope() -> None:
+    query = "Trouve des bourses et stages en intelligence artificielle au Bénin"
+    plan = agent_service.plan_instruction(query)
+
+    payload = agent_service._build_agent_search_plan_payload(query, plan)
+
+    assert payload is not None
+    assert payload["categories"] == ["scholarship", "internship"]
+    assert payload["primary_language"] == "fr"
+    assert payload["languages"] == ["fr", "en"]
+    assert payload["topics_by_language"] == {
+        "fr": ["intelligence artificielle"],
+        "en": ["artificial intelligence"],
+    }
+    assert payload["geographic_scope"] == ["Bénin"]
+    assert payload["geographic_terms_by_language"] == {
+        "fr": ["Bénin"],
+        "en": ["Benin"],
+    }
+    assert payload["max_queries"] == agent_service.MAX_WEB_DISCOVERY_QUERIES
+    assert payload["max_results_per_query"] == 10
+
+
 @pytest.mark.asyncio
-async def test_multi_source_web_discovery_merges_urls_and_tracks_families(monkeypatch) -> None:
+async def test_fetch_agent_search_plan_queries_uses_internal_authenticated_route(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        settings, "OPPORTUNITY_AGENT_SERVICE_TOKEN", "eventlink-test-service-token"
+    )
+    response = FakeUpstreamResponse(
+        {
+            "plan_version": "search-plan-v1",
+            "provider_calls_executed": 0,
+            "unexpanded_category_languages": ["training:fr"],
+            "queries": [
+                {
+                    "query_id": "q001",
+                    "query": "Bourses IA au Bénin",
+                    "language": "fr",
+                    "family": "original",
+                    "category": None,
+                    "rationale": "Original request.",
+                    "criteria_refs": ["intent"],
+                },
+                {
+                    "query_id": "q002",
+                    "query": "scholarship artificial intelligence Benin",
+                    "language": "en",
+                    "family": "category_expansion",
+                    "category": "scholarship",
+                    "rationale": "English expansion.",
+                    "criteria_refs": ["categories.scholarship"],
+                },
+            ],
+        }
+    )
+    client = FakeAsyncClient(response=response)
+
+    queries, warning, planning_note = await agent_service._fetch_agent_search_plan_queries(
+        client,
+        "Trouve des bourses IA au Bénin",
+        plan={"categories": ["SCHOLARSHIP"], "query_terms": ["artificial intelligence"]},
+    )
+
+    assert warning is None
+    assert planning_note == (
+        "Le budget de planification n'a pas couvert toutes les variantes : training:fr."
+    )
+    assert queries is not None
+    assert len(queries) == 2
+    assert queries[1]["query_id"] == "q002"
+    assert client.post_calls[0]["url"].endswith("/api/v1/search/plan")
+    assert client.post_calls[0]["headers"]["Authorization"] == (
+        "Bearer eventlink-test-service-token"
+    )
+    assert client.post_calls[0]["json"]["max_queries"] == 5
+
+
+@pytest.mark.asyncio
+async def test_fetch_agent_search_plan_falls_back_only_when_agent_route_is_missing() -> None:
+    client = FakeAsyncClient(response=FakeUpstreamResponse({}, status_code=404))
+
+    queries, warning, planning_note = await agent_service._fetch_agent_search_plan_queries(
+        client,
+        "Find scholarships for students",
+        plan={"categories": ["SCHOLARSHIP"], "query_terms": []},
+    )
+
+    assert queries is None
+    assert warning is None
+    assert planning_note is None
+    assert client.post_calls[0]["url"].endswith("/api/v1/search/plan")
+
+
+@pytest.mark.asyncio
+async def test_fetch_agent_search_plan_rejects_a_response_that_claims_provider_calls() -> None:
+    client = FakeAsyncClient(
+        response=FakeUpstreamResponse(
+            {
+                "plan_version": "search-plan-v1",
+                "provider_calls_executed": 1,
+                "queries": [],
+            }
+        )
+    )
+
+    queries, warning, planning_note = await agent_service._fetch_agent_search_plan_queries(
+        client,
+        "Find scholarships",
+        plan={"categories": ["SCHOLARSHIP"], "query_terms": []},
+    )
+
+    assert queries is None
+    assert warning is not None
+    assert "statut d'exécution" in warning
+    assert planning_note is None
+
+
+@pytest.mark.asyncio
+async def test_multi_source_web_discovery_uses_agent_plan_and_merges_urls(monkeypatch) -> None:
     source_id = "01a29233-74a7-7608-9f93-3483853fa4d5"
     monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_WEB_SEARCH_SOURCE_ID", source_id)
+
+    planned_queries = [
+        ("q001", "Find opportunities in Benin", "fr", "original", None),
+        (
+            "q002",
+            "stage artificial intelligence Benin",
+            "fr",
+            "category_expansion",
+            "internship",
+        ),
+        (
+            "q003",
+            "internship artificial intelligence Benin",
+            "en",
+            "category_expansion",
+            "internship",
+        ),
+        (
+            "q004",
+            "bourse artificial intelligence Benin",
+            "fr",
+            "category_expansion",
+            "scholarship",
+        ),
+        (
+            "q005",
+            "scholarship artificial intelligence Benin",
+            "en",
+            "category_expansion",
+            "scholarship",
+        ),
+    ]
 
     class MultiSourceClient:
         def __init__(self) -> None:
             self.post_calls: list[dict] = []
+            self.plan_calls: list[dict] = []
+            self.search_calls: list[dict] = []
 
         async def post(self, url: str, *, json: dict, headers: dict):
-            self.post_calls.append(json)
-            family_index = len(self.post_calls)
+            call = {"url": url, "json": json, "headers": headers}
+            self.post_calls.append(call)
+            if url.endswith("/api/v1/search/plan"):
+                self.plan_calls.append(call)
+                return FakeUpstreamResponse(
+                    {
+                        "plan_version": "search-plan-v1",
+                        "provider_calls_executed": 0,
+                        "unexpanded_category_languages": [],
+                        "queries": [
+                            {
+                                "query_id": query_id,
+                                "query": text,
+                                "language": language,
+                                "family": family,
+                                "category": category,
+                                "rationale": "Planned query.",
+                                "criteria_refs": ["intent"],
+                            }
+                            for query_id, text, language, family, category in planned_queries
+                        ],
+                    }
+                )
+
+            self.search_calls.append(call)
+            family_index = len(self.search_calls)
             hit_url = (
                 "https://example.org/shared"
                 if family_index in {1, 2}
@@ -621,13 +797,19 @@ async def test_multi_source_web_discovery_merges_urls_and_tracks_families(monkey
     client = MultiSourceClient()
     items, warning, attempted, family_counts = (
         await agent_service._fetch_multi_source_web_discovery(
-            client, "AI research internships"
+            client,
+            "Find scholarships and internships in Benin",
+            plan={
+                "categories": ["INTERNSHIP", "SCHOLARSHIP", "TRAINING"],
+                "query_terms": ["artificial intelligence"],
+            },
         )
     )
 
     assert attempted is True
     assert warning is None
-    assert len(client.post_calls) == 5
+    assert len(client.plan_calls) == 1
+    assert len(client.search_calls) == agent_service.MAX_WEB_DISCOVERY_QUERIES
     assert len(items) == 4
     assert family_counts == {
         "general_web": 1,
@@ -636,7 +818,13 @@ async def test_multi_source_web_discovery_merges_urls_and_tracks_families(monkey
         "official_programme_portals": 1,
     }
     assert all(item["metadata"]["_akin_web_search_lead"] for item in items)
+    assert all(
+        item["metadata"]["search_plan_version"] == "search-plan-v1"
+        for item in items
+    )
     assert all(item["metadata"].get("_akin_discovery_family") for item in items)
+    assert client.search_calls[1]["json"]["query"].startswith("site:unesco.org")
+    assert "site:twas.org" in client.search_calls[2]["json"]["query"]
 
 
 def test_web_search_lead_is_always_potential_and_warns_about_unverified_fields() -> (
@@ -958,6 +1146,34 @@ async def test_execute_instruction_reports_web_leads_actually_shown_to_the_user(
 
         async def post(self, url: str, *, json: dict, headers: dict):
             self.post_calls.append({"url": url, "json": json, "headers": headers})
+            if url.endswith("/api/v1/search/plan"):
+                return FakeUpstreamResponse(
+                    {
+                        "plan_version": "search-plan-v1",
+                        "provider_calls_executed": 0,
+                        "unexpanded_category_languages": [],
+                        "queries": [
+                            {
+                                "query_id": "q001",
+                                "query": query,
+                                "language": "fr",
+                                "family": "original",
+                                "category": None,
+                                "rationale": "Original request.",
+                                "criteria_refs": ["intent"],
+                            },
+                            {
+                                "query_id": "q002",
+                                "query": "bourse intelligence artificielle",
+                                "language": "fr",
+                                "family": "category_expansion",
+                                "category": "scholarship",
+                                "rationale": "French scholarship expansion.",
+                                "criteria_refs": ["categories.scholarship"],
+                            },
+                        ],
+                    }
+                )
             payload = web_search.json().copy()
             payload["query"] = json["query"]
             return FakeUpstreamResponse(payload)
@@ -1010,6 +1226,25 @@ async def test_rate_limited_web_search_does_not_claim_web_as_a_result_source(
 
         async def post(self, url: str, *, json: dict, headers: dict):
             self.post_calls.append({"url": url, "json": json, "headers": headers})
+            if url.endswith("/api/v1/search/plan"):
+                return FakeUpstreamResponse(
+                    {
+                        "plan_version": "search-plan-v1",
+                        "provider_calls_executed": 0,
+                        "unexpanded_category_languages": [],
+                        "queries": [
+                            {
+                                "query_id": "q001",
+                                "query": "Trouve un fellowship en intelligence artificielle",
+                                "language": "fr",
+                                "family": "original",
+                                "category": None,
+                                "rationale": "Original request.",
+                                "criteria_refs": ["intent"],
+                            }
+                        ],
+                    }
+                )
             return RateLimitedResponse({"detail": "rate limit reached"})
 
     monkeypatch.setattr(agent_service.httpx, "AsyncClient", SearchClient)
@@ -1092,9 +1327,9 @@ def test_expired_application_deadlines_are_excluded_from_active_results() -> Non
     expired = _item(title="Expired AI scholarship")
     expired["metadata"]["close_date"] = "12/27/2026"
     still_open = _item(title="Open AI fellowship")
-    still_open["metadata"]["close_date"] = "12/29/2026"
+    still_open["metadata"]["close_date"] = "12/29/2099"
     upcoming = _item(title="Upcoming AI fellowship")
-    upcoming["metadata"]["open_date"] = "12/29/2026"
+    upcoming["metadata"]["open_date"] = "12/29/2099"
     deadline_unknown = _item(title="Undated AI grant")
 
     assert agent_service._application_status(expired) == "CLOSED"
