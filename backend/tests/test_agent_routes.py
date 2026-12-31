@@ -134,9 +134,15 @@ def test_agent_returns_transient_web_leads_without_persisting_them(monkeypatch) 
         },
         {
             "source_item_id": "web-search:source-1:tavily-search-v1:abc123",
-            "title": "Transient Web discovery lead",
+            "title": "Clôturé · Transient Web discovery lead",
             "publication_url": "https://example.org/transient",
             "search_excerpt": "TRANSIENT_PROVIDER_TEXT_MUST_NOT_BE_STORED",
+            "application_status": "CLOSED",
+            "application_status_label": "Candidatures clôturées selon les informations de la source",
+            "discovery_family": "international_organizations_humanitarian",
+            "match_level": "POTENTIAL",
+            "warnings": ["Piste découverte par recherche Web, pas encore vérifiée."],
+            "attribution": "Lien découvert via Tavily Search.",
         },
     ]
     execution["result_summary"] = {"catalog_count": 1, "web_search_count": 1}
@@ -154,7 +160,19 @@ def test_agent_returns_transient_web_leads_without_persisting_them(monkeypatch) 
         assert response.status_code == 200
         body = response.json()
         assert len(body["results"]) == 2
-        assert body["results"][1]["title"] == "Transient Web discovery lead"
+        assert body["results"][1]["title"] == "Clôturé · Transient Web discovery lead"
+        assert body["results"][1]["application_status"] == "CLOSED"
+        assert (
+            body["results"][1]["application_status_label"]
+            == "Candidatures clôturées selon les informations de la source"
+        )
+        assert (
+            body["results"][1]["discovery_family"]
+            == "international_organizations_humanitarian"
+        )
+        assert body["results"][1]["match_level"] == "POTENTIAL"
+        assert body["results"][1]["warnings"]
+        assert body["results"][1]["attribution"] == "Lien découvert via Tavily Search."
 
         detail = client.get(f"/agent/conversations/{body['conversation_id']}")
         assert detail.status_code == 200
@@ -167,3 +185,5 @@ def test_agent_returns_transient_web_leads_without_persisting_them(monkeypatch) 
     assert stored_execution["result_summary"]["transient_results_not_retained"] == 1
     assert "TRANSIENT_PROVIDER_TEXT_MUST_NOT_BE_STORED" not in repr(stored_execution)
     assert "Transient Web discovery lead" not in repr(stored_execution)
+    assert "CLOSED" not in repr(stored_execution)
+    assert "international_organizations_humanitarian" not in repr(stored_execution)

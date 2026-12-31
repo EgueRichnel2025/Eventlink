@@ -23,6 +23,7 @@ CATALOG_PAGE_SIZE = 50
 MAX_CATALOG_PAGES = 20
 MAX_RESULTS = 10
 MAX_CONTEXTUAL_CANDIDATES = 3
+MAX_OFFICIAL_PAGE_INSPECTIONS = 3
 RULES_VERSION = "akin-rules-v3"
 
 STOP_WORDS = {
@@ -415,6 +416,9 @@ def plan_instruction(message: str) -> dict[str, Any]:
         for category, terms in CATEGORY_TERMS.items()
         if category_tokens.intersection(terms)
     ]
+    if re.search(r"\b(?:ecole d.?ete|summer school|ecole estivale)\b", normalized):
+        if "TRAINING" not in categories:
+            categories.append("TRAINING")
     # Research in "research internship" is a descriptor, not a research grant.
     # Require an explicit funding noun linked to research.
     if re.search(
@@ -428,6 +432,13 @@ def plan_instruction(message: str) -> dict[str, Any]:
     student_preference = bool(tokens.intersection(STUDENT_TERMS))
     compare = bool(tokens.intersection(COMPARE_TERMS))
     funding_preference = bool(tokens.intersection(FUNDING_TERMS))
+    free_training_preference = bool(
+        "TRAINING" in categories
+        and (
+            tokens.intersection({"free", "gratuit", "gratuite", "gratuits", "gratuites", "gratuitement"})
+            or re.search(r"\b(?:sans frais|free of charge|at no cost|no cost)\b", normalized)
+        )
+    )
 
     normalized_words = re.findall(r"[a-z0-9]+", normalized)
     normalized_phrase_text = f" {' '.join(normalized_words)} "
@@ -546,6 +557,7 @@ def plan_instruction(message: str) -> dict[str, Any]:
         "compare": compare,
         "funding_request": funding_preference,
         "funding_preference": funding_preference,
+        "free_training_preference": free_training_preference,
         "require_explicit_full_funding": require_explicit_full_funding,
         "require_individual_applicant": require_individual_applicant,
         "require_benin_specific_eligibility": require_benin_specific_eligibility,
@@ -586,11 +598,27 @@ def _parse_source_date(value: Any) -> date | None:
         return datetime.fromisoformat(candidate.replace("Z", "+00:00")).date()
     except ValueError:
         pass
+    # Grants.gov and several US catalogues publish MM/DD/YYYY. Preserve that
+    # interpretation for ambiguous values, but accept day-first formats when
+    # the first component cannot be a month (for example 31/12/2027).
     for date_format in ("%m/%d/%Y", "%m/%d/%y"):
         try:
             return datetime.strptime(candidate, date_format).date()
         except ValueError:
             continue
+    for date_format in (
+        "%d/%m/%Y", "%d/%m/%y",
+        "%d-%m-%Y", "%d-%m-%y",
+        "%d.%m.%Y", "%d.%m.%y",
+    ):
+        try:
+            parsed = datetime.strptime(candidate, date_format).date()
+        except ValueError:
+            continue
+        # Do not reinterpret an ambiguous numeric date such as 05/07/2027:
+        # the US source convention above has priority for those values.
+        if int(candidate.split(date_format[2])[0]) > 12:
+            return parsed
 
     month_names = {
         "january": 1, "jan": 1, "janvier": 1,
@@ -607,6 +635,7 @@ def _parse_source_date(value: Any) -> date | None:
         "december": 12, "dec": 12, "decembre": 12,
     }
     normalized = _normalise(candidate).casefold()
+    normalized = re.sub(r"\b1er(?=\s)", "1", normalized)
     patterns = (
         r"\b(?P<day>\d{1,2})\s+(?P<month>[a-z]+)\.?\s+(?P<year>\d{4})\b",
         r"\b(?P<month>[a-z]+)\s+(?P<day>\d{1,2}),?\s+(?P<year>\d{4})\b",
@@ -668,6 +697,23 @@ def _application_deadline(metadata: dict[str, Any]) -> Any:
         if value is not None and str(value).strip():
             return value
     return None
+
+
+def _program_schedule(metadata: dict[str, Any]) -> dict[str, Any]:
+    """Read programme/cohort dates separately; never use them as application deadlines."""
+    aliases = {
+        "program_start_date": ("program_start_date", "programStartDate", "programme_start_date", "programmeStartDate", "cohort_start_date", "cohortStartDate"),
+        "program_end_date": ("program_end_date", "programEndDate", "programme_end_date", "programmeEndDate", "cohort_end_date", "cohortEndDate"),
+        "cohort_label": ("cohort_label", "cohortLabel", "cohort_name", "cohortName", "cohort", "intake"),
+    }
+    result: dict[str, Any] = {}
+    for output_key, keys in aliases.items():
+        value = next((metadata.get(key) for key in keys if metadata.get(key) is not None and str(metadata.get(key)).strip()), None)
+        if value is not None:
+            result[output_key] = (
+                _display_source_date(value) if output_key != "cohort_label" else str(value).strip()
+            )
+    return result
 
 
 def _has_explicit_continuous_applications(metadata: dict[str, Any]) -> bool:
@@ -769,7 +815,11 @@ def _application_status_label(status: str) -> str:
         return "Candidatures pas encore ouvertes selon les dates de la source"
     return {
         "CLOSED": "Candidatures clôturées selon les informations de la source",
-        "OPEN_UNTIL_DATE": "Date limite communiquée par la source",
+        # A future deadline without a known opening date does not prove that
+        # applications are already being accepted.
+        "OPEN_UNTIL_DATE": (
+            "Date limite non dépassée communiquée ; ouverture actuelle à confirmer"
+        ),
         "CONTINUOUS_APPLICATIONS": "Candidatures continues confirmées par la source",
         "DEADLINE_NOT_SPECIFIED": "Date limite non précisée par la source",
     }.get(status, "Statut des candidatures à vérifier")
@@ -906,6 +956,15 @@ def _benin_eligibility_status(metadata: dict[str, Any]) -> str:
     if not text:
         return "NOT_STATED"
 
+    french_country_list = bool(
+        re.search(
+            r"\bpays\s+(?:eligibles|admissibles)\s*[:\-–][^\n]{0,180}\bbenin\b",
+            text,
+        )
+    )
+    if french_country_list:
+        return "EXPLICITLY_CONFIRMED"
+
     negative = bool(
         re.search(
             r"(?:\b(?:except|excluding)\s+(?:applicants?|candidates?|citizens?|nationals?)"
@@ -945,13 +1004,17 @@ def _benin_eligibility_status(metadata: dict[str, Any]) -> str:
 
     explicit_country_list = bool(
         re.search(
-            r"\b(?:scholarships?|funding|training|programmes?|programs?|applicants?|"
-            r"doctoral training|eligible countries|participating countries)\b"
-            r".{0,220}\bcountries?\b[^.\n]{0,180}\bbenin\b",
+            r"\b(?:eligible|participating|selected|targeted)\s+countries?\s*[:\-–]"
+            r"[^.\n]{0,180}\bbenin\b",
             text,
         )
         or re.search(
             r"\bcountries?\s*,?\s*(?:including|such as)\s*[:\-]?[^.\n]{0,180}\bbenin\b",
+            text,
+        )
+        or re.search(
+            r"\b(?:scholarships?|funding|training|programmes?|programs?|applicants?|"
+            r"doctoral training)\b.{0,220}\bcountries?\b[^.\n]{0,180}\bbenin\b",
             text,
         )
     )
@@ -992,7 +1055,59 @@ def _rank_catalog(
 
     for item in items:
         metadata = _metadata(item)
-        if metadata.get("_akin_directory_resource") is True:
+        is_web_lead = metadata.get("_akin_web_search_lead") is True
+        title = str(item.get("title") or "")
+        specific_program_target = plan.get("specific_program_target")
+        if isinstance(specific_program_target, str) and specific_program_target.strip():
+            if not _web_search_title_matches_specific_program(
+                title, specific_program_target, str(item.get("publication_url") or "")
+            ):
+                continue
+        if (
+            metadata.get("_akin_directory_resource") is True
+            or metadata.get("_akin_news_article") is True
+            or (
+                is_web_lead
+                and (
+                    _web_search_title_is_directory(title)
+                    or _web_search_title_is_news_article(title)
+                )
+            )
+        ):
+            continue
+        if (
+            metadata.get("_akin_other_nationality_exclusive") is True
+            and (plan.get("benin_preference") or plan.get("require_benin_specific_eligibility"))
+        ):
+            continue
+        if plan.get("student_preference") and (
+            metadata.get("_akin_organization_targeted") is True
+            or metadata.get("_akin_professional_audience_targeted") is True
+        ):
+            continue
+        if metadata.get("_akin_web_search_lead") is True and _web_search_title_is_explicitly_off_category(
+            title, categories
+        ):
+            continue
+        if is_web_lead and _web_search_title_is_stale_cycle(title):
+            continue
+        if (
+            is_web_lead
+            and categories
+            and query_terms
+            and _score_item(item, query_terms) == 0
+        ):
+            # A search-engine relevance score alone is not enough: the retained
+            # title must visibly match at least one requested topic.
+            continue
+        if (
+            is_web_lead
+            and plan.get("free_training_preference")
+            and "TRAINING" in categories
+            and not _web_search_title_claims_free(title)
+        ):
+            # We have no page analysis for Web leads, so only keep titles that
+            # explicitly claim a free course/training; the claim remains unverified.
             continue
         if _application_status(item) == "CLOSED":
             continue
@@ -1078,6 +1193,29 @@ def _rank_catalog(
 
         score = query_score
         reasons: list[str] = []
+        if metadata.get("_akin_web_search_lead") is True and metadata.get(
+            "_akin_title_has_application_call_signal"
+        ) is True:
+            score += 8
+            reasons.append(
+                "Le titre annonce un appel ou une invitation à candidater ; "
+                "l'ouverture actuelle et les conditions restent à vérifier."
+            )
+        if is_web_lead and (
+            plan.get("benin_preference") or plan.get("require_benin_specific_eligibility")
+        ):
+            if metadata.get("_akin_other_nationality_targeted") is True:
+                score -= 8
+                reasons.append(
+                    "Le titre vise une autre nationalité ; cela ne suffit pas à établir une "
+                    "exclusion des candidats béninois, qui reste à vérifier."
+                )
+            if metadata.get("_akin_other_country_location") is True:
+                score -= 4
+                reasons.append(
+                    "Le titre situe le programme dans un autre pays ; le lieu ne détermine "
+                    "pas à lui seul les nationalités admissibles."
+                )
         if metadata.get("_akin_web_search_lead") is True:
             provider_score = metadata.get("search_provider_score")
             if isinstance(provider_score, (int, float)) and not isinstance(
@@ -1150,6 +1288,15 @@ def _rank_catalog(
                 )
         if query_score:
             reasons.append("Correspondance textuelle avec les termes de la demande.")
+        if (
+            is_web_lead
+            and plan.get("free_training_preference")
+            and metadata.get("_akin_title_claims_free") is True
+        ):
+            reasons.append(
+                "Le titre annonce une formation gratuite ; Akin n'a pas ouvert la page "
+                "et ne peut confirmer le coût réel ni les éventuels frais de certification."
+            )
         if publication_freshness == "OLD_PUBLICATION_STATUS_UNCONFIRMED":
             score -= 15
             reasons.append(
@@ -1259,29 +1406,50 @@ def _result_item(
     funding = classification.get("funding_coverage", "NOT_SPECIFIED")
     warnings: list[str] = []
     is_web_search_lead = metadata.get("_akin_web_search_lead") is True
-    source_use_mode = metadata.get("source_use_mode", "SEARCH_PROVIDER_TRANSIENT")
+    official_page_inspected = (
+        is_web_search_lead
+        and metadata.get("official_page_inspection_status") == "INSPECTED"
+    )
+    source_use_mode = (
+        "GOVERNED_OFFICIAL_PAGE_INSPECTION"
+        if official_page_inspected
+        else metadata.get("source_use_mode", "SEARCH_PROVIDER_TRANSIENT")
+    )
 
-    if is_web_search_lead:
+    if is_web_search_lead and not official_page_inspected:
         warnings.append(
-            "Piste découverte par recherche Web, pas encore vérifiée auprès de l'organisateur. "
-            "Le type de programme, les dates, l'éligibilité et le financement doivent être "
-            "confirmés sur la page officielle."
-        )
-        warnings.append(
-            "Le fournisseur Web est autorisé uniquement pour découvrir ce lien. Akin n'a pas ouvert "
-            "ni analysé la page d'origine ; ses conditions, dates et modalités restent inconnues."
+            "Piste Web non vérifiée : la page d'origine n'a pas été consultée par Akin. "
+            "Les indications ci-dessus viennent uniquement du titre et du lien ; elles ne "
+            "remplacent pas les conditions officielles du programme."
         )
 
     application_status = _application_status(item)
     publication_freshness = _publication_freshness(item)
     if _application_deadline(metadata) is None and application_status != "CONTINUOUS_APPLICATIONS":
-        warnings.append(
-            (
+        if is_web_search_lead and not official_page_inspected:
+            warnings.append(
                 "La date limite n'a pas été examinée : Akin n'a présenté que le lien de la page."
-                if is_web_search_lead
-                else "La source ne précise pas de date limite. Cette annonce est conservée comme piste, "
+            )
+        elif official_page_inspected:
+            warnings.append(
+                "La page officielle consultée ne précise pas de date limite."
+            )
+        else:
+            warnings.append(
+                "La source ne précise pas de date limite. Cette annonce est conservée comme piste, "
                 "mais son ouverture actuelle doit être vérifiée auprès de l'organisateur."
             )
+    if application_status == "UPCOMING":
+        opening_date = _display_source_date(_application_open_date(metadata))
+        warnings.append(
+            "La source indique une ouverture future des candidatures"
+            + (f" le {opening_date}." if opening_date else ".")
+            + " Ne présente pas cette opportunité comme déjà ouverte."
+        )
+    elif application_status == "OPEN_UNTIL_DATE" and _application_open_date(metadata) is None:
+        warnings.append(
+            "Une date limite non dépassée est indiquée, mais aucune date d'ouverture n'est fournie ; "
+            "la possibilité de candidater dès aujourd'hui reste à confirmer."
         )
     if application_status == "CONTINUOUS_APPLICATIONS":
         warnings.append(
@@ -1294,27 +1462,42 @@ def _result_item(
             "Le statut actuel de l'annonce doit être vérifié auprès de l'organisateur."
         )
     elif publication_freshness == "PUBLICATION_DATE_UNKNOWN":
-        warnings.append(
-            (
+        if is_web_search_lead and not official_page_inspected:
+            warnings.append(
                 "La date de publication n'a pas été examinée, car seule l'adresse de la page "
                 "a été conservée."
-                if is_web_search_lead
-                else "La date de publication ou de mise à jour n'est pas disponible ; la fraîcheur "
+            )
+        elif official_page_inspected:
+            warnings.append(
+                "La page consultée ne précise pas de date de publication ou de mise à jour."
+            )
+        else:
+            warnings.append(
+                "La date de publication ou de mise à jour n'est pas disponible ; la fraîcheur "
                 "de cette annonce reste à confirmer."
             )
-        )
 
     benin_eligibility_status = (
-        "NOT_STATED" if is_web_search_lead else _benin_eligibility_status(metadata)
+        "NOT_STATED"
+        if is_web_search_lead and not official_page_inspected
+        else _benin_eligibility_status(metadata)
     )
     benin_eligibility_confirmed = benin_eligibility_status == "EXPLICITLY_CONFIRMED"
 
+    official_page_inspected = (
+        is_web_search_lead
+        and metadata.get("official_page_inspection_status") == "INSPECTED"
+    )
     source_verification_status = (
-        "WEB_LINK_ONLY" if is_web_search_lead else "CATALOG_SOURCE_CLASSIFICATION"
+        "OFFICIAL_PAGE_INSPECTED"
+        if official_page_inspected
+        else "WEB_LINK_ONLY"
+        if is_web_search_lead
+        else "CATALOG_SOURCE_CLASSIFICATION"
     )
 
 
-    if international_status == "NOT_STATED":
+    if international_status == "NOT_STATED" and not is_web_search_lead:
         warnings.append(
             (
                 "L'éligibilité internationale n'a pas été examinée : Akin n'a présenté que le lien."
@@ -1354,7 +1537,7 @@ def _result_item(
             level_compatibility = "POTENTIALLY_COMPATIBLE"
         else:
             level_compatibility = "REQUIRES_LEVEL_CHECK"
-    if plan.get("require_individual_applicant") and not individual_candidate and not organization_only:
+    if plan.get("require_individual_applicant") and not individual_candidate and not organization_only and not is_web_search_lead:
         warnings.append(
             (
                 "La possibilité de déposer une candidature individuelle n'a pas été examinée : "
@@ -1371,7 +1554,7 @@ def _result_item(
         and benin_eligibility_status == "EXPLICITLY_RESTRICTED"
     ):
         warnings.append("La source indique explicitement une restriction concernant les candidats béninois.")
-    elif plan.get("require_benin_specific_eligibility") and not benin_eligibility_confirmed:
+    elif plan.get("require_benin_specific_eligibility") and not benin_eligibility_confirmed and not is_web_search_lead:
         warnings.append(
             (
                 "L'admissibilité des candidats béninois n'a pas été examinée, car seule l'adresse "
@@ -1382,7 +1565,7 @@ def _result_item(
             )
         )
 
-    if student_preference and not student_target_confirmed:
+    if student_preference and not student_target_confirmed and not is_web_search_lead:
         warnings.append(
             (
                 "Le public cible n'a pas été examiné, car Akin n'a présenté que le lien externe."
@@ -1400,7 +1583,7 @@ def _result_item(
 
     if funding in {"NOT_SPECIFIED", None} and plan.get(
         "funding_preference", plan.get("funding_request", False)
-    ):
+    ) and not is_web_search_lead:
         warnings.append(
             (
                 "Le financement n'a pas été examiné : Akin n'a conservé que le lien vers la page."
@@ -1461,18 +1644,31 @@ def _result_item(
         "STRONG" if has_topic_match and requested_criteria_confirmed else "POTENTIAL"
     )
 
+    program_schedule = _program_schedule(metadata)
+
     return {
         "source_item_id": item.get("source_item_id"),
         "external_id": item.get("external_id"),
         "title": item.get("title") or "Titre non renseigné par la source",
-        "agency": item.get("agency"),
+        "agency": item.get("agency") or metadata.get("official_page_organizer"),
         "publication_url": item.get("publication_url"),
         "published_at": item.get("published_at"),
         "source_updated_at": item.get("source_updated_at"),
         "open_date": _display_source_date(_application_open_date(metadata)),
         "close_date": _display_source_date(_application_deadline(metadata)),
+        "program_start_date": program_schedule.get("program_start_date"),
+        "program_end_date": program_schedule.get("program_end_date"),
+        "cohort_label": program_schedule.get("cohort_label"),
         "application_status": application_status,
-        "application_status_label": _application_status_label(application_status),
+        "application_status_label": (
+            (
+                "Date limite non examinée : Akin n'a conservé que le lien de la page"
+                if not official_page_inspected
+                else "La page officielle consultée ne précise pas de date limite."
+            )
+            if is_web_search_lead and application_status == "DEADLINE_NOT_SPECIFIED"
+            else _application_status_label(application_status)
+        ),
         "publication_freshness": publication_freshness,
         "opportunity_type": classification.get("opportunity_type"),
         "target_audience": classification.get("target_audience"),
@@ -1494,6 +1690,7 @@ def _result_item(
         "source_verification_status": source_verification_status,
         "source_use_mode": source_use_mode,
         "origin_host": metadata.get("origin_host"),
+        "title_signals": metadata.get("title_signals", []),
         "international_organization_eligibility": classification.get(
             "international_organization_eligibility", "NOT_STATED"
         ),
@@ -1507,7 +1704,9 @@ def _result_item(
         "evidence": classification.get("evidence", []),
         "applicant_types": metadata.get("applicant_types", []),
         "eligibility_text": (
-            None if is_web_search_lead else metadata.get("eligibility_text")
+            None
+            if is_web_search_lead and not official_page_inspected
+            else metadata.get("eligibility_text")
         ),
         "funding_instruments": metadata.get("funding_instruments", []),
         "funding_categories": metadata.get("funding_categories", []),
@@ -1518,7 +1717,21 @@ def _result_item(
         "match_reasons": candidate["reasons"],
         "match_level": match_level,
         "warnings": warnings,
-        "attribution": item.get("attribution"),
+        "attribution": (
+            (
+                f"Page fournisseur consultée le {metadata.get('official_page_fetched_at')}. "
+                "Les faits affichés sont accompagnés de leur citation et de leur URL source."
+            )
+            if official_page_inspected
+            else item.get("attribution")
+        ),
+        "official_page_inspection_status": metadata.get("official_page_inspection_status"),
+        "official_page_title": metadata.get("official_page_title"),
+        "official_page_description": metadata.get("official_page_description"),
+        "official_page_url": metadata.get("official_page_url"),
+        "official_page_fetched_at": metadata.get("official_page_fetched_at"),
+        "official_page_facts": metadata.get("official_page_facts", []),
+        "official_page_field_statuses": metadata.get("official_page_field_statuses", []),
         "discovery_family": metadata.get("_akin_discovery_family"),
     }
 
@@ -1609,6 +1822,23 @@ async def _fetch_catalog(
     return items, complete, pages_read, offset
 
 
+def _web_search_title_is_closed(title: str) -> bool:
+    """Detect explicit closure signals in a discovery title, without reading page content."""
+    normalized_title = _normalise(title)
+    patterns = (
+        r"\b(?:closed|cloture|clotures|cloturee|cloturees|expire|expires|expired|"
+        r"cancelled|canceled)\b",
+        r"\b(?:deadline|date limite)\b.{0,45}\b(?:passed|past|overdue|depassee|depassee|passed)\b",
+        r"\b(?:applications?|submissions?|candidatures?|inscriptions?)\b.{0,55}"
+        r"\b(?:ended|over|closed|closes?|terminees?|termine|cloturees?)\b",
+        r"\b(?:not accepting applications?|no longer accepting applications?)\b",
+        r"\b(?:applications?|candidatures?)\b.{0,35}\b(?:no longer open|ne sont plus ouvertes?)\b",
+        r"\b(?:appel|appels)\b.{0,50}\b(?:termine|terminee|cloture|cloturee)\b",
+        r"\b(?:closed|expired|cancelled|canceled)\s*(?:\||$)",
+    )
+    return any(re.search(pattern, normalized_title) for pattern in patterns)
+
+
 def _web_search_title_is_directory(title: str) -> bool:
     """Detect obvious index/round-up pages from the discovery title only."""
     normalized_title = _normalise(title)
@@ -1630,8 +1860,399 @@ def _web_search_title_is_directory(title: str) -> bool:
         r"\b(?:scholarships?|fellowships?|grants?)\b.{0,100}"
         r"\b(?:scholarships?|fellowships?|grants?|programmes?|programs?)\b.{0,100}"
         r"\b(?:open now|updated|latest|available)\b",
+        r"\b(?:training|learning|course|courses)\s+(?:resource|resources|library|libraries|catalog|catalogue)\b",
+        r"\b(?:courses?|credentials?|certifications?)\b.{0,100}\b(?:virtual events?|catalog|catalogue|library)\b",
+        r"\b(?:skillsbuild|learning platform)\b.{0,100}\b(?:courses?|credentials?|virtual events?)\b",
+        r"\b(?:library|catalog|catalogue)\b.{0,100}\b(?:training|learning|course|courses|toolkits)\b",
+        r"\b(?:explore|browse|discover)\s+(?:our\s+)?(?:courses|toolkits|learning resources)\b",
+        r"\bguide to\b.{0,100}\b(?:certifications?|courses?|bootcamps?)\b",
+        r"\b(?:what is|how to choose)\b.{0,120}\b(?:programs?|courses?|boot ?camps?)\b",
+        r"\b(?:meilleurs?|best)\b.{0,100}\b(?:cours|formations|courses|certificats|certifications)\b.{0,80}\b(?:202[4-9]|online|en ligne)\b",
+        r"\bfree\b.{0,60}\b(?:data science|artificial intelligence|deep learning|machine learning)\b.{0,60}\b(?:courses?|certificates?)\b",
+        r"\b(?:machine learning|artificial intelligence|ai)\s+courses?\s*(?:&|and|with)\s*(?:certificates?|certifications?)\b",
+        r"\b(?:free )?(?:online )?(?:courses?|certificates?)\s*(?:&|and)\s*(?:certificates?|courses?)\b.{0,50}\b(?:202[4-9]|coursera|edx|udacity)\b",
+        r"\b(?:courses?|certificates?)\b.{0,80}\b(?:query|search|catalog|catalogue|directory)\b",
+        r"\b(?:external|online|available|best)\s+(?:ai|artificial intelligence)\s+courses\b",
+        r"\b(?:ai|artificial intelligence)\s+(?:courses?|formations?)\b.{0,60}\b(?:catalog|catalogue|directory|library|explore|external)\b",
+        r"^(?:ia|ai)\s+(?:benin|benin)\b.{0,100}\b(?:formations?|courses?|opportunities|catalogue|catalog|ressources)\b",
+        r"^formations?\s+(?:auf|ific)(?:\s*\|.*)?$",
+        r"^intelligence artificielle et (?:systemes educatifs|education systems)(?:\s*\|.*)?$",
+        r"^(?:recherche|veille|research|monitoring)(?:\s*(?:&|and|et)\s*(?:recherche|veille|research|monitoring))?$",
+        r"\bbest\b.{0,80}\b(?:courses?|certifications?)\b.{0,80}\b(?:202[4-9]|online)\b",
+    )
+    if any(re.search(pattern, normalized_title) for pattern in patterns):
+        return True
+    title_tokens = _tokens(normalized_title)
+    if len(title_tokens) <= 3 and title_tokens.intersection({"auf", "ific"}) and not title_tokens.intersection(
+        {"training", "formation", "formations", "course", "courses", "bourse", "scholarship", "internship"}
+    ):
+        return True
+    return False
+
+
+def _web_search_title_is_news_article(title: str) -> bool:
+    """Detect explicit news/results articles from title evidence only."""
+    normalized_title = _normalise(title)
+    patterns = (
+        r"\b(?:primes?|laureates?|award winners?|winners announced)\b",
+        r"\b(?:wins?|won|receives?|received)\b.{0,80}\b(?:award|prize|medal|olympiad)\b",
+        r"\b(?:news|actualites|press release|communique)\b",
+        r"\b(?:announced|revealed)\b.{0,80}\b(?:winners?|recipients?|selected candidates)\b",
+        r"\b\d+\s+(?:young|jeunes|youth|participants?|people)\b.{0,100}"
+        r"\b(?:use|uses|using|utilise|utilisent|utilisant|solve|solving|resolvent)\b",
+        r"\b(?:mois de la francophonie|francophonie month)\b.{0,30}\b20[0-9]{2}\b",
+        r"\b(?:world radio day|journee mondiale de la radio)\b.{0,100}\b(?:training sessions?|formations?)\b",
+        r"\b(?:lancement officiel|official launch)\b.{0,120}\b(?:projet|project|programme|program)\b",
+        r"\b(?:projet|project)\b.{0,100}\b(?:lance|lancee|launched)\b.{0,80}\b(?:benin|africa|afrique)\b",
+        r"\b(?:actor|acteur|actrice)\b.{0,60}\b(?:key|incontournable|leading|important)\b",
+        r"^budget\s+20[0-9]{2}\b.{0,120}\b(?:milliards?|millions?|fcfa|usd|euros?)\b",
+        r"\b(?:partners? with|partnered with|signs? (?:a )?(?:training )?(?:deal|agreement|memorandum|mou)|memorandum of understanding)\b",
+        r"\b(?:signe|signent|signature)\b.{0,80}\b(?:accord|accords|memorandum|partenariat|convention)\b",
+        r"\b(?:partnership|partenariat)\b.{0,100}\b(?:expand|develop|launch|renforcer|developper|etendre)\b",
     )
     return any(re.search(pattern, normalized_title) for pattern in patterns)
+
+
+def _web_search_title_targets_other_nationality(title: str) -> bool:
+    """Detect titles explicitly targeting another nationality, without inferring eligibility."""
+    normalized_title = _normalise(title)
+    non_beninese_demonyms = (
+        "ghanaian", "nigerian", "kenyan", "ivorian", "senegalese", "togolese",
+        "cameroonian", "rwandan", "ugandan", "tanzanian", "zambian", "zimbabwean",
+        "south african", "ethiopian", "egyptian", "moroccan", "algerian", "tunisian",
+        "gambian", "sierra leonean", "liberian", "malawian", "mozambican", "angolan",
+    )
+    target_terms = r"(?:students?|graduates?|applicants?|citizens?|nationals?|young people)"
+    if any(
+        re.search(rf"\b{re.escape(demonym)}\b\s+{target_terms}", normalized_title)
+        for demonym in non_beninese_demonyms
+    ):
+        return True
+
+    french_demonyms = (
+        "ghaneen", "ghaneenne", "gabonais", "gabonaise", "nigerian", "nigeriane",
+        "kenyan", "kenyane", "ivoirien", "ivoirienne", "senegalais", "senegalaise",
+        "togolais", "togolaise", "camerounais", "camerounaise", "rwandais", "rwandaise",
+        "ougandais", "ougandaise", "tanzanien", "tanzanienne", "zambien", "zambienne",
+        "zimbabweenne", "sud africaine", "ethiopienne", "egyptienne", "marocaine",
+        "algerienne", "tunisienne", "gambienne", "sierra leonaise", "liberienne",
+        "malawite", "mozambicaine", "angolaise", "tchadienne", "nigerienne",
+        "burkinabe", "malienne", "guineenne", "congolaise",
+    )
+    french_target = r"(?:jeunesse|jeunes?|etudiants?|diplomes?|candidats?|beneficiaires?)"
+    return any(
+        re.search(rf"\b{french_target}\s+{re.escape(demonym)}s?\b", normalized_title)
+        or re.search(rf"\b{re.escape(demonym)}s?\s+{french_target}\b", normalized_title)
+        for demonym in french_demonyms
+    )
+
+
+def _web_search_title_exclusively_targets_other_nationality(title: str) -> bool:
+    """Return true only when the title explicitly limits candidates to another nationality."""
+    normalized_title = _normalise(title)
+    if not _web_search_title_targets_other_nationality(title):
+        return False
+    exclusivity_patterns = (
+        r"\b(?:only|exclusively|solely|restricted to|reserved for|limited to|available only to)\b.{0,70}"
+        r"\b(?:ghanaian|nigerian|kenyan|ivorian|senegalese|togolese|cameroonian|rwandan|"
+        r"ugandan|tanzanian|zambian|zimbabwean|south african|ethiopian|egyptian|moroccan|"
+        r"algerian|tunisian|gambian|sierra leonean|liberian|malawian|mozambican|angolan|"
+        r"gabonaise|nigeriane|kenyane|ivoirienne|senegalaise|togolaise|camerounaise|"
+        r"rwandaise|ougandaise|tanzanienne|zambienne|zimbabweenne|sud africaine|"
+        r"ethiopienne|egyptienne|marocaine|algerienne|tunisienne|gambienne|sierra leonaise|"
+        r"liberienne|malawite|mozambicaine|angolaise|tchadienne|nigerienne|burkinabe|"
+        r"malienne|guineenne|congolaise)\b",
+        r"\b(?:ghanaian|nigerian|kenyan|ivorian|senegalese|togolese|cameroonian|rwandan|"
+        r"ugandan|tanzanian|zambian|zimbabwean|south african|ethiopian|egyptian|moroccan|"
+        r"algerian|tunisian|gambian|sierra leonean|liberian|malawian|mozambican|angolan|"
+        r"gabonaise|nigeriane|kenyane|ivoirienne|senegalaise|togolaise|camerounaise|"
+        r"rwandaise|ougandaise|tanzanienne|zambienne|zimbabweenne|sud africaine|"
+        r"ethiopienne|egyptienne|marocaine|algerienne|tunisienne|gambienne|sierra leonaise|"
+        r"liberienne|malawite|mozambicaine|angolaise|tchadienne|nigerienne|burkinabe|"
+        r"malienne|guineenne|congolaise)\b.{0,35}\b(?:only|exclusively|uniquement|exclusivement)\b",
+        r"\b(?:uniquement|exclusivement|reserve(?:e|s|es)? aux?|limite(?:e|s|es)? aux?)\b.{0,70}"
+        r"\b(?:etudiants?|candidats?|diplomes?|ressortissants?|citoyens?)\b.{0,50}"
+        r"\b(?:ghan[eé]en(?:ne)?s?|nigerian(?:e)?s?|kenyan(?:e)?s?|ivoirien(?:ne)?s?|"
+        r"senegalais(?:e)?s?|togolais(?:e)?s?|camerounais(?:e)?s?|gabonais(?:e)?s?|"
+        r"rwandais(?:e)?s?|maliens?|nigeriens?)\b",
+        r"\breserve(?:e|s|es)?\b.{0,45}\b(?:uniquement|exclusivement|seuls?|seules?)\b.{0,70}"
+        r"\b(?:etudiants?|candidats?|diplomes?|ressortissants?|citoyens?)\b.{0,50}"
+        r"\b(?:ghan[eé]en(?:ne)?s?|nigerian(?:e)?s?|kenyan(?:e)?s?|ivoirien(?:ne)?s?|"
+        r"senegalais(?:e)?s?|togolais(?:e)?s?|camerounais(?:e)?s?|gabonais(?:e)?s?|"
+        r"rwandais(?:e)?s?|maliens?|nigeriens?)\b",
+    )
+    return any(re.search(pattern, normalized_title) for pattern in exclusivity_patterns)
+
+
+def _web_search_title_targets_other_country_location(title: str) -> bool:
+    """Detect a programme explicitly located in another country, not a general regional scope."""
+    normalized_title = _normalise(title)
+    other_countries = (
+        "nigeria", "ghana", "gabon", "kenya", "cote d ivoire", "ivory coast",
+        "senegal", "togo", "cameroon", "rwanda", "uganda", "tanzania", "zambia",
+        "zimbabwe", "south africa", "ethiopia", "egypt", "morocco", "algeria",
+        "tunisia", "gambia", "sierra leone", "liberia", "malawi", "mozambique",
+        "angola", "chad", "niger", "burkina faso", "mali", "guinea", "congo",
+    )
+    return any(
+        re.search(
+            rf"\b(?:in|within|based in|located in|hosted in|held in|taking place in|"
+            rf"across)\s+{re.escape(country)}\b",
+            normalized_title,
+        )
+        for country in other_countries
+    )
+
+
+def _web_search_title_is_stale_cycle(title: str, *, current_year: int | None = None) -> bool:
+    """Detect explicitly dated, completed application cycles from a Web title.
+
+    This is intentionally narrow: a past standalone year is not enough to mark
+    a page closed, but a completed year range attached to a call/application is.
+    """
+    normalized_title = _normalise(title)
+    year = current_year or datetime.now(UTC).year
+    cycle_markers = (
+        r"\b(?:appel|call|apply|applications?|candidatures?|projet|project)\b",
+    )
+    match = re.search(r"\b(20\d{2})\s*[-/–—]\s*(20\d{2})\b", normalized_title)
+    if match is None or not any(re.search(marker, normalized_title) for marker in cycle_markers):
+        return False
+    start_year, end_year = (int(value) for value in match.groups())
+    return start_year <= end_year < year
+
+
+def _web_search_title_has_application_call_signal(title: str) -> bool:
+    """Detect an explicit invitation to apply in the discovery title only."""
+    normalized_title = _normalise(title)
+    patterns = (
+        r"\b(?:call for applications?|call for proposals?|open call)\b",
+        r"\b(?:apply now|apply today|apply by|apply before|submit (?:your )?application)\b",
+        r"\bapplications? (?:are )?open\b",
+        r"\bapplication deadline\b",
+        r"\b(?:appel(?:s)? a candidatures?|appel(?:s)? a projets)\b",
+        r"\b(?:candidatures? ouvertes?|deposez vos candidatures?|postulez|candidatez)\b",
+        r"\bdate limite de candidature\b",
+    )
+    return any(re.search(pattern, normalized_title) for pattern in patterns)
+
+
+def _web_search_title_claims_free(title: str) -> bool:
+    """Return true only when the discovery title itself claims no-cost training."""
+    normalized_title = _normalise(title)
+    return bool(
+        re.search(
+            r"\b(?:free|gratuit(?:e|es|s)?|gratuitement|sans frais|free of charge|at no cost|no cost)\b",
+            normalized_title,
+        )
+    )
+
+
+def _web_search_title_signals(title: str, publication_url: str | None = None) -> list[str]:
+    """Describe only explicit clues visible in a discovery title; never imply page verification."""
+    normalized_title = _normalise(title)
+    signals: list[str] = []
+    for identifier in _named_program_keywords(title):
+        signals.append(f"Sigle ou identifiant visible dans le titre : {identifier}.")
+    if _web_search_title_has_application_call_signal(title):
+        signals.append(
+            "Le titre annonce un appel ou une invitation à candidater ; "
+            "l'ouverture actuelle et les conditions restent à vérifier."
+        )
+
+    topics = (
+        (r"\b(?:intelligence artificielle|artificial intelligence|\bai\b)\b", "Thème mentionné : intelligence artificielle."),
+        (r"\b(?:machine learning|apprentissage automatique)\b", "Thème mentionné : machine learning (apprentissage automatique)."),
+        (r"\b(?:deep learning|apprentissage profond)\b", "Thème mentionné : deep learning (apprentissage profond)."),
+        (r"\b(?:data science|science des donnees)\b", "Thème mentionné : data science (science des données)."),
+        (r"\b(?:robotics|robotique)\b", "Thème mentionné : robotique."),
+    )
+    for pattern, label in topics:
+        if re.search(pattern, normalized_title):
+            signals.append(label)
+
+    formats = (
+        (r"\b(?:ecole d.?ete|summer school)\b", "Format annoncé : école d’été."),
+        (r"\bboot ?camp\b", "Format annoncé : bootcamp."),
+        (r"\b(?:certificate|certification|certificat|certificats)\b", "Le titre mentionne un certificat ou une certification."),
+        (r"\b(?:online course|cours en ligne|free online course)\b", "Format annoncé : cours en ligne."),
+        (r"\b(?:training|formation|formations)\b", "Format annoncé : formation."),
+        (r"\b(?:course|courses|cours)\b", "Le titre présente le programme comme un cours."),
+    )
+    for pattern, label in formats:
+        if re.search(pattern, normalized_title) and label not in signals:
+            signals.append(label)
+
+    if _web_search_title_targets_professional_audience(title) or (
+        publication_url and _web_search_url_targets_professional_audience(publication_url)
+    ):
+        signals.append(
+            "Le titre ou l'adresse semble cibler un public professionnel ; "
+            "l'accès aux étudiants reste à confirmer."
+        )
+
+    if _web_search_title_targets_other_nationality(title):
+        qualifier = "une restriction de nationalité est explicite" if _web_search_title_exclusively_targets_other_nationality(title) else "une exclusion des candidats béninois n'est pas établie"
+        signals.append(
+            "Le titre vise une autre nationalité ; " + qualifier + "."
+        )
+    if _web_search_title_targets_other_country_location(title):
+        signals.append(
+            "Le titre situe le programme dans un autre pays ; le lieu ne détermine pas "
+            "à lui seul les nationalités admissibles."
+        )
+    if re.search(r"\b(?:benin|beninese|beninois|beninoise)\b", normalized_title):
+        signals.append("Le Bénin est cité dans le titre ; cela ne confirme pas à lui seul l’admissibilité des candidats béninois.")
+    elif re.search(r"\b(?:for africa|african students|african applicants|afrique|africains?)\b", normalized_title):
+        signals.append("L’Afrique ou un public africain est mentionné dans le titre ; les pays réellement admissibles restent à vérifier.")
+
+    if re.search(r"\b(?:free|gratuit(?:e|es|s)?|gratuitement|sans frais|free of charge|at no cost|no cost)\b", normalized_title):
+        signals.append("Gratuité annoncée dans le titre ; frais annexes et frais de certification non vérifiés.")
+
+    year_match = re.search(r"\b20\d{2}(?:\s*[-/]\s*20\d{2})?\b", normalized_title)
+    if year_match:
+        signals.append(f"Année ou cycle mentionné dans le titre : {year_match.group(0)} ; ouverture actuelle non confirmée.")
+
+    if re.search(r"\b(?:students?|etudiants?|youth|jeunes)\b", normalized_title):
+        signals.append("Le titre mentionne des étudiants ou des jeunes ; les critères d’âge et de candidature ne sont pas connus.")
+
+    if publication_url:
+        try:
+            host = (urlsplit(publication_url).hostname or "").lower().removeprefix("www.")
+        except ValueError:
+            host = ""
+        social_hosts = ("facebook.com", "m.facebook.com", "instagram.com", "linkedin.com", "x.com", "twitter.com")
+        if any(host == social or host.endswith(f".{social}") for social in social_hosts):
+            signals.append("Publication issue d’un réseau social : il faut retrouver l’organisateur et son annonce officielle.")
+
+    if not signals:
+        signals.append("Le titre seul ne fournit pas assez de détails fiables sur le contenu ou les conditions du programme.")
+    return signals[:7]
+
+
+def _web_search_title_has_individual_audience_signal(title: str) -> bool:
+    """Recognize explicit individual/youth audiences that override exclusive targeting hints."""
+    normalized_title = _normalise(title)
+    return bool(
+        re.search(
+            r"\b(?:students?|undergraduates?|graduates?|learners?|researchers?|youth|"
+            r"young people|young founders?|young entrepreneurs?|young leaders?|"
+            r"young innovators?|young professionals?|young researchers?|young applicants?|"
+            r"young candidates?|jeunes?|etudiants?|diplomes?|individual applicants?|"
+            r"individual candidates?|candidats individuels?|candidates? applying individually)\b",
+            normalized_title,
+        )
+    )
+
+
+def _web_search_title_targets_organization_audience(title: str) -> bool:
+    """Detect organization-directed titles, not individual professional job roles."""
+    normalized_title = _normalise(title)
+    if _web_search_title_has_individual_audience_signal(title):
+        return False
+    patterns = (
+        r"\bfor\s+(?:the\s+)?(?:ngos?|nonprofits?|non-profit organizations?|"
+        r"civil society organizations?|humanitarian organizations?)\b",
+        r"\b(?:ngo|nonprofit|non-profit)\s+(?:staff|leaders|workers|teams)\b",
+        r"\b(?:organizations?|institutions?|universities|governments?|public authorities)\s+only\b",
+        r"\b(?:for|to)\s+(?:the\s+)?(?:institutions?|ministries?|governments?|public authorities|universities)\b",
+        r"\b(?:media|press)\s+(?:organizations?|outlets?|companies)\b",
+        r"\b(?:osc|civil society organizations?)\b.{0,60}\b(?:medias?|media)\b",
+        r"\b(?:medias?|media)\b.{0,60}\b(?:osc|nonprofits?|non-profit|civil society organizations?)\b",
+        r"\b(?:outiller|renforcer les capacites|accompagner|former)\s+(?:les?\s+)?(?:institutions?|ministeres?|governments?|public authorities)\b",
+        r"\b(?:seminaires?|colloques?|conferences?)\b.{0,100}\b(?:institutions?|ministeres?|governments?|public authorities|policy makers?|policymakers?)\b",
+    )
+    return any(re.search(pattern, normalized_title) for pattern in patterns)
+
+
+def _web_search_title_targets_professional_audience(title: str) -> bool:
+    """Detect professional-role audiences without conflating them with organizations."""
+    normalized_title = _normalise(title)
+    if _web_search_title_has_individual_audience_signal(title):
+        return False
+    patterns = (
+        r"\b(?:for|to|aimed at|designed for|destine aux?|pour les?)\s+(?:the\s+)?"
+        r"(?:policy[- ]makers?|policymakers?|educators?|teachers?|judges?|magistrates?|"
+        r"lawyers?|government officials|public servants|founders?|entrepreneurs?|"
+        r"startup founders?|business owners?|executives?|professionals?|"
+        r"health professionals?|clinicians?|journalists?)\b",
+        r"\b(?:preparing|training|capacity building for)\s+(?:policy[- ]makers?|"
+        r"policymakers?|educators?|teachers?|judges?|magistrates?|lawyers?|"
+        r"government officials|public servants)\b",
+        r"\b(?:founders?|entrepreneurs?|startup founders?|business owners?|executives?)\b",
+        r"\b(?:professional development|working professionals|practicing professionals|"
+        r"career professionals)\b",
+    )
+    return any(re.search(pattern, normalized_title) for pattern in patterns)
+
+
+def _web_search_titles_are_near_duplicates(first: str, second: str) -> bool:
+    """Collapse aggregator copies of the same programme without merging generic topic matches."""
+    boilerplate = {
+        "the", "a", "an", "of", "for", "to", "in", "on", "and", "with",
+        "free", "online", "apply", "applications", "open", "programme", "program",
+        "artificial", "intelligence", "ai", "scholarship", "scholarships",
+        "fellowship", "fellowships", "internship", "internships", "training",
+        "course", "courses", "certificate", "certificates", "opportunity", "opportunities",
+        "web", "lead", "2024", "2025", "2026", "2027", "2028", "2029",
+    }
+    first_tokens = _tokens(_normalise(first)) - boilerplate
+    second_tokens = _tokens(_normalise(second)) - boilerplate
+    if min(len(first_tokens), len(second_tokens)) < 4:
+        return False
+    shared = len(first_tokens.intersection(second_tokens))
+    return shared >= 4 and shared / min(len(first_tokens), len(second_tokens)) >= 0.8
+
+
+def _web_search_url_is_announcement(url: str) -> bool:
+    """Detect explicit launch/news slugs without fetching the destination page."""
+    path = _normalise(urlsplit(url).path)
+    return any(
+        marker in path
+        for marker in ("lancement officiel", "lancement-officiel", "press release", "press-release", "communique", "actualites", "actualites/", "/news/")
+    )
+
+
+def _web_search_url_targets_professional_audience(url: str) -> bool:
+    """Use a URL slug as a narrow audience hint for explicitly professional course pages."""
+    path = _normalise(urlsplit(url).path)
+    return any(
+        re.search(rf"\b{term}\b", path)
+        for term in (
+            "judge", "judges", "magistrate", "magistrates", "lawyer", "lawyers",
+            "jurist", "jurists", "institution", "institutions", "ministere",
+            "government", "public-authority", "public-authorities", "policy-makers",
+        )
+    )
+
+
+def _web_search_title_is_explicitly_off_category(
+    title: str,
+    categories: set[str],
+) -> bool:
+    """Reject unmistakable opportunity-type mismatches using title evidence only."""
+    normalized_title = _normalise(title)
+    if "TRAINING" in categories and not categories.intersection(
+        {"INTERNSHIP", "HACKATHON"}
+    ):
+        non_training_signals = (
+            r"\b(?:recruit(?:e|es|ing)?|hiring|job opening|vacanc(?:y|ies)|stagiaires?|internships?)\b",
+            r"\b(?:seminaires?|seminars?|colloques?|conferences?)\b",
+            r"\b(?:bachelor|bachelors|masters?|degrees?|undergraduate degree|diploma)\b",
+            r"\b(?:hackathons?|olympiads?|olympiades|competitions?|concours)\b",
+            r"\b(?:volunteer(?:ing)?|volontariat|benevolat)\b",
+        )
+        training_signals = (
+            r"\b(?:training|trainings|formation|formations|course|courses|cours|bootcamp|summer school|school|certificate|certification|mooc|learning)\b",
+        )
+        has_non_training_signal = any(
+            re.search(pattern, normalized_title) for pattern in non_training_signals
+        )
+        has_training_signal = any(
+            re.search(pattern, normalized_title) for pattern in training_signals
+        )
+        return has_non_training_signal and not has_training_signal
+    return False
 
 
 def _web_search_result_item(
@@ -1677,13 +2298,67 @@ def _web_search_result_item(
         if is_x_provider
         else title.strip()[:1000]
     )
-    # Directory recognition uses only the discovery title, never page content.
+    # Resource-type checks use only the discovery title, never page content.
     directory_resource = (
         False if is_x_provider else _web_search_title_is_directory(title.strip())
     )
+    news_article = (
+        False
+        if is_x_provider
+        else (
+            _web_search_title_is_news_article(title.strip())
+            or _web_search_url_is_announcement(normalized_url)
+        )
+    )
+    other_nationality_targeted = (
+        False if is_x_provider else _web_search_title_targets_other_nationality(title.strip())
+    )
+    other_nationality_exclusive = (
+        False
+        if is_x_provider
+        else _web_search_title_exclusively_targets_other_nationality(title.strip())
+    )
+    other_country_location = (
+        False if is_x_provider else _web_search_title_targets_other_country_location(title.strip())
+    )
+    organization_targeted = (
+        False
+        if is_x_provider
+        else _web_search_title_targets_organization_audience(title.strip())
+    )
+    professional_audience_targeted = (
+        False
+        if is_x_provider
+        else (
+            _web_search_title_targets_professional_audience(title.strip())
+            or _web_search_url_targets_professional_audience(normalized_url)
+        )
+    )
+    stale_cycle = False if is_x_provider else _web_search_title_is_stale_cycle(title.strip())
     metadata = {
         "_akin_web_search_lead": True,
         "_akin_directory_resource": directory_resource,
+        "_akin_news_article": news_article,
+        "_akin_other_nationality_targeted": other_nationality_targeted,
+        "_akin_other_nationality_exclusive": other_nationality_exclusive,
+        "_akin_other_country_location": other_country_location,
+        "_akin_organization_targeted": organization_targeted,
+        "_akin_professional_audience_targeted": professional_audience_targeted,
+        "_akin_stale_cycle": stale_cycle,
+        "_akin_title_claims_free": (
+            False if is_x_provider else _web_search_title_claims_free(title.strip())
+        ),
+        "_akin_title_has_application_call_signal": (
+            False
+            if is_x_provider
+            else _web_search_title_has_application_call_signal(title.strip())
+        ),
+        "title_signals": (
+            [] if is_x_provider else _web_search_title_signals(title.strip(), normalized_url)
+        ),
+        "application_status": (
+            "closed" if _web_search_title_is_closed(title.strip()) else None
+        ),
         "search_provider": provider_id,
         "origin_host": origin_host,
         "source_use_mode": source_use_mode,
@@ -1755,12 +2430,16 @@ async def _fetch_web_search_leads(
         logger.warning("Akin Web search source ID is not a valid UUID")
         return [], "La source de recherche Web est mal configurée.", True
 
+    submitted_query = query.strip()[:500].rstrip()
+    if not submitted_query:
+        return [], None, False
+
     try:
         response = await client.post(
             f"{settings.OPPORTUNITY_AGENT_BASE_URL}/api/v1/search/web",
             json={
                 "source_id": source_id,
-                "query": query[:500],
+                "query": submitted_query,
                 "max_results": 10,
                 "topic": "general",
             },
@@ -1796,7 +2475,7 @@ async def _fetch_web_search_leads(
             True,
         )
 
-    if payload.get("source_id") != source_id or payload.get("query") != query:
+    if payload.get("source_id") != source_id or payload.get("query") != submitted_query:
         return [], "La provenance de la réponse de recherche Web est incohérente.", True
 
     provider_id = payload.get("provider_id")
@@ -1924,6 +2603,113 @@ def _search_primary_language(message: str, plan: dict[str, Any]) -> str:
     return "en" if english_score > french_score else "fr"
 
 
+def _compact_search_intent(query: str, *, limit: int = 360) -> str:
+    """Keep the primary user request for the planner, not long explanatory instructions."""
+    normalized = re.sub(r"\s+", " ", query).strip()
+    if not normalized:
+        return ""
+    first_line = normalized.splitlines()[0].strip()
+    # The first sentence normally contains the named programme/topic. Preserve it exactly.
+    sentence = re.split(r"(?<=[.!?])\s+", first_line, maxsplit=1)[0].strip()
+    candidate = sentence or first_line
+    if len(candidate) <= limit:
+        return candidate
+    shortened = candidate[:limit].rsplit(" ", 1)[0].rstrip(" ,;:")
+    return shortened or candidate[:limit]
+
+
+_PLANNER_TOPIC_NOISE = frozenset(
+    {
+        "2024", "2025", "2026", "2027", "2028", "2029",
+        "admission", "admissions", "contenu", "connaitre", "organisateur",
+        "organisateurs", "public", "conditions", "condition", "dates", "date",
+        "duree", "lieu", "lieux", "frais", "inscription", "candidature",
+        "candidatures", "postuler", "officiel", "officielle", "source",
+        "information", "informations", "preciser", "clairement", "confirmer",
+        "confirmee", "confirmees", "verifier", "verifie", "verifiee",
+        "unknown", "details", "detail", "programme", "programmes",
+    }
+)
+
+
+def _named_program_keywords(query: str) -> list[str]:
+    """Retain short official acronyms and their year as exact-search keywords."""
+    acronyms = re.findall(r"\b[A-Z][A-Z0-9]{2,7}\b", query)
+    years = re.findall(r"\b20\d{2}\b", query)
+    stop_acronyms = {"IA", "AI", "MOOC", "API", "ONU", "BAD", "BID"}
+    keywords: list[str] = []
+    for acronym in acronyms:
+        if acronym in stop_acronyms:
+            continue
+        keyword = f"{acronym} {years[0]}" if years else acronym
+        if keyword not in keywords:
+            keywords.append(keyword)
+    return keywords[:3]
+
+
+def _extract_specific_program_target(query: str) -> str | None:
+    """Detect an explicitly named, year-bound programme lookup, not a broad topic search."""
+    target = _compact_search_intent(query, limit=240)
+    if not target:
+        return None
+    normalized = _normalise(target)
+    has_acronym = bool(_named_program_keywords(target))
+    has_program_shape = bool(
+        re.search(
+            r"\b(?:ecole d.?ete|summer school|ecole estivale|programme|program|"
+            r"appel a candidatures|candidature|formation)\b",
+            normalized,
+        )
+    )
+    has_named_year = bool(re.search(r"\b20\d{2}\b", normalized))
+    has_quoted_name = bool(re.search(r"[«\"'][^»\"']{4,100}[»\"']", target))
+    if has_quoted_name or (has_program_shape and has_named_year and has_acronym):
+        return target
+    return None
+
+
+def _web_search_title_matches_specific_program(
+    title: str,
+    target: str,
+    publication_url: str | None = None,
+) -> bool:
+    """Avoid substituting another AI course/news item for an explicitly named programme."""
+    normalized_title = _normalise(title)
+    acronyms = [keyword.split()[0].casefold() for keyword in _named_program_keywords(target)]
+    if acronyms:
+        if any(
+            re.search(rf"\b{re.escape(acronym)}\b", normalized_title)
+            for acronym in acronyms
+        ):
+            return True
+        if publication_url:
+            try:
+                host = (urlsplit(publication_url).hostname or "").casefold()
+            except ValueError:
+                host = ""
+            if any(re.search(rf"\b{re.escape(acronym)}\b", host) for acronym in acronyms):
+                return True
+
+        # Some official pages omit the acronym in the HTML title but retain the
+        # full programme name. Require nearly all distinctive words and the year.
+        target_tokens = _tokens(target)
+        generic = set(STOP_WORDS).union(
+            {"benin", "beninois", "2024", "2025", "2026", "2027", "2028", "2029",
+             "programme", "program", "formation", "formations", "appel", "candidature",
+             "candidatures", "ecole", "ete", "summer", "school", "intelligence",
+             "artificielle", "ia"}
+        )
+        core_tokens = target_tokens - generic - set(acronyms)
+        if core_tokens and len(core_tokens.intersection(_tokens(title))) >= max(2, len(core_tokens)):
+            return True
+        official_name_tokens = {"ecole", "ete", "intelligence", "artificielle"}
+        overlap = official_name_tokens.intersection(_tokens(title))
+        return len(overlap) >= 3 and "2026" in normalized_title
+
+    normalized_target = _normalise(target)
+    return normalized_target in normalized_title
+
+
 def _build_agent_search_plan_payload(
     query: str,
     plan: dict[str, Any],
@@ -1947,6 +2733,8 @@ def _build_agent_search_plan_payload(
         normalized,
     ):
         categories.append("learning_resource")
+    if re.search(r"\b(?:ecole d.?ete|summer school|ecole estivale)\b", normalized):
+        categories.append("training")
     if re.search(
         r"\b(?:emploi|job opportunity|professional opportunity|career opportunity)\b",
         normalized,
@@ -1962,14 +2750,29 @@ def _build_agent_search_plan_payload(
         return None
 
     primary_language = _search_primary_language(query, plan)
-    topic_terms = [term for term in plan.get("query_terms", []) if isinstance(term, str)]
+    topic_terms = [
+        term.strip()
+        for term in plan.get("query_terms", [])
+        if isinstance(term, str)
+        and term.strip()
+        and term.strip().casefold() not in _PLANNER_TOPIC_NOISE
+        and term.strip().casefold() not in STOP_WORDS
+    ]
     topics_by_language: dict[str, list[str]] = {"fr": [], "en": []}
-    for term in topic_terms[:10]:
+    for term in topic_terms[:8]:
         translated = _TOPIC_TRANSLATIONS.get(term.casefold())
         for language in ("fr", "en"):
             localized = translated[language] if translated else term
-            if localized not in topics_by_language[language]:
+            # Keep model-generated topics within Opportunity Agent's 160-character contract.
+            localized = localized.strip()[:160]
+            if localized and localized not in topics_by_language[language]:
                 topics_by_language[language].append(localized)
+    named_keywords = _named_program_keywords(query)
+    keywords_by_language = {
+        language: list(named_keywords)
+        for language in ("fr", "en")
+        if named_keywords
+    }
 
     hard_constraints: list[str] = []
     soft_preferences: list[str] = []
@@ -1997,11 +2800,13 @@ def _build_agent_search_plan_payload(
         soft_preferences.extend(["financement", "funding"])
     if plan.get("require_individual_applicant"):
         hard_constraints.extend(["candidature individuelle", "individual applicants"])
+    if plan.get("free_training_preference"):
+        soft_preferences.extend(["formation gratuite", "free training"])
     if plan.get("require_benin_specific_eligibility"):
         hard_constraints.extend(
             [
-                "éligibilité confirmée pour les candidats béninois",
-                "eligibility confirmed for Beninese applicants",
+                "candidats béninois",
+                "Beninese applicants",
             ]
         )
     elif plan.get("benin_preference"):
@@ -2016,9 +2821,10 @@ def _build_agent_search_plan_payload(
     )
 
     return {
-        "intent": query.strip()[:1000],
+        "intent": _compact_search_intent(query),
         "categories": categories[:8],
         "topics_by_language": topics_by_language,
+        "keywords_by_language": keywords_by_language,
         "geographic_scope": geographic_scope,
         "geographic_terms_by_language": geographic_terms_by_language,
         "hard_constraints": list(dict.fromkeys(hard_constraints))[:10],
@@ -2048,6 +2854,18 @@ async def _fetch_agent_search_plan_queries(
         )
         if response.status_code == 404:
             return None, None, None
+        if response.status_code == 422:
+            # A planner contract mismatch must not suppress Web discovery.
+            # Keep the bounded deterministic source-family fallback available.
+            logger.warning(
+                "Akin Agent search planner rejected the request (HTTP 422); "
+                "using deterministic multi-source fallback"
+            )
+            return (
+                None,
+                None,
+                "La planification avancée a refusé la requête ; la recherche multi-sources standard a été utilisée.",
+            )
         if response.status_code == 401:
             return (
                 None,
@@ -2164,25 +2982,50 @@ def _web_discovery_source_families(base: str) -> list[tuple[str, str]]:
     has_funding_or_startup = bool(
         tokens.intersection(
             {
-                "grant", "grants", "funding", "financement", "financements",
-                "subvention", "subventions", "startup", "startups",
-                "accelerator", "accelerateur", "entrepreneurship",
-                "incubator", "incubateur",
+                "grant",
+                "grants",
+                "funding",
+                "financement",
+                "financements",
+                "subvention",
+                "subventions",
+                "startup",
+                "startups",
+                "accelerator",
+                "accelerateur",
+                "entrepreneurship",
+                "incubator",
+                "incubateur",
             }
         )
     )
     has_hackathon = bool(
         tokens.intersection(
             {
-                "hackathon", "hackathons", "competition", "competitions",
-                "challenge", "concours", "contest", "contests",
+                "hackathon",
+                "hackathons",
+                "competition",
+                "competitions",
+                "challenge",
+                "concours",
+                "contest",
+                "contests",
             }
         )
     )
     has_climate_or_media = bool(
         tokens.intersection(
-            {"climate", "climat", "environment", "environnement", "agriculture",
-             "journalism", "journalisme", "media", "reportage"}
+            {
+                "climate",
+                "climat",
+                "environment",
+                "environnement",
+                "agriculture",
+                "journalism",
+                "journalisme",
+                "media",
+                "reportage",
+            }
         )
     )
     has_volunteering = bool(
@@ -2193,46 +3036,112 @@ def _web_discovery_source_families(base: str) -> list[tuple[str, str]]:
     has_jobs = bool(
         tokens.intersection(
             {
-                "job", "jobs", "emploi", "emplois", "employment", "vacancy",
-                "vacancies", "recruitment", "recrutement", "career", "careers",
+                "job",
+                "jobs",
+                "emploi",
+                "emplois",
+                "employment",
+                "vacancy",
+                "vacancies",
+                "recruitment",
+                "recrutement",
+                "career",
+                "careers",
             }
         )
     )
     has_training = bool(
         tokens.intersection(
             {
-                "training", "formation", "formations", "course", "courses",
-                "cours", "bootcamp", "certificate", "mooc", "academy",
+                "training",
+                "formation",
+                "formations",
+                "course",
+                "courses",
+                "cours",
+                "bootcamp",
+                "certificate",
+                "mooc",
+                "academy",
             }
         )
     )
 
     category_terms: list[str] = []
     category_groups = (
-        ({"scholarship", "scholarships", "bourse", "bourses"},
-         ["scholarships", "bursaries", "fellowships"]),
-        ({"internship", "internships", "stage", "stages"},
-         ["internships", "traineeships"]),
         (
-            {"job", "jobs", "emploi", "emplois", "employment", "vacancy", "recruitment", "recrutement"},
+            {"scholarship", "scholarships", "bourse", "bourses"},
+            ["scholarships", "bursaries", "fellowships"],
+        ),
+        (
+            {"internship", "internships", "stage", "stages"},
+            ["internships", "traineeships"],
+        ),
+        (
+            {
+                "job",
+                "jobs",
+                "emploi",
+                "emplois",
+                "employment",
+                "vacancy",
+                "recruitment",
+                "recrutement",
+            },
             ["jobs", "vacancies", "recruitment", "consultancies"],
         ),
-        ({"grant", "grants", "funding", "financement", "subvention"},
-         ["grants", "funding", "calls for proposals"]),
         (
-            {"training", "formation", "formations", "course", "courses", "cours", "bootcamp", "mooc"},
+            {"grant", "grants", "funding", "financement", "subvention"},
+            ["grants", "funding", "calls for proposals"],
+        ),
+        (
+            {
+                "training",
+                "formation",
+                "formations",
+                "course",
+                "courses",
+                "cours",
+                "bootcamp",
+                "mooc",
+            },
             ["training", "courses", "bootcamps", "certificates"],
         ),
         (
-            {"hackathon", "hackathons", "competition", "competitions", "challenge", "concours", "contest"},
+            {
+                "hackathon",
+                "hackathons",
+                "competition",
+                "competitions",
+                "challenge",
+                "concours",
+                "contest",
+            },
             ["hackathons", "competitions", "prizes"],
         ),
         (
-            {"volunteer", "volunteering", "volontariat", "benevolat", "ambassador", "ambassadeur"},
+            {
+                "volunteer",
+                "volunteering",
+                "volontariat",
+                "benevolat",
+                "ambassador",
+                "ambassadeur",
+            },
             ["volunteering", "ambassador programmes"],
         ),
-        ({"startup", "startups", "entrepreneurship", "entrepreneuriat"},
-         ["startup programmes", "accelerators"]),
+        (
+            {"startup", "startups", "entrepreneurship", "entrepreneuriat"},
+            ["startup programmes", "accelerators"],
+        ),
+        (
+            {"climate", "climat", "environment", "environnement", "agriculture"},
+            ["climate fellowships", "environmental grants", "climate research"],
+        ),
+        (
+            {"journalism", "journalisme", "media", "medias", "reportage"},
+            ["journalism fellowships", "reporting grants", "media fellowships"],
+        ),
     )
     for terms, expansions in category_groups:
         if tokens.intersection(terms):
@@ -2258,90 +3167,340 @@ def _web_discovery_source_families(base: str) -> list[tuple[str, str]]:
     ):
         sector_terms.extend(["public health", "humanitarian opportunities"])
 
-    suffix_terms = list(
-        dict.fromkeys(category_terms + sector_terms + ["open calls", "Africa"])
-    )
-    suffix = "(" + " ".join(suffix_terms[:8]) + ")"
+    suffix_terms = list(dict.fromkeys(category_terms + sector_terms))
+    # Keep the suffix compact: the user's intent, including named programmes and
+    # free-training preferences, must survive alongside the source-domain filters.
 
     if has_funding_or_startup or has_hackathon:
         aggregator_domains = [
-            "opportunitylab.net", "hub.intellect.africa", "qualifyafrica.com",
-            "opportunafrique.com", "youthop.com", "scholarshiptab.com",
-            "scholars4dev.com", "workafro.com", "afrorama.org",
-            "africawork.com", "f6s.com", "vc4a.com",
+            "leboursier.net",
+            "opportunitylab.net",
+            "qualifyafrica.com",
+            "opportunity.africanofilter.org",
+            "opportunitiesforafricans.com",
+            "opportunafrique.com",
+            "africopportunities.com",
+            "scholarshiptab.com",
+            "scholars4dev.com",
+            "f6s.com",
+            "vc4a.com",
+            "africabusinessheroes.org",
         ]
     else:
         aggregator_domains = [
-            "opportunitiesforafricans.com", "opportunitiesforyouth.org",
-            "opportunitydesk.org", "afterschoolafrica.com",
-            "opportunity.africanofilter.org", "hub.africa", "setondji.org",
-            "youthmedia.net", "jobrapide.org", "humanitairejobs.org",
-            "opportunitylab.net", "hub.intellect.africa",
+            "leboursier.net",
+            "opportunitiesforafricans.com",
+            "opportunitiesforyouth.org",
+            "opportunitydesk.org",
+            "afterschoolafrica.com",
+            "opportunity.africanofilter.org",
+            "opportunafrique.com",
+            "hub.africa",
+            "setondji.org",
+            "youthmedia.net",
+            "jobrapide.org",
+            "humanitairejobs.org",
+            "opportunitylab.net",
+            "hub.intellect.africa",
         ]
 
-    if has_benin:
+    if has_climate_or_media:
         regional_domains = [
-            "anpe.bj", "sica.anpe.bj", "jobsbenin.org", "postulo.bj",
-            "benin4you.com", "banouto.bj", "youthforchallenge.africa",
-            "auf.org", "ecowas.int", "boad.org",
-            "agenceemploijeunes.ci", "educarriere.ci",
+            *(
+                [
+                    "anpe.bj",
+                    "sica.anpe.bj",
+                    "bourses.enseignementsuperieur.gouv.bj",
+                    "semecity.bj",
+                    "setondji.org",
+                ]
+                if has_benin
+                else []
+            ),
+            "wascal.org",
+            "ecowas.int",
+            "boad.org",
+            "mongabay.org",
+            "pulitzercenter.org",
+            "climatetracker.org",
+            "youthmedia.net",
+            "unesco.org",
+            "unfccc.int",
+            "reliefweb.int",
+            "fao.org",
+            "africanclimatefoundation.org",
+        ]
+    elif has_volunteering:
+        regional_domains = [
+            "anpe.bj",
+            *(
+                [
+                    "sica.anpe.bj",
+                    "semecity.bj",
+                    "setondji.org",
+                ]
+                if has_benin
+                else []
+            ),
+            "ecowas.int",
+            "volunteer.africa",
+            "unv.org",
+            "yali.state.gov",
+            "youthforchallenge.africa",
+            "anpej.sn",
+            "usembassy.gov",
+            "vsointernational.org",
+            "globalshapers.org",
+            "oneyoungworld.com",
+        ]
+    elif has_benin:
+        regional_domains = [
+            "anpe.bj",
+            "sica.anpe.bj",
+            "bourses.enseignementsuperieur.gouv.bj",
+            "jobsbenin.org",
+            "postulo.bj",
+            "benin4you.com",
+            "semecity.bj",
+            "setondji.org",
+            "eeia.bj",
+            "beninexcellence.org",
+            "banouto.bj",
+            "undp.org",
+            "auf.org",
+            "ecowas.int",
+            "boad.org",
+            "agenceemploijeunes.ci",
+            "educarriere.ci",
+        ]
+    elif has_hackathon:
+        regional_domains = [
+            "zindi.world",
+            "codefest.africa",
+            "onthetable.africa",
+            "africartech.org",
+            "qualifyafrica.com",
+            "opportunitylab.net",
+            "hub.intellect.africa",
+            "vc4a.com",
+            "f6s.com",
+            "youthforchallenge.africa",
+            "semecity.bj",
+            "techpoint.africa",
+        ]
+    elif has_training:
+        regional_domains = [
+            "auf.org",
+            "alxafrica.com",
+            "datacamp.com",
+            "coursera.org",
+            "edx.org",
+            "fun-mooc.fr",
+            "openwho.org",
+            "kayaconnect.org",
+            "acumenacademy.org",
+            "agora.unicef.org",
+            "yes-academy.org",
+            "aims.ac.za",
+        ]
+    elif has_jobs:
+        regional_domains = [
+            "anpe.bj",
+            "sica.anpe.bj",
+            "jobsbenin.org",
+            "postulo.bj",
+            "benin4you.com",
+            "workafro.com",
+            "tekkijob.com",
+            "agenceemploijeunes.ci",
+            "educarriere.ci",
+            "anpetogo.org",
+            "anpej.sn",
+            "jobguinee-pro.com",
         ]
     else:
         regional_domains = [
-            "agenceemploijeunes.ci", "educarriere.ci", "anpetogo.org",
-            "anpej.sn", "jobguinee-pro.com", "tekkijob.com", "africawork.com",
-            "jobberman.com.gh", "jobsinghana.com", "jobinfocamer.com",
-            "congojob.cd", "malipages.com",
+            "agenceemploijeunes.ci",
+            "educarriere.ci",
+            "anpetogo.org",
+            "anpej.sn",
+            "jobguinee-pro.com",
+            "tekkijob.com",
+            "workafro.com",
+            "jobberman.com.gh",
+            "jobberman.com",
+            "jobzilla.ng",
+            "jobinfocamer.com",
+            "congojob.cd",
         ]
 
     if has_climate_or_media:
         international_domains = [
-            "unfccc.int", "climateshieldhub.com", "pulitzercenter.org",
-            "informedstories.org", "jobs.fao.org", "reliefweb.int", "devex.com",
-            "developmentaid.org", "unesco.org", "agora.unicef.org",
-            "impactpool.org", "unjobs.org",
+            "unfccc.int",
+            "climateshieldhub.com",
+            "pulitzercenter.org",
+            "informedstories.org",
+            "jobs.fao.org",
+            "reliefweb.int",
+            "devex.com",
+            "developmentaid.org",
+            "unesco.org",
+            "agora.unicef.org",
+            "impactpool.org",
+            "unjobs.org",
         ]
     elif has_volunteering:
         international_domains = [
-            "unv.org", "volunteer.africa", "idealist.org", "oneyoungworld.com",
-            "globalshapers.org", "yali.state.gov", "vsointernational.org",
-            "volunteerworld.com", "usembassy.gov", "eventbrite.com",
-            "reliefweb.int", "unesco.org",
+            "unv.org",
+            "volunteer.africa",
+            "idealist.org",
+            "oneyoungworld.com",
+            "globalshapers.org",
+            "yali.state.gov",
+            "vsointernational.org",
+            "volunteerworld.com",
+            "usembassy.gov",
+            "eventbrite.com",
+            "reliefweb.int",
+            "unesco.org",
         ]
     elif has_jobs:
         international_domains = [
-            "impactpool.org", "unjobs.org", "ngoportal.africa",
-            "jobs.ngoportal.africa", "devex.com", "developmentaid.org",
-            "reliefweb.int", "jobs.fao.org", "jobs.unicef.org",
-            "careers.un.org", "usembassy.gov", "unfccc.int",
+            "impactpool.org",
+            "unjobs.org",
+            "ngoportal.africa",
+            "jobs.ngoportal.africa",
+            "devex.com",
+            "developmentaid.org",
+            "reliefweb.int",
+            "jobs.fao.org",
+            "jobs.unicef.org",
+            "careers.un.org",
+            "careers.au.int",
+            "afdb.org",
+            "unfccc.int",
+            "usembassy.gov",
+        ]
+    elif has_benin:
+        international_domains = [
+            "unesco.org",
+            "jobs.fao.org",
+            "unfccc.int",
+            "agora.unicef.org",
+            "jobs.unicef.org",
+            "reliefweb.int",
+            "devex.com",
+            "developmentaid.org",
+            "careers.un.org",
+            "unv.org",
+            "usembassy.gov",
+            "impactpool.org",
         ]
     else:
         international_domains = [
-            "unesco.org", "jobs.fao.org", "unfccc.int", "agora.unicef.org",
-            "jobs.unicef.org", "reliefweb.int", "devex.com",
-            "developmentaid.org", "careers.un.org", "unv.org",
-            "usembassy.gov", "impactpool.org",
+            "auf.org",
+            "au.int",
+            "afdb.org",
+            "isdb.org",
+            "mastercardfdn.org",
+            "erasmus-plus.ec.europa.eu",
+            "daad.de",
+            "campusfrance.org",
+            "iccr.gov.in",
+            "studyinjapan.go.jp",
+            "careers.un.org",
+            "impactpool.org",
         ]
 
     if has_hackathon:
         academic_domains = [
-            "euraxess.ec.europa.eu", "cern.ch", "aims.ac.za", "twas.org",
-            "zindi.world", "codefest.africa", "onthetable.africa",
-            "unavarra.es", "uquebec.ca", "univ-iuit.com", "daad.de",
+            "euraxess.ec.europa.eu",
+            "cern.ch",
+            "aims.ac.za",
+            "twas.org",
+            "zindi.world",
+            "codefest.africa",
+            "onthetable.africa",
+            "unavarra.es",
+            "uquebec.ca",
+            "univ-iuit.com",
+            "daad.de",
             "erasmus-plus.ec.europa.eu",
         ]
     elif has_training:
         academic_domains = [
-            "auf.org", "alxafrica.com", "openwho.org", "kayaconnect.org",
-            "coursera.org", "edx.org", "fun-mooc.fr", "acumenacademy.org",
-            "agora.unicef.org", "aims.ac.za", "euraxess.ec.europa.eu", "daad.de",
+            "auf.org",
+            "datacamp.com",
+            "coursera.org",
+            "edx.org",
+            "fun-mooc.fr",
+            "alxafrica.com",
+            "openwho.org",
+            "kayaconnect.org",
+            "acumenacademy.org",
+            "agora.unicef.org",
+            "aims.ac.za",
+            "daad.de",
+        ]
+    elif has_volunteering:
+        academic_domains = [
+            "unv.org",
+            "volunteer.africa",
+            "idealist.org",
+            "oneyoungworld.com",
+            "globalshapers.org",
+            "yali.state.gov",
+            "vsointernational.org",
+            "volunteerworld.com",
+            "usembassy.gov",
+            "france-volontaires.org",
+            "youthforchallenge.africa",
+            "ecowas.int",
+        ]
+    elif has_jobs:
+        academic_domains = [
+            "euraxess.ec.europa.eu",
+            "aims.ac.za",
+            "twas.org",
+            "daad.de",
+            "cern.ch",
+            "jobs.fao.org",
+            "jobs.unicef.org",
+            "careers.un.org",
+            "carrieres.boad.org",
+            "impactpool.org",
+            "unjobs.org",
+            "devex.com",
+        ]
+    elif has_climate_or_media:
+        academic_domains = [
+            "wascal.org",
+            "aims.ac.za",
+            "twas.org",
+            "euraxess.ec.europa.eu",
+            "daad.de",
+            "unfccc.int",
+            "cifor-icraf.org",
+            "cgiar.org",
+            "pulitzercenter.org",
+            "mongabay.org",
+            "climatetracker.org",
+            "unesco.org",
         ]
     else:
         academic_domains = [
-            "euraxess.ec.europa.eu", "daad.de", "campusfrance.org",
-            "erasmus-plus.ec.europa.eu", "iccr.gov.in", "studyinjapan.go.jp",
-            "unavarra.es", "uquebec.ca", "cern.ch", "univ-iuit.com",
-            "aims.ac.za", "twas.org",
+            "euraxess.ec.europa.eu",
+            "daad.de",
+            "campusfrance.org",
+            "erasmus-plus.ec.europa.eu",
+            "iccr.gov.in",
+            "unavarra.es",
+            "uquebec.ca",
+            "cern.ch",
+            "univ-iuit.com",
+            "aims.ac.za",
+            "twas.org",
+            "studyinjapan.go.jp",
         ]
 
     source_expressions = [
@@ -2352,26 +3511,67 @@ def _web_discovery_source_families(base: str) -> list[tuple[str, str]]:
     ]
 
     candidates: list[tuple[str, str]] = [("general_web", base)]
+    protected_terms = _named_program_keywords(base)
+    if "free courses" in base.casefold():
+        protected_terms.append("free courses")
+    protected_prefix = " ".join(dict.fromkeys(protected_terms))
+
     for family, domains in source_expressions:
-        source_expression = "(" + " OR ".join(
-            f"site:{domain}" for domain in domains
-        ) + ")"
-        fixed_length = len(source_expression) + len(suffix) + 1
-        if fixed_length > 500:
-            raise ValueError(f"Source domain pack exceeds Web query budget: {family}")
-        available_base = 500 - fixed_length
+        # Combined intent packs may share a local source; never query it twice.
+        selected_domains = list(dict.fromkeys(domains))
+        selected_suffix_terms = suffix_terms[:6]
+        while True:
+            source_expression = (
+                "(" + " OR ".join(f"site:{domain}" for domain in selected_domains) + ")"
+            )
+            selected_suffix = "(" + " ".join(selected_suffix_terms) + ")"
+            available_base = 500 - len(source_expression) - len(selected_suffix) - 2
+            required_base = (
+                min(len(base), 96)
+                + len(protected_prefix)
+                + (1 if protected_prefix else 0)
+            )
+            if available_base >= required_base:
+                break
+            if len(selected_domains) > 8:
+                selected_domains.pop()
+                continue
+            if len(selected_suffix_terms) > 3:
+                selected_suffix_terms.pop()
+                continue
+            break
+
+        selected_suffix = "(" + " ".join(selected_suffix_terms) + ")"
+        available_base = max(0, 500 - len(source_expression) - len(selected_suffix) - 2)
+        base_budget = max(
+            0, available_base - len(protected_prefix) - (1 if protected_prefix else 0)
+        )
+        base_fragment = base[:base_budget]
+        if len(base_fragment) < len(base):
+            base_fragment = base_fragment.rsplit(" ", 1)[0].rstrip()
+        missing_terms = [
+            term
+            for term in protected_terms
+            if term.casefold() not in base_fragment.casefold()
+        ]
         query_parts = [source_expression]
-        if available_base:
-            base_fragment = base[:available_base]
-            if available_base < len(base):
-                base_fragment = base_fragment.rsplit(" ", 1)[0]
-            if base_fragment:
-                query_parts.append(base_fragment)
-        query_parts.append(suffix)
-        candidates.append((family, " ".join(query_parts)))
+        if base_fragment:
+            query_parts.append(base_fragment)
+        if missing_terms:
+            query_parts.append(" ".join(missing_terms))
+        query_parts.append(selected_suffix)
+        expanded_query = " ".join(query_parts)
+
+        # Defensive fallback in case an unusually long single token exceeds the budget.
+        while len(expanded_query) > 500 and len(selected_domains) > 8:
+            selected_domains.pop()
+            source_expression = (
+                "(" + " OR ".join(f"site:{domain}" for domain in selected_domains) + ")"
+            )
+            query_parts[0] = source_expression
+            expanded_query = " ".join(query_parts)
+        candidates.append((family, expanded_query))
     return candidates[:MAX_WEB_DISCOVERY_QUERIES]
-
-
 def _build_web_discovery_queries(
     query: str,
     plan: dict[str, Any] | None = None,
@@ -2381,6 +3581,8 @@ def _build_web_discovery_queries(
         base = re.sub(r"\s+", " ", query).strip()[:260]
     else:
         topic_terms = list(plan.get("query_terms") or [])
+        named_program_keywords = _named_program_keywords(query)
+        exact_intent = _compact_search_intent(query, limit=140) if named_program_keywords else ""
         category_terms_map = {
             "SCHOLARSHIP": "scholarships fellowships",
             "FELLOWSHIP": "fellowships",
@@ -2408,8 +3610,11 @@ def _build_web_discovery_queries(
             criteria_terms.append("funded opportunities")
         if plan.get("require_explicit_full_funding"):
             criteria_terms.append("fully funded")
+        free_training_terms = (
+            ["free courses"] if plan.get("free_training_preference") else []
+        )
         base = " ".join(
-            dict.fromkeys(topic_terms + category_terms + criteria_terms)
+            dict.fromkeys([exact_intent] + topic_terms + free_training_terms + category_terms + criteria_terms)
         ).strip()[:260]
     if not base:
         return []
@@ -2486,6 +3691,137 @@ def _build_planned_web_discovery_queries(
     return query_details
 
 
+
+async def _inspect_official_page_leads(
+    client: httpx.AsyncClient,
+    candidates: list[dict[str, Any]],
+) -> tuple[int, int]:
+    """Inspect ranked Web leads through Opportunity Agent's governed page route."""
+    attempted = 0
+    inspected = 0
+    seen_urls: set[str] = set()
+    for item in candidates:
+        metadata = _metadata(item)
+        if metadata.get("_akin_web_search_lead") is not True:
+            continue
+        if metadata.get("search_provider") != "tavily-search-v1":
+            continue
+        url = str(item.get("publication_url") or "").strip()
+        if not url or url in seen_urls:
+            continue
+        seen_urls.add(url)
+        if len(seen_urls) > MAX_OFFICIAL_PAGE_INSPECTIONS:
+            break
+
+        attempted += 1
+        try:
+            response = await client.post(
+                f"{settings.OPPORTUNITY_AGENT_BASE_URL}/api/v1/official-pages/inspect-for-akin",
+                json={"page_url": url},
+                headers=opportunity_agent_headers(),
+            )
+            if response.status_code == 404:
+                metadata["official_page_inspection_status"] = "PROVIDER_NOT_REGISTERED"
+                continue
+            if response.status_code == 403:
+                metadata["official_page_inspection_status"] = "SOURCE_PERMISSION_DENIED"
+                continue
+            if response.status_code in {401, 503}:
+                metadata["official_page_inspection_status"] = "SERVICE_UNAVAILABLE"
+                continue
+            response.raise_for_status()
+            payload = response.json()
+        except (httpx.RequestError, httpx.HTTPStatusError, ValueError):
+            metadata["official_page_inspection_status"] = "INSPECTION_FAILED"
+            logger.info("Akin official page inspection did not complete.")
+            continue
+
+        if not isinstance(payload, dict) or not isinstance(payload.get("fields"), list):
+            metadata["official_page_inspection_status"] = "INVALID_RESPONSE"
+            continue
+
+        facts: list[dict[str, Any]] = []
+        field_statuses: list[dict[str, str]] = []
+        for field in payload["fields"]:
+            if not isinstance(field, dict):
+                continue
+            field_path = str(field.get("field_path") or "")
+            field_statuses.append(
+                {
+                    "field_path": field_path,
+                    "status": str(field.get("status") or "MISSING"),
+                    "reason": str(field.get("reason") or ""),
+                }
+            )
+            raw_facts = field.get("facts")
+            if not isinstance(raw_facts, list):
+                continue
+            for fact in raw_facts:
+                if not isinstance(fact, dict):
+                    continue
+                value, quote, source_url = (
+                    fact.get("value"),
+                    fact.get("quote"),
+                    fact.get("source_url"),
+                )
+                if not all(
+                    isinstance(part, str) and part.strip()
+                    for part in (value, quote, source_url)
+                ):
+                    continue
+                facts.append(
+                    {
+                        "field_path": field_path,
+                        "value": value[:1000],
+                        "quote": quote[:1200],
+                        "source_url": source_url[:2048],
+                        "observed_at": str(fact.get("observed_at") or ""),
+                        "locator": str(fact.get("locator") or "")[:160],
+                    }
+                )
+
+        metadata["official_page_inspection_status"] = "INSPECTED"
+        metadata["official_page_title"] = str(payload.get("page_title") or "")[:500] or None
+        metadata["official_page_description"] = (
+            str(payload.get("page_description") or "")[:1200] or None
+        )
+        metadata["official_page_url"] = str(payload.get("page_url") or url)[:2048]
+        metadata["official_page_fetched_at"] = str(payload.get("fetched_at") or "")
+        metadata["official_page_provider_source_id"] = str(
+            payload.get("provider_source_id") or ""
+        )
+        metadata["official_page_facts"] = facts[:40]
+        metadata["official_page_field_statuses"] = field_statuses[:20]
+
+        # Expose only explicitly labelled values; do not infer missing facts.
+        for fact in facts:
+            if fact["field_path"] == "application.opening_date":
+                metadata["open_date"] = fact["value"]
+            elif fact["field_path"] == "application.deadline":
+                metadata["close_date"] = fact["value"]
+            elif fact["field_path"] in {
+                "eligibility.description",
+                "eligibility.countries",
+            }:
+                prefix = (
+                    "Pays éligibles : "
+                    if fact["field_path"] == "eligibility.countries"
+                    else "Conditions d’admission : "
+                )
+                current = str(metadata.get("eligibility_text") or "").strip()
+                addition = f"{prefix}{fact['value']}"
+                metadata["eligibility_text"] = (
+                    f"{current}. {addition}" if current else addition
+                )
+            elif fact["field_path"] == "opportunity.study_level":
+                metadata["study_level"] = fact["value"]
+            elif fact["field_path"] == "opportunity.organizer" and not item.get("agency"):
+                metadata["official_page_organizer"] = fact["value"]
+
+        inspected += 1
+    return attempted, inspected
+
+
 async def _fetch_multi_source_web_discovery(
     client: httpx.AsyncClient,
     query: str,
@@ -2523,6 +3859,7 @@ async def _fetch_multi_source_web_discovery(
 
     merged: list[dict[str, Any]] = []
     seen_urls: set[str] = set()
+    seen_titles: list[str] = []
     family_counts: dict[str, int] = {}
     warnings: list[str] = []
     attempted = False
@@ -2542,9 +3879,14 @@ async def _fetch_multi_source_web_discovery(
             break
         for item in items:
             url = item["publication_url"].split("#", 1)[0].rstrip("/")
-            if url in seen_urls:
+            title = str(item.get("title") or "")
+            if url in seen_urls or any(
+                _web_search_titles_are_near_duplicates(title, existing_title)
+                for existing_title in seen_titles
+            ):
                 continue
             seen_urls.add(url)
+            seen_titles.append(title)
             metadata = item["metadata"]
             metadata["_akin_discovery_family"] = family
             metadata["discovery_query"] = expanded_query
@@ -2610,107 +3952,69 @@ def _assistant_summary(
     web_search_warning: str | None = None,
     expired_excluded_count: int = 0,
 ) -> str:
-    international_preference = bool(
-        plan.get("international_preference", plan.get("international_only", False))
-    )
-    strict_international = bool(plan.get("require_explicit_international_eligibility"))
-    catalog_source = f"le catalogue ({raw_count} annonce(s) sur {pages_read} page(s))"
-    source_summary = catalog_source
-    if web_search_count:
-        source_summary += f" et la recherche Web ({web_search_count} résultat(s))"
+    """Return a short, user-facing summary without repeating unavailable fields."""
+    specific_target = plan.get("specific_program_target")
+    if not isinstance(specific_target, str) or not specific_target.strip():
+        specific_target = None
 
-    if not results:
-        if strict_international:
-            summary = (
-                f"J’ai consulté {source_summary}, mais aucune piste ne confirme explicitement "
-                "l’éligibilité internationale dans les informations disponibles."
-            )
-        elif international_preference:
-            summary = (
-                f"J’ai consulté {source_summary}, sans trouver de piste suffisamment "
-                "pertinente dans les informations disponibles. Les annonces dont l’éligibilité "
-                "est simplement non précisée ne sont pas assimilées à des refus."
-            )
+    catalog_count = sum(
+        item.get("source_verification_status") == "CATALOG_SOURCE_CLASSIFICATION"
+        for item in results
+    )
+    web_count = sum(
+        item.get("source_verification_status") == "WEB_LINK_ONLY"
+        for item in results
+    )
+    inspected_count = sum(
+        item.get("source_verification_status") == "OFFICIAL_PAGE_INSPECTED"
+        for item in results
+    )
+
+    if results:
+        if specific_target:
+            summary = f"J’ai trouvé {len(results)} piste(s) liée(s) à « {specific_target} »."
         else:
-            summary = (
-                f"J’ai consulté {source_summary}, mais aucune piste ne correspond suffisamment "
-                "aux critères détectés."
-            )
-    else:
-        catalog_results = [
-            item for item in results
-            if item.get("source_verification_status") == "CATALOG_SOURCE_CLASSIFICATION"
-        ]
-        confirmed = sum(
-            item["international_individual_eligibility"] == "EXPLICITLY_ALLOWED"
-            for item in catalog_results
-        )
-        unknown = sum(
-            item["international_individual_eligibility"] == "NOT_STATED"
-            for item in catalog_results
-        )
-        conflicting = sum(
-            item["international_individual_eligibility"] == "CONFLICTING_SIGNALS"
-            for item in catalog_results
-        )
-        web_link_results = [
-            item for item in results
-            if item.get("source_verification_status") == "WEB_LINK_ONLY"
-        ]
-        benin_confirmed = sum(
-            item.get("benin_specific_eligibility") == "EXPLICITLY_CONFIRMED"
-            for item in catalog_results
-        )
-        benin_unknown = sum(
-            item.get("benin_specific_eligibility") == "NOT_STATED"
-            for item in catalog_results
-        )
-        individual_signals = sum(
-            item.get("individual_application_eligibility") == "EXPLICITLY_CONFIRMED"
-            for item in catalog_results
-        )
-        student_signals = sum(
-            item.get("student_target_eligibility") == "EXPLICITLY_CONFIRMED"
-            for item in catalog_results
-        )
-        fully_funded_claims = sum(
-            item.get("funding_coverage") == "FULLY_FUNDED_EXPLICIT"
-            for item in catalog_results
-        )
-        summary = (
-            f"J’ai consulté {source_summary} et retenu {len(results)} piste(s) à examiner. "
-            f"Dans les champs du catalogue : {benin_confirmed} admissibilité(s) béninoise(s) "
-            f"explicitement confirmée(s), {benin_unknown} non précisée(s), "
-            f"{individual_signals} candidature(s) individuelle(s) identifiée(s), "
-            f"{student_signals} public(s) étudiant(s) identifié(s) et "
-            f"{fully_funded_claims} financement(s) intégral(aux) indiqué(s). "
-            f"La recherche Web apporte {len(web_link_results)} lien(s) institutionnel(s) "
-            "à consulter : leur contenu, leurs dates, leur public, leur éligibilité et leur "
-            "financement n'ont pas été analysés par Akin."
-        )
-        if unknown or benin_unknown:
-            summary += (
-                " Les champs non précisés dans le catalogue indiquent une incertitude, pas un refus."
-            )
-    if web_search_warning:
-        summary += f" {web_search_warning}"
-    if expired_excluded_count:
-        summary += (
-            f" {expired_excluded_count} annonce(s) dont la date limite était passée "
-            "ou dont la source signalait la clôture ont été écartées des résultats actifs."
-        )
-    if not catalog_complete:
-        summary += (
-            " Attention : le parcours du catalogue est partiel ; d’autres annonces peuvent "
-            "se trouver sur les pages non consultées."
-        )
-    summary += (
-        " Les fiches et leurs avertissements reposent sur les champs et classifications "
-        "renvoyés par les sources ; aucune éligibilité ou modalité de financement inconnue "
-        "n’est complétée par supposition."
-    )
-    return summary
+            summary = f"J’ai retenu {len(results)} piste(s) pertinente(s)."
 
+        source_parts: list[str] = []
+        if catalog_count:
+            source_parts.append(f"{catalog_count} fiche(s) du catalogue")
+        if inspected_count:
+            source_parts.append(f"{inspected_count} page(s) fournisseur consultée(s)")
+        if web_count:
+            source_parts.append(f"{web_count} lien(s) Web")
+        if source_parts:
+            summary += " Sources : " + " et ".join(source_parts) + "."
+        if inspected_count:
+            summary += " Les faits relevés sont rattachés à leur source officielle."
+        if web_count:
+            summary += " Les autres liens Web restent à vérifier sur leur page d’origine."
+        elif any(
+            item.get("international_individual_eligibility") == "NOT_STATED"
+            or item.get("benin_specific_eligibility") == "NOT_STATED"
+            for item in results
+        ):
+            summary += " Certaines conditions ne sont pas précisées par la source."
+    elif specific_target:
+        summary = (
+            f"Je n’ai trouvé aucune annonce correspondant précisément à "
+            f"« {specific_target} » dans les sources consultées."
+        )
+    elif plan.get("require_explicit_international_eligibility"):
+        summary = (
+            "Aucune piste ne confirme explicitement les critères d’éligibilité "
+            "dans les informations consultées."
+        )
+    else:
+        summary = "Je n’ai pas trouvé de piste suffisamment pertinente dans les sources consultées."
+
+    if web_search_warning:
+        summary += " La recherche Web a rencontré une difficulté."
+    if expired_excluded_count:
+        summary += f" {expired_excluded_count} annonce(s) clôturée(s) ont été écartées."
+    if not catalog_complete:
+        summary += " Le catalogue n’a été parcouru qu’en partie."
+    return summary
 
 def _is_akin_capabilities_question(message: str) -> bool:
     """Recognize questions about Akin itself before opportunity planning."""
@@ -2811,6 +4115,15 @@ async def execute_instruction(message: str) -> dict[str, Any]:
         )
 
     plan = model_plan if model_plan is not None else plan_instruction(message)
+    specific_program_target = _extract_specific_program_target(message)
+    if specific_program_target:
+        plan["specific_program_target"] = specific_program_target
+        normalized_message = _normalise(message)
+        if re.search(r"\b(?:ecole d.?ete|summer school|ecole estivale)\b", normalized_message):
+            categories = list(plan.get("categories") or [])
+            if "TRAINING" not in categories:
+                categories.append("TRAINING")
+            plan["categories"] = categories
     steps = [
         {
             "id": "understand",
@@ -2918,6 +4231,35 @@ async def execute_instruction(message: str) -> dict[str, Any]:
                     if not web_search_warning
                     else web_search_warning
                 )
+            combined_items = raw_items + web_search_items
+            ranked = _rank_catalog(combined_items, plan)
+            inspection_candidates = [
+                candidate["item"]
+                for candidate in ranked
+                if _metadata(candidate["item"]).get("_akin_web_search_lead") is True
+            ]
+            inspection_attempted, official_pages_inspected = (0, 0)
+            if settings.OPPORTUNITY_AGENT_OFFICIAL_PAGE_INSPECTION_ENABLED:
+                inspection_attempted, official_pages_inspected = (
+                    await _inspect_official_page_leads(client, inspection_candidates)
+                )
+            if inspection_attempted:
+                steps.append(
+                    {
+                        "id": "official_page_inspection",
+                        "title": "Consulter les pages officielles autorisées",
+                        "detail": (
+                            f"{official_pages_inspected} page(s) consultée(s) et analysée(s) "
+                            f"sur {inspection_attempted} tentative(s)."
+                        ),
+                        "tool": "official_page.inspect",
+                        "status": (
+                            "completed"
+                            if official_pages_inspected == inspection_attempted
+                            else "warning"
+                        ),
+                    }
+                )
     except RuntimeError:
         raise
     except Exception as exc:
@@ -2946,7 +4288,6 @@ async def execute_instruction(message: str) -> dict[str, Any]:
     expired_excluded_count = sum(
         _application_status(item) == "CLOSED" for item in combined_items
     )
-    ranked = _rank_catalog(combined_items, plan)
     results = [_result_item(candidate, plan) for candidate in ranked]
     filter_step = next(step for step in steps if step["id"] == "filter")
     filter_step["status"] = "completed"
@@ -2971,14 +4312,15 @@ async def execute_instruction(message: str) -> dict[str, Any]:
         web_search_warning=web_search_warning,
         expired_excluded_count=expired_excluded_count,
     )
-    directory_resource_count = sum(
+    non_opportunity_resource_count = sum(
         _metadata(item).get("_akin_directory_resource") is True
+        or _metadata(item).get("_akin_news_article") is True
         for item in web_search_items
     )
-    if directory_resource_count:
+    if non_opportunity_resource_count:
         assistant_message += (
-            f" {directory_resource_count} page(s) de répertoire ou de liste générale "
-            "ont été écartées des fiches individuelles d'opportunités."
+            f" {non_opportunity_resource_count} page(s) d'annuaire, de ressources générales "
+            "ou d'actualité ont été écartées des fiches individuelles."
         )
     if planner_warning:
         assistant_message = f"{planner_warning} {assistant_message}"
@@ -3066,6 +4408,7 @@ async def execute_instruction(message: str) -> dict[str, Any]:
         "tools_used": [
             "opportunity_catalog.list",
             *(["web_search.search"] if web_search_attempted else []),
+            *(["official_page.inspect"] if inspection_attempted else []),
             "opportunity_catalog.filter",
         ],
         "result_count": len(results),
@@ -3091,6 +4434,11 @@ async def execute_instruction(message: str) -> dict[str, Any]:
                 _metadata(item).get("_akin_directory_resource") is True
                 for item in web_search_items
             ),
+            "web_news_article_count": sum(
+                _metadata(item).get("_akin_news_article") is True
+                for item in web_search_items
+            ),
+            "web_non_opportunity_resource_count": non_opportunity_resource_count,
             "web_search_family_counts": web_search_family_counts,
             "catalog_displayed_count": displayed_catalog_count,
             "web_search_warning": web_search_warning,
@@ -3133,6 +4481,7 @@ async def execute_instruction(message: str) -> dict[str, Any]:
                     "require_explicit_student_target"
                 ],
                 "funding_preference": plan["funding_preference"],
+                "free_training_preference": plan.get("free_training_preference", False),
                 "require_explicit_full_funding": plan["require_explicit_full_funding"],
                 "require_individual_applicant": plan.get("require_individual_applicant", False),
                 "require_benin_specific_eligibility": plan.get(

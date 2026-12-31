@@ -110,6 +110,12 @@ class Settings:
         "OPPORTUNITY_AGENT_X_SEARCH_ENABLED",
         "false",
     ).strip().lower() in {"1", "true", "yes", "on"}
+    # Official-page inspection stays opt-in until provider host bindings and
+    # FETCH_DETAILS / ANALYZE_CONTENT / STORE_CONTENT scopes are approved.
+    OPPORTUNITY_AGENT_OFFICIAL_PAGE_INSPECTION_ENABLED: bool = os.getenv(
+        "OPPORTUNITY_AGENT_OFFICIAL_PAGE_INSPECTION_ENABLED",
+        "false",
+    ).strip().lower() in {"1", "true", "yes", "on"}
 
     # Akin reasoning provider (disabled by default; no key or paid API required)
     AKIN_LLM_PROVIDER: str = os.getenv("AKIN_LLM_PROVIDER", "none").strip().lower()
