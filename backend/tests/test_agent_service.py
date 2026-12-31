@@ -1,8 +1,10 @@
 """Tests for Akin's deterministic opportunity tool orchestration."""
 
+import re
 from datetime import date
 
 import pytest
+
 from app.config.settings import settings
 from app.services import agent_service
 
@@ -57,6 +59,24 @@ def test_plan_instruction_detects_compound_french_filters() -> None:
     assert plan["international_only"] is True
     assert plan["student_only"] is True
     assert plan["intent"] == "FIND_INTERNATIONAL_OPPORTUNITIES"
+
+
+def test_plan_instruction_detects_free_training_preference_without_claiming_funding() -> None:
+    plan = agent_service.plan_instruction(
+        "Recherche des formations gratuites en intelligence artificielle accessibles aux étudiants béninois."
+    )
+
+    assert plan["categories"] == ["TRAINING"]
+    assert plan["free_training_preference"] is True
+    assert plan["funding_preference"] is False
+    assert plan["query_terms"] == ["artificial intelligence"]
+    expanded = agent_service._build_web_discovery_queries(
+        "Recherche des formations gratuites en intelligence artificielle accessibles aux étudiants béninois.",
+        plan=plan,
+    )
+    assert expanded
+    assert all("free courses" in query for _, query in expanded)
+    assert all(len(query) <= 500 for _, query in expanded)
 
 
 def test_international_preference_keeps_unknown_and_conflicting_candidates() -> None:
@@ -551,7 +571,7 @@ async def test_execute_instruction_marks_catalog_scan_partial_when_page_cap_is_r
 
     assert result["status"] == "partial"
     assert result["result_summary"]["catalog_complete"] is False
-    assert "parcours du catalogue est partiel" in result["assistant_message"]
+    assert "catalogue n’a été parcouru qu’en partie" in result["assistant_message"]
 
 
 async def _none():
@@ -575,6 +595,8 @@ def test_web_discovery_query_expansion_covers_diverse_opportunity_sources() -> N
     assert all(len(expanded_query) <= 500 for _, expanded_query in queries)
 
     aggregator_query = queries[1][1]
+    assert "site:leboursier.net" in aggregator_query
+    assert "site:opportunafrique.com" in aggregator_query
     for domain in (
         "site:opportunitiesforafricans.com",
         "site:opportunitiesforyouth.org",
@@ -593,6 +615,8 @@ def test_web_discovery_query_expansion_covers_diverse_opportunity_sources() -> N
     for domain in (
         "site:anpe.bj",
         "site:sica.anpe.bj",
+        "site:bourses.enseignementsuperieur.gouv.bj",
+        "site:semecity.bj",
         "site:jobsbenin.org",
         "site:postulo.bj",
         "site:benin4you.com",
@@ -636,6 +660,43 @@ def test_web_discovery_query_expansion_covers_diverse_opportunity_sources() -> N
     assert agent_service._build_web_discovery_queries("   ") == []
 
 
+def test_benin_sources_are_preserved_for_sector_specific_discovery() -> None:
+    scenarios = (
+        (
+            "Find climate grants and journalism fellowships in Benin",
+            (
+                "site:anpe.bj",
+                "site:sica.anpe.bj",
+                "site:bourses.enseignementsuperieur.gouv.bj",
+                "site:semecity.bj",
+                "site:setondji.org",
+                "site:wascal.org",
+                "site:climatetracker.org",
+            ),
+        ),
+        (
+            "Find volunteer opportunities and ambassador programmes in Benin",
+            (
+                "site:anpe.bj",
+                "site:sica.anpe.bj",
+                "site:semecity.bj",
+                "site:setondji.org",
+                "site:volunteer.africa",
+                "site:yali.state.gov",
+            ),
+        ),
+    )
+
+    for request, expected_domains in scenarios:
+        queries = dict(agent_service._build_web_discovery_queries(request))
+        regional_query = queries["benin_west_africa_opportunity_portals"]
+        assert len(regional_query) <= 500
+        for domain in expected_domains:
+            assert domain in regional_query, f"{domain} missing for {request!r}"
+        discovered_domains = re.findall(r"site:([^ )]+)", regional_query)
+        assert len(discovered_domains) == len(set(discovered_domains))
+
+
 def test_web_discovery_routes_additional_source_packs_by_request_category() -> None:
     scenarios = [
         (
@@ -647,9 +708,9 @@ def test_web_discovery_routes_additional_source_packs_by_request_category() -> N
                     "site:vc4a.com",
                 ),
                 "benin_west_africa_opportunity_portals": (
-                    "site:anpetogo.org",
-                    "site:tekkijob.com",
-                    "site:jobsinghana.com",
+                    "site:zindi.world",
+                    "site:codefest.africa",
+                    "site:onthetable.africa",
                 ),
                 "universities_scholarships_research_training": (
                     "site:zindi.world",
@@ -661,6 +722,11 @@ def test_web_discovery_routes_additional_source_packs_by_request_category() -> N
         (
             "Find climate grants and journalism fellowships in Africa",
             {
+                "benin_west_africa_opportunity_portals": (
+                    "site:wascal.org",
+                    "site:climatetracker.org",
+                    "site:africanclimatefoundation.org",
+                ),
                 "international_organizations_humanitarian": (
                     "site:climateshieldhub.com",
                     "site:pulitzercenter.org",
@@ -673,6 +739,7 @@ def test_web_discovery_routes_additional_source_packs_by_request_category() -> N
             {
                 "universities_scholarships_research_training": (
                     "site:alxafrica.com",
+                    "site:datacamp.com",
                     "site:openwho.org",
                     "site:kayaconnect.org",
                     "site:coursera.org",
@@ -683,11 +750,32 @@ def test_web_discovery_routes_additional_source_packs_by_request_category() -> N
         (
             "Find volunteer opportunities and ambassador programmes in Africa",
             {
+                "benin_west_africa_opportunity_portals": (
+                    "site:volunteer.africa",
+                    "site:anpe.bj",
+                    "site:yali.state.gov",
+                ),
                 "international_organizations_humanitarian": (
                     "site:volunteer.africa",
                     "site:idealist.org",
                     "site:oneyoungworld.com",
                     "site:globalshapers.org",
+                ),
+                "universities_scholarships_research_training": (
+                    "site:unv.org",
+                    "site:volunteerworld.com",
+                    "site:france-volontaires.org",
+                ),
+            },
+        ),
+        (
+            "Find volunteer opportunities in Benin",
+            {
+                "benin_west_africa_opportunity_portals": (
+                    "site:volunteer.africa",
+                    "site:anpe.bj",
+                    "site:yali.state.gov",
+                    "site:ecowas.int",
                 ),
             },
         ),
@@ -701,6 +789,12 @@ def test_web_discovery_routes_additional_source_packs_by_request_category() -> N
                     "site:unjobs.org",
                     "site:unfccc.int",
                     "site:usembassy.gov",
+                ),
+                "universities_scholarships_research_training": (
+                    "site:carrieres.boad.org",
+                    "site:jobs.fao.org",
+                    "site:jobs.unicef.org",
+                    "site:careers.un.org",
                 ),
             },
         ),
@@ -718,6 +812,69 @@ def test_web_discovery_routes_additional_source_packs_by_request_category() -> N
                 )
         assert all(query.startswith("(") for _family, query in queries[1:])
         assert all(query.endswith(")") for _family, query in queries[1:])
+
+
+def test_deterministic_fallback_queries_stay_within_500_characters_for_long_user_prompt() -> None:
+    query = (
+        "Je recherche des formations gratuites en intelligence artificielle, accessibles aux étudiants "
+        "vivant au Bénin. Privilégie les formations en ligne, avec certification si possible. "
+        "Je souhaite obtenir des opportunités encore ouvertes aux candidatures."
+    )
+    plan = agent_service.plan_instruction(query)
+    expanded = agent_service._build_web_discovery_queries(query, plan=plan)
+
+    assert len(expanded) == agent_service.MAX_WEB_DISCOVERY_QUERIES
+    assert all(1 <= len(search_query) <= 500 for _, search_query in expanded)
+
+
+def test_web_search_title_detects_explicitly_closed_opportunities() -> None:
+    closed_titles = [
+        "Clôturé · Bourse de formation en intelligence artificielle : l’EEIA 2026",
+        "Nebius x NVIDIA Global AI Hackathon 2026, closed | Qualify Africa",
+        "Closed grant — Call for Submissions: Pan-African Student Competition",
+        "AI Fellowship — Applications are no longer open",
+        "Appel à candidatures : date limite dépassée",
+        "Candidatures clôturées pour le programme de recherche",
+        "The scholarship deadline has passed",
+    ]
+    for title in closed_titles:
+        assert agent_service._web_search_title_is_closed(title) is True
+
+    closed_item = agent_service._web_search_result_item(
+        {
+            "title": closed_titles[0],
+            "url": "https://www.setondji.org/explore/opportunites/example",
+        },
+        source_id="01a2b7c3-bed6-735e-94e9-eb0e9b91e40f",
+        provider_id="tavily-search-v1",
+        retrieved_at="2026-12-30T15:00:00Z",
+    )
+    assert closed_item is not None
+    assert closed_item["metadata"]["application_status"] == "closed"
+    assert agent_service._application_status(closed_item) == "CLOSED"
+
+    active_or_unknown_titles = [
+        "MOPGA 2027: Visiting fellowship program for early career researchers",
+        "Applications open for climate journalism fellowship",
+        "Volontariat au Bénin - ANPE BENIN",
+    ]
+    for title in active_or_unknown_titles:
+        assert agent_service._web_search_title_is_closed(title) is False
+
+
+def test_climate_media_queries_do_not_fall_back_to_generic_opportunity_terms() -> None:
+    queries = dict(
+        agent_service._build_web_discovery_queries(
+            "Find climate journalism opportunities and environmental research in Africa"
+        )
+    )
+    regional_query = queries["benin_west_africa_opportunity_portals"]
+    assert "climate fellowships" in regional_query
+    assert "journalism fellowships" in regional_query
+    assert "site:wascal.org" in regional_query
+    assert "site:climatetracker.org" in regional_query
+    assert "scholarships" not in regional_query
+    assert "internships" not in regional_query
 
 
 def test_planned_web_discovery_selects_the_best_variant_for_each_source_family() -> None:
@@ -752,6 +909,124 @@ def test_planned_web_discovery_selects_the_best_variant_for_each_source_family()
     assert details[3]["plan_metadata"]["query_id"] == "q003"
     assert details[4]["plan_metadata"]["query_id"] == "q004"
     assert all(len(entry["query"]) <= 500 for entry in details)
+
+
+def test_agent_search_plan_payload_bounds_generated_topic_terms_to_api_contract() -> None:
+    long_term = "intelligence artificielle et apprentissage automatique " * 8
+    query = "Trouve des formations en intelligence artificielle au Bénin"
+    payload = agent_service._build_agent_search_plan_payload(
+        query,
+        {"categories": ["TRAINING"], "query_terms": [long_term]},
+    )
+
+    assert payload is not None
+    assert all(
+        1 <= len(term) <= 160
+        for terms in payload["topics_by_language"].values()
+        for term in terms
+    )
+
+
+def test_summer_school_is_a_training_search_category() -> None:
+    plan = agent_service.plan_instruction(
+        "Recherche l’École d’Été sur l’Intelligence Artificielle (EEIA) 2026 au Bénin."
+    )
+    assert "TRAINING" in plan["categories"]
+
+
+def test_agent_search_plan_compacts_long_detail_prompts_and_keeps_program_acronym() -> None:
+    query = (
+        "Recherche l’École d’Été sur l’Intelligence Artificielle (EEIA) 2026 au Bénin. "
+        "Je souhaite connaître l’organisateur, le lieu, le contenu, les objectifs, le public, "
+        "les conditions d’admission, les dates, la durée, les frais et le lien officiel. "
+        "Présente les faits confirmés et les inconnues sans rien inventer."
+    )
+    plan = agent_service.plan_instruction(query)
+    payload = agent_service._build_agent_search_plan_payload(query, plan)
+
+    assert payload is not None
+    assert payload["intent"] == "Recherche l’École d’Été sur l’Intelligence Artificielle (EEIA) 2026 au Bénin."
+    assert len(payload["intent"]) <= 360
+    assert "training" in payload["categories"]
+    assert payload["keywords_by_language"] == {
+        "fr": ["EEIA 2026"],
+        "en": ["EEIA 2026"],
+    }
+    assert all(
+        len(value) <= 500
+        for value in [payload["intent"]]
+    )
+
+
+def test_specific_named_summer_school_target_is_extracted_and_filters_similar_courses() -> None:
+    query = (
+        "Recherche l’École d’Été sur l’Intelligence Artificielle (EEIA) 2026 au Bénin. "
+        "Je souhaite connaître l’organisateur, les dates et le lien officiel."
+    )
+    target = agent_service._extract_specific_program_target(query)
+    assert target is not None
+    assert "EEIA" in target
+
+    exact = agent_service._web_search_result_item(
+        {"title": "EEIA 2026 – École d’Été sur l’Intelligence Artificielle au Bénin", "url": "https://example.org/eeia"},
+        source_id="01a29233-74a7-760e-94e9-eb0e9b91e40f",
+        provider_id="tavily-search-v1",
+        retrieved_at="2026-12-30T12:00:00Z",
+    )
+    unrelated = agent_service._web_search_result_item(
+        {"title": "Bénin : une formation en Intelligence Artificielle de l’Université de Parakou", "url": "https://example.org/parakou-ai"},
+        source_id="01a29233-74a7-760e-94e9-eb0e9b91e40f",
+        provider_id="tavily-search-v1",
+        retrieved_at="2026-12-30T12:00:00Z",
+    )
+    assert exact is not None and unrelated is not None
+    plan = agent_service.plan_instruction(query)
+    plan["specific_program_target"] = target
+    ranked = agent_service._rank_catalog([exact, unrelated], plan)
+    assert [candidate["item"]["title"] for candidate in ranked] == [exact["title"]]
+    assert agent_service._web_search_title_matches_specific_program(
+        "ACCUEIL | École d’Eté sur l’Intelligence Artificielle",
+        target,
+        "https://www.eeia.bj/",
+    ) is True
+
+
+def test_specific_program_no_result_summary_explains_exact_match_was_not_found() -> None:
+    target = "École d’Été sur l’Intelligence Artificielle (EEIA) 2026 au Bénin"
+    summary = agent_service._assistant_summary(
+        plan={"specific_program_target": target},
+        raw_count=0,
+        results=[],
+        catalog_complete=True,
+        pages_read=1,
+        web_search_count=5,
+    )
+    assert "aucune annonce correspondant précisément" in summary
+    assert "EEIA" in summary
+
+
+def test_fallback_discovery_query_preserves_specific_program_name() -> None:
+    query = (
+        "Recherche l’École d’Été sur l’Intelligence Artificielle (EEIA) 2026 au Bénin. "
+        "Je souhaite connaître l’organisateur et les conditions d’admission."
+    )
+    plan = agent_service.plan_instruction(query)
+    queries = agent_service._build_web_discovery_queries(query, plan=plan)
+    assert queries
+    assert all("EEIA" in expanded_query for _, expanded_query in queries)
+    assert all(len(expanded_query) <= 500 for _, expanded_query in queries)
+    regional_query = dict(queries)["benin_west_africa_opportunity_portals"]
+    assert "site:eeia.bj" in regional_query
+    assert "site:beninexcellence.org" in regional_query
+
+
+def test_ai_benin_directory_and_training_partnership_news_are_excluded() -> None:
+    assert agent_service._web_search_title_is_directory(
+        "IA Bénin - Formations en Intelligence Artificielle"
+    ) is True
+    assert agent_service._web_search_title_is_news_article(
+        "Benin Partners With China to Expand AI Training for Young People – FAME Foundation"
+    ) is True
 
 
 def test_agent_search_plan_payload_maps_categories_topics_and_benin_scope() -> None:
@@ -850,6 +1125,24 @@ async def test_fetch_agent_search_plan_falls_back_only_when_agent_route_is_missi
 
 
 @pytest.mark.asyncio
+async def test_fetch_agent_search_plan_falls_back_when_request_contract_is_rejected() -> None:
+    client = FakeAsyncClient(
+        response=FakeUpstreamResponse({"detail": "request validation failed"}, status_code=422)
+    )
+
+    queries, warning, planning_note = await agent_service._fetch_agent_search_plan_queries(
+        client,
+        "Trouve des formations gratuites en intelligence artificielle au Bénin",
+        plan={"categories": ["TRAINING"], "query_terms": ["intelligence artificielle"]},
+    )
+
+    assert queries is None
+    assert warning is None
+    assert planning_note is not None
+    assert "recherche multi-sources standard a été utilisée" in planning_note
+
+
+@pytest.mark.asyncio
 async def test_fetch_agent_search_plan_rejects_a_response_that_claims_provider_calls() -> None:
     client = FakeAsyncClient(
         response=FakeUpstreamResponse(
@@ -871,6 +1164,50 @@ async def test_fetch_agent_search_plan_rejects_a_response_that_claims_provider_c
     assert warning is not None
     assert "statut d'exécution" in warning
     assert planning_note is None
+
+
+@pytest.mark.asyncio
+async def test_multi_source_web_discovery_uses_deterministic_fallback_after_planner_422(monkeypatch) -> None:
+    source_id = "01a29233-74a7-7608-9f93-3483853fa4d5"
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_WEB_SEARCH_SOURCE_ID", source_id)
+
+    class FallbackClient:
+        def __init__(self) -> None:
+            self.plan_calls = 0
+            self.search_calls: list[dict] = []
+
+        async def post(self, url: str, *, json: dict, headers: dict):
+            if url.endswith("/api/v1/search/plan"):
+                self.plan_calls += 1
+                return FakeUpstreamResponse({"detail": "request validation failed"}, status_code=422)
+            self.search_calls.append(json)
+            return FakeUpstreamResponse(
+                {
+                    "source_id": source_id,
+                    "provider_id": "tavily-search-v1",
+                    "query": json["query"],
+                    "retrieved_at": "2026-12-27T12:00:00Z",
+                    "persisted": False,
+                    "results_are_verified_opportunities": False,
+                    "results": [],
+                }
+            )
+
+    client = FallbackClient()
+    items, warning, attempted, family_counts = await agent_service._fetch_multi_source_web_discovery(
+        client,
+        "Trouve des formations gratuites en intelligence artificielle au Bénin",
+        plan={"categories": ["TRAINING"], "query_terms": ["intelligence artificielle"]},
+    )
+
+    assert client.plan_calls == 1
+    assert len(client.search_calls) == agent_service.MAX_WEB_DISCOVERY_QUERIES
+    assert attempted is True
+    assert items == []
+    assert family_counts == {}
+    assert warning is not None
+    assert "recherche multi-sources standard a été utilisée" in warning
+    assert all(len(call["query"]) <= 500 for call in client.search_calls)
 
 
 @pytest.mark.asyncio
@@ -1040,9 +1377,195 @@ def test_web_search_lead_is_always_potential_and_warns_about_unverified_fields()
     assert result["source_verification_status"] == "WEB_LINK_ONLY"
     assert result["source_use_mode"] == "LINK_ONLY"
     assert "n'a pas ouvert ni analysé" in result["attribution"]
-    assert any("n'a pas ouvert ni analysé" in warning for warning in result["warnings"])
+    assert any("page d'origine n'a pas été consultée" in warning for warning in result["warnings"])
     assert result["eligibility_text"] is None
 
+
+
+@pytest.mark.asyncio
+async def test_official_page_inspection_promotes_only_governed_source_facts(monkeypatch) -> None:
+    source_id = "01a29233-74a7-7608-9f93-3483853fa4d5"
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_SERVICE_TOKEN", "internal-test-token")
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_BASE_URL", "http://agent.test")
+    lead = agent_service._web_search_result_item(
+        {
+            "title": "École d’été sur l’intelligence artificielle",
+            "url": "https://eeia.example.test/programme",
+        },
+        source_id=source_id,
+        provider_id="tavily-search-v1",
+        retrieved_at="2026-12-30T12:00:00Z",
+    )
+    assert lead is not None
+
+    payload = {
+        "provider_source_id": "01a29233-74a7-7608-9f93-3483853fa4d5",
+        "page_title": "Programme officiel",
+        "page_description": "Présentation du programme.",
+        "page_url": "https://eeia.example.test/programme",
+        "fetched_at": "2026-12-30T12:05:00Z",
+        "fields": [
+            {
+                "field_path": "application.opening_date",
+                "status": "explicit",
+                "facts": [
+                    {
+                        "value": "2027-03-01",
+                        "quote": "Ouverture des candidatures : 1er mars 2027.",
+                        "source_url": "https://eeia.example.test/programme",
+                        "observed_at": "2026-12-30T12:05:00Z",
+                        "locator": "body_text",
+                    }
+                ],
+            },
+            {
+                "field_path": "opportunity.organizer",
+                "status": "explicit",
+                "facts": [
+                    {
+                        "value": "Fondation Vallet",
+                        "quote": "Organisé par : Fondation Vallet.",
+                        "source_url": "https://eeia.example.test/programme",
+                        "observed_at": "2026-12-30T12:05:00Z",
+                        "locator": "body_text",
+                    }
+                ],
+            },
+            {
+                "field_path": "application.deadline",
+                "status": "explicit",
+                "facts": [
+                    {
+                        "value": "2027-03-31",
+                        "quote": "Date limite : 31 mars 2027.",
+                        "source_url": "https://eeia.example.test/programme",
+                        "observed_at": "2026-12-30T12:05:00Z",
+                        "locator": "body_text",
+                    }
+                ],
+            },
+            {
+                "field_path": "eligibility.countries",
+                "status": "explicit",
+                "facts": [
+                    {
+                        "value": "Bénin, Togo et Sénégal",
+                        "quote": "Pays éligibles : Bénin, Togo et Sénégal.",
+                        "source_url": "https://eeia.example.test/programme",
+                        "observed_at": "2026-12-30T12:05:00Z",
+                        "locator": "body_text",
+                    }
+                ],
+            },
+            {
+                "field_path": "opportunity.location",
+                "status": "explicit",
+                "facts": [
+                    {
+                        "value": "Godomey, Bénin",
+                        "quote": "Lieu : Godomey, Bénin.",
+                        "source_url": "https://eeia.example.test/programme",
+                        "observed_at": "2026-12-30T12:05:00Z",
+                        "locator": "body_text",
+                    }
+                ],
+            },
+            {
+                "field_path": "eligibility.description",
+                "status": "explicit",
+                "facts": [
+                    {
+                        "value": "Être en Terminale scientifique ou à l’université.",
+                        "quote": "Conditions d’admission : Être en Terminale scientifique ou à l’université.",
+                        "source_url": "https://eeia.example.test/programme",
+                        "observed_at": "2026-12-30T12:05:00Z",
+                        "locator": "body_text",
+                    }
+                ],
+            },
+        ],
+    }
+
+    class InspectionClient(FakeAsyncClient):
+        async def post(self, url: str, *, json: dict, headers: dict):
+            self.post_calls.append({"url": url, "json": json, "headers": headers})
+            return FakeUpstreamResponse(payload)
+
+    client = InspectionClient(response=FakeUpstreamResponse({}))
+    attempted, inspected = await agent_service._inspect_official_page_leads(
+        client, [lead]
+    )
+
+    assert (attempted, inspected) == (1, 1)
+    assert client.post_calls[0]["url"].endswith(
+        "/api/v1/official-pages/inspect-for-akin"
+    )
+    assert client.post_calls[0]["json"] == {
+        "page_url": "https://eeia.example.test/programme"
+    }
+    assert client.post_calls[0]["headers"]["Authorization"] == (
+        "Bearer internal-test-token"
+    )
+    metadata = lead["metadata"]
+    assert metadata["official_page_inspection_status"] == "INSPECTED"
+    assert metadata["official_page_organizer"] == "Fondation Vallet"
+    assert metadata["open_date"] == "2027-03-01"
+    assert metadata["close_date"] == "2027-03-31"
+    assert len(metadata["official_page_facts"]) == 6
+
+    plan = agent_service.plan_instruction("Recherche cette école d’été.")
+    result = agent_service._result_item(
+        agent_service._rank_catalog([lead], plan)[0], plan
+    )
+    assert result["source_verification_status"] == "OFFICIAL_PAGE_INSPECTED"
+    assert result["source_use_mode"] == "GOVERNED_OFFICIAL_PAGE_INSPECTION"
+    assert result["open_date"] == "01/03/2027"
+    assert result["close_date"] == "31/03/2027"
+    assert result["benin_specific_eligibility"] == "EXPLICITLY_CONFIRMED"
+    assert result["agency"] == "Fondation Vallet"
+    assert any(
+        fact["field_path"] == "opportunity.organizer"
+        and fact["quote"] == "Organisé par : Fondation Vallet."
+        for fact in result["official_page_facts"]
+    )
+    assert any(
+        fact["field_path"] == "opportunity.location"
+        and fact["value"] == "Godomey, Bénin"
+        for fact in result["official_page_facts"]
+    )
+    assert not any("page d'origine n'a pas été consultée" in warning for warning in result["warnings"])
+
+
+@pytest.mark.asyncio
+async def test_official_page_inspection_permission_denial_keeps_link_unverified() -> None:
+    lead = agent_service._web_search_result_item(
+        {
+            "title": "Research fellowship",
+            "url": "https://provider.example.test/fellowship",
+        },
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2026-12-30T12:00:00Z",
+    )
+    assert lead is not None
+
+    class ForbiddenClient(FakeAsyncClient):
+        async def post(self, url: str, *, json: dict, headers: dict):
+            self.post_calls.append({"url": url, "json": json, "headers": headers})
+            return FakeUpstreamResponse({"detail": "not approved"}, status_code=403)
+
+    attempted, inspected = await agent_service._inspect_official_page_leads(
+        ForbiddenClient(response=FakeUpstreamResponse({})), [lead]
+    )
+
+    assert (attempted, inspected) == (1, 0)
+    assert lead["metadata"]["official_page_inspection_status"] == "SOURCE_PERMISSION_DENIED"
+    plan = agent_service.plan_instruction("Trouve ce fellowship.")
+    result = agent_service._result_item(
+        agent_service._rank_catalog([lead], plan)[0], plan
+    )
+    assert result["source_verification_status"] == "WEB_LINK_ONLY"
+    assert any("page d'origine n'a pas été consultée" in warning for warning in result["warnings"])
 
 def test_web_search_lead_discards_missing_or_invalid_provider_fields() -> None:
     assert (
@@ -1209,7 +1732,7 @@ async def test_execute_instruction_merges_web_search_leads_as_unverified_potenti
     assert result["result_count"] == 1
     assert result["results"][0]["match_level"] == "POTENTIAL"
     assert any(
-        "pas encore vérifiée" in warning for warning in result["results"][0]["warnings"]
+        "Piste Web non vérifiée" in warning for warning in result["results"][0]["warnings"]
     )
     assert result["result_summary"]["catalog_count"] == 0
     assert result["result_summary"]["web_search_count"] == 1
@@ -1378,7 +1901,7 @@ async def test_execute_instruction_reports_web_leads_actually_shown_to_the_user(
     assert len(displayed_web_items) == 3
     assert all(item["match_level"] == "POTENTIAL" for item in displayed_web_items)
     assert all(
-        any("pas encore vérifiée" in warning for warning in item["warnings"])
+        any("Piste Web non vérifiée" in warning for warning in item["warnings"])
         for item in displayed_web_items
     )
 
@@ -1498,13 +2021,49 @@ async def test_fetch_web_search_leads_requires_unverified_non_persistent_respons
     assert warning is not None and "non vérifiée" in warning
 
 
-def test_application_deadline_parser_supports_grants_gov_and_iso_dates() -> None:
+def test_application_deadline_parser_supports_grants_gov_iso_and_unambiguous_french_dates() -> None:
     from datetime import date
 
+    # Ambiguous slash dates keep the documented Grants.gov MM/DD/YYYY convention.
     assert agent_service._parse_source_date("05/07/2027") == date(2027, 5, 7)
     assert agent_service._parse_source_date("2027-05-07") == date(2027, 5, 7)
     assert agent_service._parse_source_date("2027-05-07T20:00:00Z") == date(2027, 5, 7)
+    # Day-first numeric dates are accepted when the month-first reading is impossible.
+    assert agent_service._parse_source_date("31/12/2027") == date(2027, 12, 31)
+    assert agent_service._parse_source_date("31-12-2027") == date(2027, 12, 31)
+    assert agent_service._parse_source_date("31.12.2027") == date(2027, 12, 31)
+    assert agent_service._parse_source_date("05.07.2027") is None
     assert agent_service._parse_source_date("not-a-date") is None
+
+
+def test_program_schedule_dates_and_cohort_are_separate_from_application_deadline() -> None:
+    item = _item(title="AI fellowship 2027 cohort")
+    item["metadata"].update({
+        "cohort_name": "2027 intake",
+        "program_start_date": "2027-09-01",
+        "program_end_date": "2028-06-30",
+    })
+    item["metadata"].pop("close_date", None)
+
+    assert agent_service._application_deadline(item["metadata"]) is None
+    assert agent_service._application_status(item) == "DEADLINE_NOT_SPECIFIED"
+
+    plan = agent_service.plan_instruction("Trouve des bourses")
+    result = agent_service._result_item(agent_service._rank_catalog([item], plan)[0], plan)
+
+    assert result["close_date"] is None
+    assert result["cohort_label"] == "2027 intake"
+    assert result["program_start_date"] == "01/09/2027"
+    assert result["program_end_date"] == "30/06/2028"
+
+
+def test_program_end_date_never_closes_applications() -> None:
+    item = _item(title="Long-running research programme")
+    item["metadata"].update({"program_end_date": "2026-12-01"})
+    item["metadata"].pop("close_date", None)
+
+    assert agent_service._application_deadline(item["metadata"]) is None
+    assert agent_service._application_status(item) == "DEADLINE_NOT_SPECIFIED"
 
 
 def test_expired_application_deadlines_are_excluded_from_active_results() -> None:
@@ -1611,6 +2170,32 @@ def test_result_item_formats_grants_gov_dates_for_french_readers() -> None:
 
     assert result["open_date"] == "15/01/2027"
     assert result["close_date"] == "07/05/2027"
+
+
+def test_future_deadline_does_not_claim_that_applications_are_already_open() -> None:
+    item = _item(title="AI fellowship with a future deadline")
+    item["metadata"]["close_date"] = "12/31/2099"
+    plan = agent_service.plan_instruction("Trouve des bourses")
+    candidate = agent_service._rank_catalog([item], plan)[0]
+
+    result = agent_service._result_item(candidate, plan)
+
+    assert result["application_status"] == "OPEN_UNTIL_DATE"
+    assert "ouverture actuelle à confirmer" in result["application_status_label"]
+    assert any("possibilité de candidater dès aujourd'hui reste à confirmer" in warning for warning in result["warnings"])
+
+
+def test_future_opening_date_is_explained_as_not_yet_open() -> None:
+    item = _item(title="AI fellowship opening next year")
+    item["metadata"]["open_date"] = "01/15/2099"
+    plan = agent_service.plan_instruction("Trouve des bourses")
+    candidate = agent_service._rank_catalog([item], plan)[0]
+
+    result = agent_service._result_item(candidate, plan)
+
+    assert result["application_status"] == "UPCOMING"
+    assert "pas encore ouvertes" in result["application_status_label"]
+    assert any("ouverture future des candidatures le 15/01/2099" in warning for warning in result["warnings"])
 
 
 
@@ -1834,6 +2419,15 @@ def test_benin_eligibility_parser_distinguishes_positive_negative_and_unknown() 
     assert agent_service._benin_eligibility_status(
         {"eligibility_text": "All nationalities may apply except applicants from Benin."}
     ) == "EXPLICITLY_RESTRICTED"
+    assert agent_service._benin_eligibility_status(
+        {"eligibility_text": "Eligible countries: Benin, Ghana and Togo."}
+    ) == "EXPLICITLY_CONFIRMED"
+    assert agent_service._benin_eligibility_status(
+        {"eligibility_text": "Programme hosted in Benin. Eligible countries: Ghana and Togo."}
+    ) == "NOT_STATED"
+    assert agent_service._benin_eligibility_status(
+        {"eligibility_text": "Training hosted in Ghana. All nationalities may apply."}
+    ) == "EXPLICITLY_CONFIRMED"
 
 
 
@@ -1907,7 +2501,7 @@ def test_catalog_doctoral_offer_is_flagged_above_first_year_undergraduate_level(
     assert any("semble supérieur à ton niveau actuel" in warning for warning in result["warnings"])
 
 
-def test_web_directory_detection_uses_only_the_discovery_title() -> None:
+def test_web_directory_detection_handles_page_numbers_and_broad_roundups() -> None:
     directory_titles = [
         "Scholarships for Beninoi Students 2026 - 2027 - Page 4",
         "Germany AI Scholarships 2026/27 | Fully Funded Master’s & PhD Opportunities",
@@ -1959,6 +2553,459 @@ def test_source_date_parser_supports_month_name_metadata_without_reading_page_te
     assert agent_service._parse_source_date("26 October 2026") == date(2026, 10, 26)
     assert agent_service._parse_source_date("03 November 2026") == date(2026, 11, 3)
     assert agent_service._parse_source_date("3 novembre 2026") == date(2026, 11, 3)
+    assert agent_service._parse_source_date("1er juin 2026") == date(2026, 6, 1)
+
+
+def test_web_search_title_deduplication_collapses_aggregator_copies_of_same_programme() -> None:
+    first = (
+        "The Carnegie Mellon University Artificial Intelligence Certificate for Africa "
+        "(Free-online course) - Opportunities For Africans"
+    )
+    duplicate = (
+        "Free Carnegie Mellon University Africa AI Certificate 2026: Apply for the "
+        "Certificate in Artificial Intelligence for Africa - Opportunities for Youth"
+    )
+    different = "Artificial Intelligence Training Course for Students in Benin"
+
+    assert agent_service._web_search_titles_are_near_duplicates(first, duplicate) is True
+    assert agent_service._web_search_titles_are_near_duplicates(first, different) is False
+
+
+def test_web_search_title_detects_explicit_application_calls_without_claiming_open_status() -> None:
+    assert agent_service._web_search_title_has_application_call_signal(
+        "Call for Applications: Artificial Intelligence Fellowship 2027"
+    ) is True
+    assert agent_service._web_search_title_has_application_call_signal(
+        "Appel à candidatures pour une bourse en intelligence artificielle"
+    ) is True
+    assert agent_service._web_search_title_has_application_call_signal(
+        "Artificial Intelligence Scholarship Programme for African Students"
+    ) is False
+    assert agent_service._web_search_title_has_application_call_signal(
+        "Artificial Intelligence Training Library: Explore Courses"
+    ) is False
+
+
+def test_rank_catalog_prioritizes_explicit_application_calls_over_generic_programme_pages() -> None:
+    source_id = "01a29233-74a7-7608-9f93-3483853fa4d5"
+    titles = (
+        "Artificial Intelligence Scholarship Programme for African Students",
+        "Call for Applications: Artificial Intelligence Scholarship 2027",
+    )
+    leads = [
+        agent_service._web_search_result_item(
+            {"title": title, "url": f"https://example.org/application-call/{index}", "score": 0.8},
+            source_id=source_id,
+            provider_id="tavily-search-v1",
+            retrieved_at="2026-12-30T15:00:00Z",
+        )
+        for index, title in enumerate(titles)
+    ]
+    assert all(lead is not None for lead in leads)
+
+    ranked = agent_service._rank_catalog(
+        [lead for lead in leads if lead is not None],
+        {"categories": ["SCHOLARSHIP"], "query_terms": ["artificial intelligence"]},
+    )
+
+    assert ranked[0]["item"]["title"] == titles[1]
+    assert any("appel ou une invitation à candidater" in reason for reason in ranked[0]["reasons"])
+    assert any("l'ouverture actuelle" in reason for reason in ranked[0]["reasons"])
+    assert any("invitation à candidater" in signal for signal in ranked[0]["item"]["metadata"]["title_signals"])
+    assert agent_service._application_status(ranked[0]["item"]) == "DEADLINE_NOT_SPECIFIED"
+    assert ranked[1]["item"]["title"] == titles[0]
+
+    closed_lead = agent_service._web_search_result_item(
+        {
+            "title": "Call for Applications: Artificial Intelligence Scholarship 2026 — Applications Closed",
+            "url": "https://example.org/closed-call",
+            "score": 0.99,
+        },
+        source_id=source_id,
+        provider_id="tavily-search-v1",
+        retrieved_at="2026-12-30T15:00:00Z",
+    )
+    assert closed_lead is not None
+    assert closed_lead["metadata"]["_akin_title_has_application_call_signal"] is True
+    assert agent_service._application_status(closed_lead) == "CLOSED"
+    assert agent_service._rank_catalog(
+        [closed_lead],
+        {"categories": ["SCHOLARSHIP"], "query_terms": ["artificial intelligence"]},
+    ) == []
+
+
+def test_web_search_title_detects_old_application_cycles_narrowly() -> None:
+    assert agent_service._web_search_title_is_stale_cycle(
+        "Appel à projets AUF 2024-2025 : le réseau LTT met en œuvre sa feuille de route",
+        current_year=2026,
+    ) is True
+    assert agent_service._web_search_title_is_stale_cycle(
+        "Call for applications: AI Training Cohort 2026-2027",
+        current_year=2026,
+    ) is False
+    assert agent_service._web_search_title_is_stale_cycle(
+        "AI training academic year 2024-2025",
+        current_year=2026,
+    ) is False
+
+
+def test_web_title_quality_filters_directories_news_and_explicit_foreign_targeting() -> None:
+    assert agent_service._web_search_title_is_directory(
+        "UN Innovation Training Library 2026: Explore Courses, Toolkits and Future-Ready Professional Skills"
+    ) is True
+    assert agent_service._web_search_title_is_directory(
+        "Your Guide to Data Science Certifications in 2026"
+    ) is True
+    assert agent_service._web_search_title_is_directory(
+        "What Is an AI Boot Camp? How to Choose a Program That Fits Your Career Goals"
+    ) is True
+    assert agent_service._web_search_title_is_directory(
+        "UNESCO External AI Courses / Formations externes de l'UNESCO sur l'IA"
+    ) is True
+    assert agent_service._web_search_title_is_directory(
+        "Meilleurs cours et certificats en Deep Learning 2026"
+    ) is True
+    assert agent_service._web_search_title_is_directory(
+        "IBM SkillsBuild Free AI, Cybersecurity & Data Learning (Courses, Credentials & Virtual Events)"
+    ) is True
+    assert agent_service._web_search_title_is_directory("RECHERCHE & VEILLE") is True
+    assert agent_service._web_search_title_is_directory("Formations AUF") is True
+    assert agent_service._web_search_title_is_directory(
+        "Intelligence Artificielle et Systèmes Éducatifs"
+    ) is True
+    assert agent_service._web_search_title_is_directory(
+        "Intelligence Artificielle et Systèmes Éducatifs | International Institute for Capacity Building in Africa"
+    ) is True
+    assert agent_service._web_search_title_is_directory(
+        "Formations AUF | Université numérique francophone"
+    ) is True
+    assert agent_service._web_search_title_is_news_article(
+        "Olympiades internationales de l'Intelligence artificielle 2026 : 02 jeunes Béninois primés"
+    ) is True
+    assert agent_service._web_search_title_is_news_article(
+        "AI Research Fellowship for African Students"
+    ) is False
+    assert agent_service._web_search_title_is_news_article(
+        "À Cotonou, 60 jeunes utilisent déjà l'IA pour résoudre les problèmes de leur ville"
+    ) is True
+    assert agent_service._web_search_title_is_news_article(
+        "Le Mois de la Francophonie 2025 à l'AUF"
+    ) is True
+    assert agent_service._web_search_title_is_news_article(
+        "L'IFIC, acteur incontournable de la formation en ligne dans l'espace francophone"
+    ) is True
+    assert agent_service._web_search_title_is_news_article(
+        "Budget 2027 du Bénin : 11,59 milliards FCFA prévus pour accélérer la transformation digitale"
+    ) is True
+    assert agent_service._web_search_title_targets_organization_audience(
+        "Team4Tech Experience AI Cohort 2026: Free AI Education Training for NGOs in Africa"
+    ) is True
+    assert agent_service._web_search_title_targets_organization_audience(
+        "Artificial Intelligence Training Course for Students in Benin"
+    ) is False
+    assert agent_service._web_search_title_targets_organization_audience(
+        "Microsoft Founders AI Skills Training 2026: Free"
+    ) is False
+    assert agent_service._web_search_title_targets_professional_audience(
+        "Microsoft Founders AI Skills Training 2026: Free"
+    ) is True
+    assert agent_service._web_search_title_targets_organization_audience(
+        "Prep-AI: Preparing policy-makers and educators for AI and inclusive digital transformation"
+    ) is False
+    assert agent_service._web_search_title_targets_professional_audience(
+        "Prep-AI: Preparing policy-makers and educators for AI and inclusive digital transformation"
+    ) is True
+    assert agent_service._web_search_title_targets_professional_audience(
+        "AI Training for Students and Educators in Benin"
+    ) is False
+    assert agent_service._web_search_title_targets_organization_audience(
+        "AI Training for NGOs and Graduate Students"
+    ) is False
+    assert "Le titre ou l'adresse semble cibler un public professionnel" in " ".join(
+        agent_service._web_search_title_signals(
+            "AI Training for Judges", "https://example.org/mooc-judges"
+        )
+    )
+    assert agent_service._web_search_title_targets_organization_audience(
+        "Intelligence artificielle et Etat de droit : un atelier régional pour outiller les institutions de"
+    ) is True
+    assert agent_service._web_search_title_targets_other_nationality(
+        "KNUST-GIZ AI for Professionals Programme: Fully Funded Training for 120 Young Ghanaian Graduates"
+    ) is True
+    assert agent_service._web_search_title_exclusively_targets_other_nationality(
+        "Scholarship for Ghanaian students only"
+    ) is True
+    assert agent_service._web_search_title_exclusively_targets_other_nationality(
+        "Bourse réservée uniquement aux étudiants ghanéens"
+    ) is True
+    assert agent_service._web_search_title_exclusively_targets_other_nationality(
+        "Training for young Ghanaian graduates"
+    ) is False
+    assert agent_service._web_search_title_targets_other_country_location(
+        "AI summer school hosted in Ghana for African applicants"
+    ) is True
+    assert agent_service._web_search_title_targets_other_country_location(
+        "Scholarship for Nigerian students"
+    ) is False
+    assert agent_service._web_search_title_targets_other_nationality(
+        "La jeunesse gabonaise enthousiaste aux perspectives d’avenir qu’offre l’intelligence artificielle"
+    ) is True
+    assert agent_service._web_search_title_is_news_article(
+        "Lancement officiel du projet Africa Digital Campus lancé au Bénin pour la formation en ligne"
+    ) is True
+    assert agent_service._web_search_url_targets_professional_audience(
+        "https://www.unesco.org/fr/artificial-intelligence/rule-law/mooc-judges"
+    ) is True
+    assert agent_service._web_search_url_targets_professional_audience(
+        "https://www.unesco.org/fr/articles/intelligence-artificielle-et-etat-de-droit-un-atelier-regional-pour-outiller-les-institutions-de"
+    ) is True
+    assert agent_service._web_search_url_is_announcement(
+        "https://www.auf.org/lancement-officiel-du-projet-africa-digital-campus-au-benin"
+    ) is True
+    assert agent_service._web_search_title_targets_other_nationality(
+        "Carnegie Mellon University Artificial Intelligence Certificate for Africa"
+    ) is False
+    assert agent_service._web_search_title_targets_other_country_location(
+        "Free AI and Tech Training in Nigeria 2026"
+    ) is True
+    assert agent_service._web_search_title_targets_other_country_location(
+        "Artificial Intelligence Training Course for Students in Benin"
+    ) is False
+    assert agent_service._web_search_title_is_explicitly_off_category(
+        "Sèmè City recrute 10 stagiaires Fellows du Benin AI Innovation Lab (H/F)",
+        {"TRAINING"},
+    ) is True
+    assert agent_service._web_search_title_is_explicitly_off_category(
+        "Carnegie Mellon University Artificial Intelligence Certificate for Africa",
+        {"TRAINING"},
+    ) is False
+    assert agent_service._web_search_title_is_explicitly_off_category(
+        "Séminaire subrégional sur les compétences numériques et en intelligence artificielle",
+        {"TRAINING"},
+    ) is True
+    assert agent_service._web_search_title_is_explicitly_off_category(
+        "Bachelor of Science in Data Science & Artificial Intelligence | Coursera",
+        {"TRAINING"},
+    ) is True
+
+
+def test_rank_catalog_excludes_non_opportunity_web_pages_and_wrong_audience_titles() -> None:
+    source_id = "01a29233-74a7-7608-9f93-3483853fa4d5"
+    titles = [
+        "UN Innovation Training Library 2026: Explore Courses, Toolkits and Future-Ready Professional Skills",
+        "Olympiades internationales de l'Intelligence artificielle 2026 : 02 jeunes Béninois primés",
+        "Sèmè City recrute 10 stagiaires Fellows du Benin AI Innovation Lab (H/F)",
+        "KNUST-GIZ AI for Professionals Programme: Fully Funded Training for 120 Young Ghanaian Graduates",
+        "Free AI and Tech Training in Nigeria 2026 - OpportunityLab",
+        "Team4Tech Experience AI Cohort 2026: Free AI Education Training for NGOs in Africa",
+        "Unlocking AI for Nonprofits",
+        "What Is an AI Boot Camp? How to Choose a Program That Fits Your Career Goals",
+        "UNESCO External AI Courses / Formations externes de l'UNESCO sur l'IA",
+        "Meilleurs cours et certificats en Deep Learning 2026",
+        "RECHERCHE & VEILLE",
+        "Prep-AI: Preparing policy-makers and educators for AI and inclusive digital transformation",
+        "L'IFIC, acteur incontournable de la formation en ligne dans l'espace francophone",
+        "Le Mois de la Francophonie 2025 à l'AUF",
+        "À Cotonou, 60 jeunes utilisent déjà l'IA pour résoudre les problèmes de leur ville",
+        "La jeunesse gabonaise enthousiaste aux perspectives d’avenir qu’offre l’intelligence artificielle",
+        "Lancement officiel du projet Africa Digital Campus lancé au Bénin pour la formation en ligne",
+        "Intelligence Artificielle et Systèmes Éducatifs | International Institute for Capacity Building in Africa",
+        "Intelligence artificielle et Etat de droit : un atelier régional pour outiller les institutions de",
+        "Séminaire subrégional sur les compétences numériques et en intelligence artificielle",
+        "Budget 2027 du Bénin : 11,59 milliards FCFA prévus pour accélérer la transformation digitale",
+        "Bachelor of Science in Data Science & Artificial Intelligence | Coursera",
+        "Carnegie Mellon University Artificial Intelligence Certificate for Africa",
+        "Artificial Intelligence Training Course for Students in Benin",
+    ]
+    leads = [
+        agent_service._web_search_result_item(
+            {"title": title, "url": f"https://example.org/{index}", "score": 0.9},
+            source_id=source_id,
+            provider_id="tavily-search-v1",
+            retrieved_at="2026-12-30T15:00:00Z",
+        )
+        for index, title in enumerate(titles)
+    ]
+    assert all(lead is not None for lead in leads)
+
+    ranked = agent_service._rank_catalog(
+        [lead for lead in leads if lead is not None],
+        {
+            "categories": ["TRAINING"],
+            "query_terms": ["artificial intelligence"],
+            "benin_preference": True,
+            "student_preference": True,
+        },
+    )
+
+    ranked_titles = {candidate["item"]["title"] for candidate in ranked}
+    assert ranked_titles == {
+        "Carnegie Mellon University Artificial Intelligence Certificate for Africa",
+        "Artificial Intelligence Training Course for Students in Benin",
+        "KNUST-GIZ AI for Professionals Programme: Fully Funded Training for 120 Young Ghanaian Graduates",
+        "Free AI and Tech Training in Nigeria 2026 - OpportunityLab",
+    }
+    geographic_candidates = {
+        candidate["item"]["title"]: candidate
+        for candidate in ranked
+    }
+    ghana_candidate = geographic_candidates[
+        "KNUST-GIZ AI for Professionals Programme: Fully Funded Training for 120 Young Ghanaian Graduates"
+    ]
+    nigeria_candidate = geographic_candidates[
+        "Free AI and Tech Training in Nigeria 2026 - OpportunityLab"
+    ]
+    assert any("autre nationalité" in reason for reason in ghana_candidate["reasons"])
+    assert any("autre pays" in reason for reason in nigeria_candidate["reasons"])
+    assert any(
+        "autre nationalité" in signal
+        for signal in ghana_candidate["item"]["metadata"]["title_signals"]
+    )
+    assert any(
+        "situe le programme dans un autre pays" in signal
+        for signal in nigeria_candidate["item"]["metadata"]["title_signals"]
+    )
+
+
+def test_beninese_search_excludes_explicit_foreign_nationality_only_calls() -> None:
+    source_id = "01a29233-74a7-7608-9f93-3483853fa4d5"
+    lead = agent_service._web_search_result_item(
+        {
+            "title": "Scholarship for Ghanaian students only in Artificial Intelligence",
+            "url": "https://example.org/ghanaian-students-only",
+            "score": 0.99,
+        },
+        source_id=source_id,
+        provider_id="tavily-search-v1",
+        retrieved_at="2026-12-30T15:00:00Z",
+    )
+    assert lead is not None
+    assert lead["metadata"]["_akin_other_nationality_targeted"] is True
+    assert lead["metadata"]["_akin_other_nationality_exclusive"] is True
+
+    ranked = agent_service._rank_catalog(
+        [lead],
+        {
+            "categories": ["SCHOLARSHIP"],
+            "query_terms": ["artificial intelligence"],
+            "benin_preference": True,
+            "require_benin_specific_eligibility": True,
+        },
+    )
+    assert ranked == []
+
+
+def test_rank_catalog_free_ai_training_filters_the_exact_screenshot_results() -> None:
+    titles = [
+        "The Carnegie Mellon University Artificial Intelligence Certificate for Africa (Free-online course) | Opportunities For Africans",
+        "Udacity AWS AI & ML Scholars Program 2026: Free AI & Machine Learning Training for Future Tech Leaders - Opportunities for Youth",
+        "Microsoft Founders AI Skills Training 2026: Free",
+        "ITU-UNDP Free Online Course 2026: Responsible Digital Transformation, AI and Data Governance Impact Assessments - Opportunities for Youth",
+        "IBM SkillsBuild Free AI, Cybersecurity & Data Learning (Courses, Credentials & Virtual Events)",
+        "Free UN SDG:Learn Evaluation for Sustainable Development Learning Pathway 2026 | Access Free Courses from UNIDO, World Bank Group, and UNDP",
+        "Andela AI Engineering Bootcamp 2026 - Opportunity Desk",
+        "Appel à projets AUF 2024-2025 : le réseau LTT met en œuvre sa feuille de route - AUF",
+        "AI Security Engineer Bootcamp | Coursera",
+        "7-Day Practical AI Bootcamp: Build AI Apps, RAG, and Agents | Coursera",
+    ]
+    leads = [
+        agent_service._web_search_result_item(
+            {"title": title, "url": f"https://example.org/screenshot/{index}", "score": 0.95},
+            source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+            provider_id="tavily-search-v1",
+            retrieved_at="2026-12-30T19:00:00Z",
+        )
+        for index, title in enumerate(titles)
+    ]
+    assert all(lead is not None for lead in leads)
+
+    plan = {
+        "categories": ["TRAINING"],
+        "query_terms": ["artificial intelligence"],
+        "benin_preference": True,
+        "student_preference": True,
+        "free_training_preference": True,
+    }
+    ranked = agent_service._rank_catalog(
+        [lead for lead in leads if lead is not None], plan
+    )
+
+    assert {candidate["item"]["title"] for candidate in ranked} == {
+        "The Carnegie Mellon University Artificial Intelligence Certificate for Africa (Free-online course) | Opportunities For Africans",
+        "Udacity AWS AI & ML Scholars Program 2026: Free AI & Machine Learning Training for Future Tech Leaders - Opportunities for Youth",
+        "ITU-UNDP Free Online Course 2026: Responsible Digital Transformation, AI and Data Governance Impact Assessments - Opportunities for Youth",
+    }
+    assert all(
+        any("Le titre annonce une formation gratuite" in reason for reason in candidate["reasons"])
+        for candidate in ranked
+    )
+
+
+def test_rank_catalog_excludes_professional_mooc_from_student_search_using_url_slug() -> None:
+    lead = agent_service._web_search_result_item(
+        {
+            "title": "IA et État de droit : renforcement des capacités pour les systèmes",
+            "url": "https://www.unesco.org/fr/artificial-intelligence/rule-law/mooc-judges",
+        },
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2026-12-30T15:00:00Z",
+    )
+    assert lead is not None
+    assert lead["metadata"]["_akin_organization_targeted"] is False
+    assert lead["metadata"]["_akin_professional_audience_targeted"] is True
+    ranked = agent_service._rank_catalog(
+        [lead],
+        {
+            "categories": ["TRAINING"],
+            "query_terms": ["artificial intelligence"],
+            "student_preference": True,
+            "benin_preference": True,
+        },
+    )
+    assert ranked == []
+
+
+def test_student_search_excludes_professional_only_titles_but_keeps_mixed_audiences() -> None:
+    source_id = "01a29233-74a7-7608-9f93-3483853fa4d5"
+    titles = (
+        "Artificial Intelligence Training for Judges and Public Officials",
+        "Artificial Intelligence Training for Students and Judges",
+        "Artificial Intelligence Training for Young Founders",
+        "Artificial Intelligence Programme for NGOs and Nonprofit Organizations",
+        "Artificial Intelligence Training for NGOs and Graduate Students",
+    )
+    leads = [
+        agent_service._web_search_result_item(
+            {"title": title, "url": f"https://example.org/audience/{index}", "score": 0.9},
+            source_id=source_id,
+            provider_id="tavily-search-v1",
+            retrieved_at="2026-12-30T15:00:00Z",
+        )
+        for index, title in enumerate(titles)
+    ]
+    assert all(lead is not None for lead in leads)
+    leads = [lead for lead in leads if lead is not None]
+
+    assert leads[0]["metadata"]["_akin_professional_audience_targeted"] is True
+    assert leads[1]["metadata"]["_akin_professional_audience_targeted"] is False
+    assert leads[2]["metadata"]["_akin_professional_audience_targeted"] is False
+    assert leads[3]["metadata"]["_akin_organization_targeted"] is True
+    assert leads[4]["metadata"]["_akin_organization_targeted"] is False
+
+    ranked = agent_service._rank_catalog(
+        leads,
+        {
+            "categories": ["TRAINING"],
+            "query_terms": ["artificial intelligence"],
+            "student_preference": True,
+        },
+    )
+    assert {candidate["item"]["title"] for candidate in ranked} == {
+        titles[1],
+        titles[2],
+        titles[4],
+    }
 
 
 def test_web_directory_detection_uses_only_the_discovery_title() -> None:
@@ -1967,6 +3014,9 @@ def test_web_directory_detection_uses_only_the_discovery_title() -> None:
         "Germany AI Scholarships 2026/27 | Fully Funded Master’s & PhD Opportunities",
         "15 AI and Machine Learning Internships for Students and Graduates to Apply for in October 2026",
         "Scholarships, grants and fellowships for Beninese applicants 2027",
+        "Scholarships in Benin for International students 2026-2027 | ScholarshipTab",
+        "Scholarships In Chad for African Students 2026-2027 | ScholarshipTab",
+        "AI and Tech Fellowships, Grants and Programmes Open Now",
     ]
     for title in directory_titles:
         assert agent_service._web_search_title_is_directory(title) is True
@@ -2012,12 +3062,44 @@ def test_tavily_discover_only_results_do_not_analyze_or_retain_original_site_sni
     assert ranked
     result = agent_service._result_item(ranked[0], plan)
     assert result["source_verification_status"] == "WEB_LINK_ONLY"
+    assert result["application_status_label"] == (
+        "Date limite non examinée : Akin n'a conservé que le lien de la page"
+    )
     assert result["source_use_mode"] == "LINK_ONLY"
     assert result["origin_host"] == "example.org"
     assert result["benin_specific_eligibility"] == "NOT_STATED"
     assert result["funding_coverage"] == "NOT_SPECIFIED"
-    assert any("n'a pas ouvert ni analysé" in warning for warning in result["warnings"])
+    assert "Thème mentionné : intelligence artificielle." in result["title_signals"]
+    assert any("page d'origine n'a pas été consultée" in warning for warning in result["warnings"])
     assert result["eligibility_text"] is None
+
+
+def test_web_search_title_signals_explain_visible_clues_without_claiming_verification() -> None:
+    signals = agent_service._web_search_title_signals(
+        "École d’Été sur l’Intelligence Artificielle (EEIA) 2026 : formation gratuite en IA au Bénin",
+        "https://setondji.org/eeia-2026",
+    )
+
+    assert "Format annoncé : école d’été." in signals
+    assert "Thème mentionné : intelligence artificielle." in signals
+    assert any("Bénin est cité dans le titre" in signal for signal in signals)
+    assert any("Gratuité annoncée dans le titre" in signal for signal in signals)
+    assert any("2026" in signal for signal in signals)
+    assert "Sigle ou identifiant visible dans le titre : EEIA 2026." in signals
+    assert all("confirm" in signal.lower() or "mentionné" in signal.lower() or "annoncé" in signal.lower() or "cité" in signal.lower() or "thème" in signal.lower() or "format" in signal.lower() or "année" in signal.lower() or "frais" in signal.lower() or "étudiants" in signal.lower() or "sigle" in signal.lower() for signal in signals)
+
+    social_signals = agent_service._web_search_title_signals(
+        "Bénin Emploi + on Facebook: FORMATION À ACCÈS GRATUIT SUR L’IA",
+        "https://www.facebook.com/beninempli/posts/123",
+    )
+    assert any("réseau social" in signal for signal in social_signals)
+    assert any("Gratuité annoncée dans le titre" in signal for signal in social_signals)
+
+
+def test_web_course_roundup_title_is_excluded_from_individual_training_leads() -> None:
+    assert agent_service._web_search_title_is_directory(
+        "Free Machine Learning Courses & Certificates [2026] | Coursera"
+    ) is True
 
 
 def test_web_source_usage_policy_allows_only_query_scoped_unesco_content_and_blocks_restricted_hosts() -> None:
@@ -2100,7 +3182,7 @@ def test_unesco_search_results_are_link_only_until_a_direct_fetch_path_exists() 
     assert result["source_verification_status"] == "WEB_LINK_ONLY"
     assert result["attribution"].startswith("Lien découvert via Tavily Search")
     assert result["eligibility_text"] is None
-    assert any("n'a pas ouvert ni analysé" in warning for warning in result["warnings"])
+    assert any("page d'origine n'a pas été consultée" in warning for warning in result["warnings"])
 
 
 def test_akin_summary_separates_catalog_fields_from_unanalysed_web_links() -> None:
@@ -2134,9 +3216,11 @@ def test_akin_summary_separates_catalog_fields_from_unanalysed_web_links() -> No
         pages_read=17,
         web_search_count=42,
     )
-    assert "1 admissibilité(s) béninoise(s) explicitement confirmée(s)" in summary
-    assert "La recherche Web apporte 1 lien(s) institutionnel(s) à consulter" in summary
-    assert "leur contenu, leurs dates, leur public, leur éligibilité et leur financement n'ont pas été analysés par Akin" in summary
+    assert "2 piste(s) pertinente(s)" in summary
+    assert "1 fiche(s) du catalogue et 1 lien(s) Web" in summary
+    assert "restent à vérifier sur leur page d’origine" in summary
+    assert "admissibilité(s) béninoise(s)" not in summary
+    assert len(summary) < 260
 
 
 def test_student_and_full_funding_preferences_deprioritize_unknown_fields() -> None:

@@ -1189,7 +1189,7 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
                   Padding(
                     padding: const EdgeInsets.only(top: AppSpacing.xs),
                     child: Text(
-                      '${results.length - 3} autre(s) opportunité(s)',
+                      '${results.length - 3} autre(s) piste(s)',
                       style: const TextStyle(
                         color: Color(0xFF927F73),
                         fontSize: 10,
@@ -1200,7 +1200,7 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
                 OutlinedButton.icon(
                   onPressed: () => _openOpportunities(message),
                   icon: const Icon(Icons.arrow_outward_rounded, size: 15),
-                  label: const Text('Voir les opportunités dans EventLink'),
+                  label: const Text('Voir les résultats dans EventLink'),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: const Color(0xFFB7653B),
                     backgroundColor: const Color(0xFFFFF8F2),
@@ -1262,13 +1262,15 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
   }
 
   Widget _buildResultPreview(AgentOpportunityResult result) {
-    final type = switch (result.opportunityType) {
-      'SCHOLARSHIP' => 'Bourse',
-      'FELLOWSHIP' => 'Fellowship',
-      'INTERNSHIP' => 'Stage',
-      'TRAINING' => 'Formation',
-      _ => 'Opportunité',
-    };
+    final type = result.isWebSearchLead
+        ? 'Piste à vérifier'
+        : switch (result.opportunityType) {
+            'SCHOLARSHIP' => 'Bourse',
+            'FELLOWSHIP' => 'Fellowship',
+            'INTERNSHIP' => 'Stage',
+            'TRAINING' => 'Formation',
+            _ => 'Opportunité',
+          };
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.only(bottom: 7),

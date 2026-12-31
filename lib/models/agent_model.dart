@@ -129,6 +129,9 @@ class AgentOpportunityResult {
   final String? publishedAt;
   final String? openDate;
   final String? closeDate;
+  final String? programStartDate;
+  final String? programEndDate;
+  final String? cohortLabel;
   final String? applicationStatus;
   final String? applicationStatusLabel;
   final String? publicationFreshness;
@@ -151,6 +154,13 @@ class AgentOpportunityResult {
   final List<String> matchReasons;
   final List<String> warnings;
   final List<Map<String, dynamic>> evidence;
+  final List<String> titleSignals;
+  final String? officialPageInspectionStatus;
+  final String? officialPageTitle;
+  final String? officialPageDescription;
+  final String? officialPageUrl;
+  final String? officialPageFetchedAt;
+  final List<Map<String, dynamic>> officialPageFacts;
   final List<String> applicantTypes;
   final String? attribution;
   final String? discoveryFamily;
@@ -160,6 +170,13 @@ class AgentOpportunityResult {
     required this.audienceSegments,
     this.sourceItemId,
     required this.evidence,
+    this.titleSignals = const [],
+    this.officialPageInspectionStatus,
+    this.officialPageTitle,
+    this.officialPageDescription,
+    this.officialPageUrl,
+    this.officialPageFetchedAt,
+    this.officialPageFacts = const [],
     required this.applicantTypes,
     this.externalId,
     this.agency,
@@ -167,6 +184,9 @@ class AgentOpportunityResult {
     this.publishedAt,
     this.openDate,
     this.closeDate,
+    this.programStartDate,
+    this.programEndDate,
+    this.cohortLabel,
     this.applicationStatus,
     this.applicationStatusLabel,
     this.publicationFreshness,
@@ -193,11 +213,15 @@ class AgentOpportunityResult {
 
   bool get isWebSearchLead => sourceItemId?.startsWith('web-search:') ?? false;
 
+  bool get isOfficialPageInspected =>
+      officialPageInspectionStatus == 'INSPECTED';
+
   factory AgentOpportunityResult.fromJson(Map<String, dynamic> json) {
     List<String> strings(Object? value) => value is List
         ? value.map((item) => item.toString()).toList()
         : const <String>[];
     final rawEvidence = json['evidence'];
+    final rawOfficialPageFacts = json['official_page_facts'];
     return AgentOpportunityResult(
       title: (json['title'] ?? 'Opportunité sans titre').toString(),
       sourceItemId: json['source_item_id']?.toString(),
@@ -207,6 +231,9 @@ class AgentOpportunityResult {
       publishedAt: json['published_at']?.toString(),
       openDate: json['open_date']?.toString(),
       closeDate: json['close_date']?.toString(),
+      programStartDate: json['program_start_date']?.toString(),
+      programEndDate: json['program_end_date']?.toString(),
+      cohortLabel: json['cohort_label']?.toString(),
       applicationStatus: json['application_status']?.toString(),
       applicationStatusLabel: json['application_status_label']?.toString(),
       publicationFreshness: json['publication_freshness']?.toString(),
@@ -237,6 +264,19 @@ class AgentOpportunityResult {
                 .toList()
           : const [],
       applicantTypes: strings(json['applicant_types']),
+      titleSignals: strings(json['title_signals']),
+      officialPageInspectionStatus: json['official_page_inspection_status']
+          ?.toString(),
+      officialPageTitle: json['official_page_title']?.toString(),
+      officialPageDescription: json['official_page_description']?.toString(),
+      officialPageUrl: json['official_page_url']?.toString(),
+      officialPageFetchedAt: json['official_page_fetched_at']?.toString(),
+      officialPageFacts: rawOfficialPageFacts is List
+          ? rawOfficialPageFacts
+                .whereType<Map>()
+                .map((item) => Map<String, dynamic>.from(item))
+                .toList()
+          : const [],
       attribution: json['attribution']?.toString(),
       discoveryFamily: json['discovery_family']?.toString(),
     );

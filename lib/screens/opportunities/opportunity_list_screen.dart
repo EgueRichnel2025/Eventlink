@@ -164,8 +164,8 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
           SizedBox(width: AppSpacing.sm),
           Expanded(
             child: Text(
-              'This product uses the Grants.gov API but is not endorsed or '
-              'certified by the U.S. Department of Health and Human Services.',
+              'Ce produit utilise l’API Grants.gov. Il n’est ni approuvé ni '
+              'certifié par le département américain de la Santé et des Services sociaux.',
               style: TextStyle(
                 color: AppColors.textPrimary,
                 fontSize: 12,
@@ -815,7 +815,7 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
       'general_web' => 'Recherche Web générale',
       'african_opportunity_aggregators' => 'Agrégateurs d’opportunités Afrique',
       'benin_west_africa_opportunity_portals' =>
-        'Portails Bénin et Afrique de l’Ouest',
+        'Sources régionales et spécialisées',
       'international_organizations_humanitarian' =>
         'Organisations internationales et humanitaire',
       'universities_scholarships_research_training' =>
@@ -931,6 +931,28 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
     );
   }
 
+  String _officialPageFactLabel(String? fieldPath) => switch (fieldPath) {
+    'opportunity.organizer' => 'Organisateur indiqué',
+    'application.opening_date' => 'Ouverture des candidatures',
+    'application.deadline' => 'Date limite publiée',
+    'application.url' => 'Lien de candidature',
+    'eligibility.countries' => 'Pays ou nationalités admissibles',
+    'eligibility.description' => 'Conditions d’admission',
+    'opportunity.study_level' => 'Niveau d’études',
+    'funding.description' => 'Financement annoncé',
+    'opportunity.location' => 'Lieu',
+    'opportunity.duration' => 'Durée',
+    'opportunity.description' => 'Contenu du programme',
+    'opportunity.program_start_date' => 'Début du programme',
+    'opportunity.program_end_date' => 'Fin du programme',
+    'opportunity.cohort_dates' => 'Dates de cohorte',
+    'opportunity.dates' => 'Dates du programme',
+    'eligibility.age' => 'Âge requis',
+    'application.requirements' => 'Documents à fournir',
+    'contact.details' => 'Contact',
+    _ => 'Information publiée',
+  };
+
   Widget _buildAkinResultCard(AgentOpportunityResult result) {
     final isWebSearchLead = result.isWebSearchLead;
     final sourceAmounts = <String>[
@@ -1008,9 +1030,13 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
                   'OLD_PUBLICATION_STATUS_UNCONFIRMED')
                 'Publication ancienne · statut à confirmer'
               else if (result.applicationStatus == 'DEADLINE_NOT_SPECIFIED')
-                'Date limite non précisée'
+                isWebSearchLead
+                    ? 'Date limite non examinée par Akin'
+                    : 'Date limite non précisée par la source'
               else if (result.applicationStatus == 'UPCOMING')
-                'Candidatures à venir',
+                'Candidatures à venir'
+              else if (result.applicationStatus == 'OPEN_UNTIL_DATE')
+                'Date limite connue · ouverture à confirmer',
               if (result.agency?.trim().isNotEmpty == true)
                 result.agency!.replaceAll('\n', ' · '),
               if (result.matchLevel == 'POTENTIAL') 'Piste à vérifier',
@@ -1044,6 +1070,176 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
                     value: result.agency!.replaceAll('\n', ' · '),
                   ),
                 ],
+                if (isWebSearchLead &&
+                    !result.isOfficialPageInspected &&
+                    result.titleSignals.isNotEmpty)
+                  _akinResultSection(
+                    title: 'Ce que le titre annonce (à confirmer)',
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: result.titleSignals
+                          .map(
+                            (signal) => Padding(
+                              padding: const EdgeInsets.only(
+                                bottom: AppSpacing.xs,
+                              ),
+                              child: Text(
+                                '• $signal',
+                                style: const TextStyle(
+                                  color: AppColors.textSecondary,
+                                  fontSize: 11,
+                                  height: 1.4,
+                                ),
+                              ),
+                            ),
+                          )
+                          .toList(growable: false),
+                    ),
+                  ),
+                if (isWebSearchLead && !result.isOfficialPageInspected)
+                  _akinResultSection(
+                    title: 'Vérification',
+                    child: Text(
+                      'Piste découverte par recherche Web. La page d’origine n’a pas encore été consultée. ${result.attribution ?? 'Consulte la source originale.'}',
+                      style: TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 11,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+                if (result.isOfficialPageInspected &&
+                    result.officialPageFacts.isEmpty)
+                  _akinResultSection(
+                    title: 'Page officielle consultée',
+                    child: const Text(
+                      'La page a bien été consultée, mais aucun des champs recherchés n’y était explicitement indiqué.',
+                      style: TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 11,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+                if (result.isOfficialPageInspected &&
+                    result.officialPageFacts.isNotEmpty)
+                  _akinResultSection(
+                    title: 'Faits relevés sur la page officielle',
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: result.officialPageFacts
+                          .map((fact) {
+                            final fieldPath = fact['field_path']?.toString();
+                            final label = _officialPageFactLabel(fieldPath);
+                            final value = fact['value']?.toString() ?? '';
+                            final quote = fact['quote']?.toString() ?? '';
+                            final sourceUrl =
+                                fact['source_url']?.toString() ?? '';
+                            final requirementItems =
+                                fieldPath == 'application.requirements'
+                                ? value
+                                      .split(';')
+                                      .map((item) => item.trim())
+                                      .where((item) => item.isNotEmpty)
+                                      .toList(growable: false)
+                                : const <String>[];
+                            final parsedApplicationUri = Uri.tryParse(value);
+                            final isApplicationUrl =
+                                fieldPath == 'application.url' &&
+                                parsedApplicationUri != null &&
+                                {
+                                  'http',
+                                  'https',
+                                }.contains(parsedApplicationUri.scheme);
+                            return Padding(
+                              padding: const EdgeInsets.only(
+                                bottom: AppSpacing.sm,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    label,
+                                    style: const TextStyle(
+                                      color: AppColors.textPrimary,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  if (isApplicationUrl)
+                                    TextButton.icon(
+                                      onPressed: () => _openAgentNotice(value),
+                                      icon: const Icon(
+                                        Icons.open_in_new_rounded,
+                                        size: 15,
+                                      ),
+                                      label: const Text(
+                                        'Ouvrir le formulaire de candidature',
+                                      ),
+                                      style: TextButton.styleFrom(
+                                        padding: EdgeInsets.zero,
+                                        alignment: Alignment.centerLeft,
+                                        visualDensity: VisualDensity.compact,
+                                      ),
+                                    )
+                                  else if (requirementItems.length > 1)
+                                    Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: requirementItems
+                                          .map(
+                                            (item) => Padding(
+                                              padding: const EdgeInsets.only(
+                                                bottom: 2,
+                                              ),
+                                              child: Text(
+                                                '• $item',
+                                                style: const TextStyle(
+                                                  color: AppColors.textPrimary,
+                                                  fontSize: 12,
+                                                  height: 1.35,
+                                                ),
+                                              ),
+                                            ),
+                                          )
+                                          .toList(growable: false),
+                                    )
+                                  else
+                                    Text(
+                                      value,
+                                      style: const TextStyle(
+                                        color: AppColors.textPrimary,
+                                        fontSize: 12,
+                                        height: 1.35,
+                                      ),
+                                    ),
+                                  if (quote.isNotEmpty && quote != value) ...[
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      'Extrait : « $quote »',
+                                      style: const TextStyle(
+                                        color: AppColors.textSecondary,
+                                        fontSize: 10,
+                                        height: 1.35,
+                                      ),
+                                    ),
+                                  ],
+                                  if (sourceUrl.isNotEmpty)
+                                    Text(
+                                      'Source : ${_agentSourceHost(sourceUrl)}',
+                                      style: const TextStyle(
+                                        color: AppColors.textSecondary,
+                                        fontSize: 10,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            );
+                          })
+                          .toList(growable: false),
+                    ),
+                  ),
                 if (result.applicationStatusLabel?.isNotEmpty == true) ...[
                   const SizedBox(height: AppSpacing.sm),
                   _detailLine(
@@ -1052,89 +1248,147 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
                     value: result.applicationStatusLabel!,
                   ),
                 ],
-                if (result.openDate?.isNotEmpty == true) ...[
+                if (!isWebSearchLead) ...[
+                  if (result.openDate?.isNotEmpty == true) ...[
+                    const SizedBox(height: AppSpacing.sm),
+                    _detailLine(
+                      icon: Icons.event_available_outlined,
+                      label: 'Ouverture',
+                      value: result.openDate!,
+                    ),
+                  ],
+                  if (result.closeDate?.isNotEmpty == true) ...[
+                    const SizedBox(height: AppSpacing.sm),
+                    _detailLine(
+                      icon: Icons.event_busy_outlined,
+                      label: 'Date limite',
+                      value: result.closeDate!,
+                    ),
+                  ],
+                  if (result.cohortLabel?.isNotEmpty == true) ...[
+                    const SizedBox(height: AppSpacing.sm),
+                    _detailLine(
+                      icon: Icons.groups_2_outlined,
+                      label: 'Cohorte / rentrée',
+                      value: result.cohortLabel!,
+                    ),
+                  ],
+                  if (result.programStartDate?.isNotEmpty == true) ...[
+                    const SizedBox(height: AppSpacing.sm),
+                    _detailLine(
+                      icon: Icons.play_circle_outline,
+                      label: 'Début du programme',
+                      value: result.programStartDate!,
+                    ),
+                  ],
+                  if (result.programEndDate?.isNotEmpty == true) ...[
+                    const SizedBox(height: AppSpacing.sm),
+                    _detailLine(
+                      icon: Icons.flag_outlined,
+                      label: 'Fin du programme',
+                      value: result.programEndDate!,
+                    ),
+                  ],
                   const SizedBox(height: AppSpacing.sm),
                   _detailLine(
-                    icon: Icons.event_available_outlined,
-                    label: 'Ouverture',
-                    value: result.openDate!,
+                    icon: Icons.people_outline_rounded,
+                    label: 'Public cible',
+                    value:
+                        isWebSearchLead &&
+                            (result.targetAudience == null ||
+                                result.targetAudience == 'NOT_SPECIFIED')
+                        ? 'Non vérifié : la page d’origine n’a pas été consultée.'
+                        : _agentAudienceLabel(result.targetAudience),
                   ),
-                ],
-                if (result.closeDate?.isNotEmpty == true) ...[
                   const SizedBox(height: AppSpacing.sm),
                   _detailLine(
-                    icon: Icons.event_busy_outlined,
-                    label: 'Date limite',
-                    value: result.closeDate!,
+                    icon: Icons.person_outline_rounded,
+                    label: 'Candidature individuelle',
+                    value:
+                        isWebSearchLead &&
+                            result.individualApplicationEligibility ==
+                                'NOT_STATED'
+                        ? 'Non vérifié : les modalités de candidature individuelle n’ont pas été consultées.'
+                        : _agentIndividualEligibilityLabel(
+                            result.individualApplicationEligibility,
+                          ),
                   ),
-                ],
-                const SizedBox(height: AppSpacing.sm),
-                _detailLine(
-                  icon: Icons.people_outline_rounded,
-                  label: 'Public cible',
-                  value: _agentAudienceLabel(result.targetAudience),
-                ),
-                const SizedBox(height: AppSpacing.sm),
-                _detailLine(
-                  icon: Icons.person_outline_rounded,
-                  label: 'Candidature individuelle',
-                  value: _agentIndividualEligibilityLabel(
-                    result.individualApplicationEligibility,
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.sm),
-                _detailLine(
-                  icon: Icons.school_outlined,
-                  label: 'Public étudiant',
-                  value: _agentStudentTargetLabel(
-                    result.studentTargetEligibility,
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.sm),
-                _detailLine(
-                  icon: Icons.public_rounded,
-                  label: 'Admissibilité au Bénin',
-                  value: _agentBeninEligibilityLabel(
-                    result.beninSpecificEligibility,
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.sm),
-                _detailLine(
-                  icon: Icons.language_rounded,
-                  label: 'Éligibilité internationale',
-                  value: _agentEligibilityLabel(
-                    result.internationalEligibility,
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.sm),
-                _detailLine(
-                  icon: Icons.school_outlined,
-                  label: 'Pertinence étudiante',
-                  value: _agentStudentRelevanceLabel(result.studentRelevance),
-                ),
-                const SizedBox(height: AppSpacing.sm),
-                _detailLine(
-                  icon: Icons.payments_outlined,
-                  label: 'Financement',
-                  value: _agentFundingLabel(result.fundingCoverage),
-                ),
-                if (sourceAmounts.isNotEmpty) ...[
                   const SizedBox(height: AppSpacing.sm),
                   _detailLine(
-                    icon: Icons.currency_exchange_rounded,
-                    label: 'Montants publiés par la source',
-                    value: sourceAmounts.join(' · '),
+                    icon: Icons.school_outlined,
+                    label: 'Public étudiant',
+                    value:
+                        isWebSearchLead &&
+                            result.studentTargetEligibility == 'NOT_STATED'
+                        ? 'Non vérifié : les conditions visant les étudiants n’ont pas été consultées.'
+                        : _agentStudentTargetLabel(
+                            result.studentTargetEligibility,
+                          ),
                   ),
-                ],
-                if (result.fundingBenefits.isNotEmpty) ...[
                   const SizedBox(height: AppSpacing.sm),
                   _detailLine(
-                    icon: Icons.card_giftcard_outlined,
-                    label: 'Aides mentionnées',
-                    value: result.fundingBenefits.join(' · '),
+                    icon: Icons.public_rounded,
+                    label: 'Admissibilité au Bénin',
+                    value:
+                        isWebSearchLead &&
+                            result.beninSpecificEligibility == 'NOT_STATED'
+                        ? 'Non vérifié : les conditions liées à la nationalité béninoise n’ont pas été consultées.'
+                        : _agentBeninEligibilityLabel(
+                            result.beninSpecificEligibility,
+                          ),
                   ),
+                  const SizedBox(height: AppSpacing.sm),
+                  _detailLine(
+                    icon: Icons.language_rounded,
+                    label: 'Éligibilité internationale',
+                    value:
+                        isWebSearchLead &&
+                            result.internationalEligibility == 'NOT_STATED'
+                        ? 'Non vérifié : les conditions d’éligibilité internationale n’ont pas été consultées.'
+                        : _agentEligibilityLabel(
+                            result.internationalEligibility,
+                          ),
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  _detailLine(
+                    icon: Icons.school_outlined,
+                    label: 'Pertinence étudiante',
+                    value:
+                        isWebSearchLead &&
+                            (result.studentRelevance == null ||
+                                result.studentRelevance == 'UNKNOWN')
+                        ? 'Non déterminée : la page du programme n’a pas été consultée.'
+                        : _agentStudentRelevanceLabel(result.studentRelevance),
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  _detailLine(
+                    icon: Icons.payments_outlined,
+                    label: 'Financement',
+                    value:
+                        isWebSearchLead &&
+                            (result.fundingCoverage == null ||
+                                result.fundingCoverage == 'NOT_SPECIFIED')
+                        ? 'Non vérifié : gratuité, frais annexes et frais de certification non contrôlés.'
+                        : _agentFundingLabel(result.fundingCoverage),
+                  ),
+                  if (sourceAmounts.isNotEmpty) ...[
+                    const SizedBox(height: AppSpacing.sm),
+                    _detailLine(
+                      icon: Icons.currency_exchange_rounded,
+                      label: 'Montants publiés par la source',
+                      value: sourceAmounts.join(' · '),
+                    ),
+                  ],
+                  if (result.fundingBenefits.isNotEmpty) ...[
+                    const SizedBox(height: AppSpacing.sm),
+                    _detailLine(
+                      icon: Icons.card_giftcard_outlined,
+                      label: 'Aides mentionnées',
+                      value: result.fundingBenefits.join(' · '),
+                    ),
+                  ],
                 ],
-                if (matchReasons.isNotEmpty)
+                if (!isWebSearchLead && matchReasons.isNotEmpty)
                   _akinResultSection(
                     title: 'Pourquoi cette piste apparaît',
                     child: Column(
@@ -1159,7 +1413,7 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
                           .toList(growable: false),
                     ),
                   ),
-                if (warnings.isNotEmpty)
+                if (!isWebSearchLead && warnings.isNotEmpty)
                   _akinResultSection(
                     title: 'À vérifier avant de postuler',
                     child: Column(
@@ -1184,7 +1438,7 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
                           .toList(growable: false),
                     ),
                   ),
-                if (evidence.isNotEmpty)
+                if (!isWebSearchLead && evidence.isNotEmpty)
                   _akinResultSection(
                     title: 'Éléments source utilisés pour le classement',
                     child: Column(
@@ -1209,7 +1463,8 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
                           .toList(growable: false),
                     ),
                   ),
-                if (result.attribution?.trim().isNotEmpty == true) ...[
+                if (!isWebSearchLead &&
+                    result.attribution?.trim().isNotEmpty == true) ...[
                   const SizedBox(height: AppSpacing.md),
                   Container(
                     width: double.infinity,
@@ -1252,6 +1507,26 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
     );
   }
 
+  String _displayAkinPromptSummary(String? prompt) {
+    final value = prompt?.trim() ?? '';
+    if (value.isEmpty) return '';
+    final firstSentence = value
+        .split(RegExp(r'(?<=[.!?])\s+|[\r\n]+'))
+        .first
+        .trim();
+    final concise = firstSentence.replaceFirst(
+      RegExp(
+        r'^(?:(?:je\s+)?(?:recherche|cherche|trouve)|find|search for)\s+',
+        caseSensitive: false,
+      ),
+      '',
+    );
+    final summary = concise.isEmpty ? firstSentence : concise;
+    return summary.length > 180
+        ? '${summary.substring(0, 177).trimRight()}…'
+        : summary;
+  }
+
   Widget _buildAkinResultsContent() {
     return ListView.separated(
       physics: const AlwaysScrollableScrollPhysics(),
@@ -1275,7 +1550,7 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
               if (_akinPrompt?.isNotEmpty == true) ...[
                 const SizedBox(height: AppSpacing.xs),
                 Text(
-                  'Recherche : $_akinPrompt',
+                  'Recherche : ${_displayAkinPromptSummary(_akinPrompt)}',
                   style: const TextStyle(
                     color: AppColors.textSecondary,
                     fontSize: 12,
@@ -1284,7 +1559,7 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
               ],
               const SizedBox(height: AppSpacing.xs),
               Text(
-                '${_akinResults.length} opportunité(s). Ouvre chaque fiche pour consulter les critères, le financement et la source.',
+                '${_akinResults.length} piste(s) préparée(s). Ouvre chaque fiche pour consulter les informations disponibles, les avertissements et la source.',
                 style: const TextStyle(
                   color: AppColors.textSecondary,
                   fontSize: 12,
