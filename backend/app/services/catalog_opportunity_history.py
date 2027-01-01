@@ -92,6 +92,46 @@ _BENEFIT_TERMS = {
     "Research costs": ("research cost", "research expenses", "frais de recherche"),
     "Relocation": ("relocation", "installation"),
 }
+_BENEFIT_DISPLAY_LABELS = {
+    "Tuition support": "Frais de scolarité",
+    "Accommodation": "Hébergement",
+    "Travel support": "Transport",
+    "Insurance": "Assurance",
+    "Stipend": "Allocation",
+    "Meals": "Repas",
+    "Research costs": "Frais de recherche",
+    "Relocation": "Installation",
+}
+_ELIGIBILITY_LABELS = {
+    "EXPLICITLY_ALLOWED": "Admissibilité explicitement permise",
+    "EXPLICITLY_RESTRICTED": "Restriction explicite indiquée",
+    "EXPLICITLY_CONFIRMED": "Admissibilité explicitement confirmée",
+    "NOT_STATED": "Non précisée dans les informations examinées",
+    "CONFLICTING_SIGNALS": "Indices contradictoires à vérifier",
+}
+_EVIDENCE_LABELS = {
+    "CONFIRMED": "confirmé",
+    "MISSING": "non précisé",
+    "CONTRADICTORY": "contradictoire",
+    "UNVERIFIED": "non vérifié",
+    "STALE": "signalé comme ancien",
+}
+_AUDIENCE_LABELS = {
+    "INDIVIDUALS": "Particuliers",
+    "ORGANIZATIONS": "Organisations",
+    "BUSINESSES": "Entreprises",
+    "STUDENTS": "Étudiants",
+    "RESEARCHERS": "Chercheurs",
+    "HIGHER_EDUCATION_INSTITUTIONS": "Établissements d’enseignement supérieur",
+}
+_STUDY_LEVEL_LABELS = {
+    "HIGH_SCHOOL": "Enseignement secondaire",
+    "EARLY_UNDERGRADUATE": "Début de premier cycle",
+    "UNDERGRADUATE": "Premier cycle universitaire",
+    "GRADUATE": "Deuxième cycle universitaire",
+    "POSTGRADUATE": "Postgraduate",
+    "DOCTORATE": "Doctorat",
+}
 _FOLLOW_UP_CUES = re.compile(
     r"^\s*(?:et|alors)\b|\b(?:pour cette|pour celui|pour celle|dans ce cas|"
     r"qu'en est il|qu'en est-il|rappelle|rappeler|tu as dit|tu avais trouve|"
@@ -372,6 +412,12 @@ def build_catalog_opportunity_follow_up(
         elif isinstance(value, list) and value:
             lines.append(f"- {label} : {', '.join(str(item) for item in value)}")
 
+    def add_mapped(
+        lines: list[str], label: str, value: object, labels: dict[str, str]
+    ) -> None:
+        if isinstance(value, str) and value in labels:
+            add(lines, label, labels[value])
+
     lines = [
         "J’ai retrouvé une ou plusieurs fiches du catalogue déjà examinées dans cette conversation. Les éléments ci-dessous sont un instantané à la date indiquée, pas une nouvelle vérification."
     ]
@@ -408,7 +454,17 @@ def build_catalog_opportunity_follow_up(
         elif topic == "rémunération":
             minimum = record.get("salary_min")
             maximum = record.get("salary_max")
-            amount = f"{minimum if minimum is not None else 'non précisé'} – {maximum if maximum is not None else 'non précisé'}"
+            low = (
+                f"{minimum:,.0f}"
+                if isinstance(minimum, (int, float))
+                else "non précisé"
+            )
+            high = (
+                f"{maximum:,.0f}"
+                if isinstance(maximum, (int, float))
+                else "non précisé"
+            )
+            amount = f"{low} – {high}"
             currency = record.get("salary_currency")
             period = record.get("salary_period")
             if currency:
@@ -426,13 +482,22 @@ def build_catalog_opportunity_follow_up(
             add(lines, "Fin", record.get("program_end_date"))
             add(lines, "Cohorte", record.get("cohort_label"))
         elif topic == "niveau d’études":
-            add(lines, "Niveaux d’études", record.get("education_levels"))
-            add(lines, "Niveau classifié", record.get("study_level"))
+            education = [
+                _STUDY_LEVEL_LABELS.get(item, item)
+                for item in record.get("education_levels", [])
+            ]
+            add(lines, "Niveaux d’études", education)
+            add_mapped(
+                lines,
+                "Niveau classifié",
+                record.get("study_level"),
+                _STUDY_LEVEL_LABELS,
+            )
         elif topic == "financement":
             funding_labels = {
-                "FULLY_FUNDED_EXPLICIT": "Financement intégral explicitement classifié",
-                "PARTIAL_FUNDING_EXPLICIT": "Financement partiel explicitement classifié",
-                "AWARD_AMOUNT_PUBLISHED": "Montant d’aide publié, sans preuve de financement intégral",
+                "FULLY_FUNDED_EXPLICIT": "Prise en charge intégrale explicitement annoncée",
+                "PARTIAL_FUNDING_EXPLICIT": "Prise en charge partielle explicitement annoncée",
+                "AWARD_AMOUNT_PUBLISHED": "Montant d’aide publié ; prise en charge intégrale non démontrée",
                 "COST_SHARING_REQUIRED": "Participation financière requise selon la classification",
                 "NO_COST_SHARING_REPORTED": "Aucun cofinancement signalé ; couverture totale non démontrée",
                 "NOT_SPECIFIED": "Financement non précisé",
@@ -444,7 +509,11 @@ def build_catalog_opportunity_follow_up(
                     record.get("funding_coverage"), "Financement non classifié"
                 ),
             )
-            add(lines, "Avantages recensés", record.get("funding_benefits"))
+            benefits = [
+                _BENEFIT_DISPLAY_LABELS.get(item, item)
+                for item in record.get("funding_benefits", [])
+            ]
+            add(lines, "Avantages recensés", benefits)
             if (
                 record.get("award_floor") is not None
                 or record.get("award_ceiling") is not None
@@ -452,32 +521,14 @@ def build_catalog_opportunity_follow_up(
                 add(
                     lines,
                     "Fourchette de montant",
-                    f"{record.get('award_floor', 'non précisé')} – {record.get('award_ceiling', 'non précisé')}",
+                    f"{record.get('award_floor', 'non précisé'):,} – {record.get('award_ceiling', 'non précisé'):,}",
                 )
-            add(lines, "État de preuve", record.get("funding_evidence_status"))
-        elif topic == "rémunération":
-            minimum = record.get("salary_min")
-            maximum = record.get("salary_max")
-            currency = record.get("salary_currency")
-            period = record.get("salary_period")
-            if minimum is not None or maximum is not None:
-                amount = f"{minimum if minimum is not None else 'non précisé'} – {maximum if maximum is not None else 'non précisé'}"
-                if currency:
-                    amount += f" {currency}"
-                if period:
-                    amount += f" / {period}"
-                add(lines, "Rémunération enregistrée", amount)
-            else:
-                lines.append(
-                    "- Aucun montant de rémunération n’était enregistré dans la fiche."
-                )
-        elif topic == "dates du programme":
-            add(lines, "Début", record.get("program_start_date"))
-            add(lines, "Fin", record.get("program_end_date"))
-            add(lines, "Cohorte", record.get("cohort_label"))
-        elif topic == "niveau d’études":
-            add(lines, "Niveaux d’études", record.get("education_levels"))
-            add(lines, "Niveau classifié", record.get("study_level"))
+            add_mapped(
+                lines,
+                "État de preuve",
+                record.get("funding_evidence_status"),
+                _EVIDENCE_LABELS,
+            )
         elif topic in {"logement", "transport", "restauration"}:
             benefit_label = {
                 "logement": "Accommodation",
@@ -486,50 +537,68 @@ def build_catalog_opportunity_follow_up(
             }[topic]
             benefits = record.get("funding_benefits", [])
             if benefit_label in benefits:
-                add(lines, "Avantages enregistrés", [benefit_label])
+                add(
+                    lines,
+                    "Avantages enregistrés",
+                    [_BENEFIT_DISPLAY_LABELS[benefit_label]],
+                )
             else:
                 lines.append(
                     f"- Aucun avantage relatif au {topic} n’était recensé dans la fiche sauvegardée."
                 )
         elif topic == "béninois":
-            add(
+            add_mapped(
                 lines,
                 "Admissibilité spécifique au Bénin",
                 record.get("benin_specific_eligibility"),
+                _ELIGIBILITY_LABELS,
             )
-            add(
-                lines, "État de preuve", record.get("benin_eligibility_evidence_status")
+            add_mapped(
+                lines,
+                "État de preuve",
+                record.get("benin_eligibility_evidence_status"),
+                _EVIDENCE_LABELS,
             )
         elif topic == "international":
-            add(
+            add_mapped(
                 lines,
                 "Éligibilité internationale",
                 record.get("international_individual_eligibility"),
+                _ELIGIBILITY_LABELS,
             )
             add(
                 lines,
                 "Zone géographique publiée",
                 record.get("geographic_eligibility"),
             )
-            add(
+            add_mapped(
                 lines,
                 "État de preuve",
                 record.get("international_eligibility_evidence_status"),
+                _EVIDENCE_LABELS,
             )
         elif topic == "étudiants":
-            add(lines, "Public cible", record.get("target_audience"))
-            add(lines, "Segments", record.get("audience_segments"))
-            add(
+            add_mapped(
+                lines, "Public cible", record.get("target_audience"), _AUDIENCE_LABELS
+            )
+            segments = [
+                _AUDIENCE_LABELS.get(item, item)
+                for item in record.get("audience_segments", [])
+            ]
+            add(lines, "Segments", segments)
+            add_mapped(
                 lines,
                 "Admissibilité des étudiants",
                 record.get("student_target_eligibility"),
+                _ELIGIBILITY_LABELS,
             )
             add(lines, "Pertinence étudiante", record.get("student_relevance"))
         elif topic == "candidature individuelle":
-            add(
+            add_mapped(
                 lines,
                 "Admissibilité individuelle",
                 record.get("individual_application_eligibility"),
+                _ELIGIBILITY_LABELS,
             )
             add(lines, "Types de candidats", record.get("applicant_types"))
         elif topic == "lieu":
@@ -564,10 +633,11 @@ def build_catalog_opportunity_follow_up(
                 or record.get("provider"),
             )
             add(lines, "Statut enregistré", record.get("application_status_label"))
-            add(
+            add_mapped(
                 lines,
                 "Éligibilité internationale",
                 record.get("international_individual_eligibility"),
+                _ELIGIBILITY_LABELS,
             )
             add(
                 lines,

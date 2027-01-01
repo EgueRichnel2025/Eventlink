@@ -173,11 +173,12 @@ def test_follow_up_does_not_claim_published_amount_means_fully_funded():
 
     assert response is not None
     assert (
-        "Montant d’aide publié, sans preuve de financement intégral"
+        "Montant d’aide publié ; prise en charge intégrale non démontrée"
         in response["assistant_message"]
     )
-    assert "Accommodation" in response["assistant_message"]
-    assert "2,500" not in response["assistant_message"]
+    assert "Hébergement" in response["assistant_message"]
+    assert "Fourchette de montant : 2,500 – 5,000" in response["assistant_message"]
+    assert "Financement intégralement garanti" not in response["assistant_message"]
 
 
 def test_follow_up_answers_benefits_without_inventing_missing_items():
@@ -188,7 +189,7 @@ def test_follow_up_answers_benefits_without_inventing_missing_items():
         "Et le logement ?", _history(_result(funding_benefits=["Travel support"]))
     )
 
-    assert response is not None and "Accommodation" in response["assistant_message"]
+    assert response is not None and "Hébergement" in response["assistant_message"]
     assert no_benefit is not None
     assert "Aucun avantage relatif au logement" in no_benefit["assistant_message"]
 
@@ -200,10 +201,10 @@ def test_follow_up_keeps_unknown_benin_eligibility_unknown():
 
     assert response is not None
     assert (
-        "Admissibilité spécifique au Bénin : NOT_STATED"
+        "Admissibilité spécifique au Bénin : Non précisée dans les informations examinées"
         in response["assistant_message"]
     )
-    assert "État de preuve : MISSING" in response["assistant_message"]
+    assert "État de preuve : non précisé" in response["assistant_message"]
 
 
 def test_new_discovery_request_never_reuses_catalogue_memory():
@@ -261,7 +262,7 @@ def test_follow_up_answers_salary_without_losing_currency_or_period():
 
     assert response is not None
     assert (
-        "Rémunération enregistrée : 32000 – 48000 USD / year"
+        "Rémunération enregistrée : 32,000 – 48,000 USD / year"
         in response["assistant_message"]
     )
 
@@ -281,7 +282,10 @@ def test_follow_up_answers_programme_dates_and_study_level():
 
     assert dates is not None and "2027-06-01" in dates["assistant_message"]
     assert dates is not None and "2027-08-30" in dates["assistant_message"]
-    assert level is not None and "UNDERGRADUATE" in level["assistant_message"]
+    assert (
+        level is not None
+        and "Premier cycle universitaire" in level["assistant_message"]
+    )
 
 
 def test_projection_rebuilds_display_status_from_allowed_enum():
