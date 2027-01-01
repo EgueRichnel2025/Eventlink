@@ -651,3 +651,67 @@ def test_catalogue_evidence_memory_cannot_be_read_from_another_users_thread(
     assert response.status_code == 404
     assert "Owner-only catalogue opportunity" not in response.text
     assert calls == 1
+
+
+def test_catalogue_memory_complements_official_page_when_topic_is_not_observed(
+    monkeypatch,
+) -> None:
+    mongo = AsyncMongoMockClient()
+    db = mongo["eventlink_agent_catalogue_memory_complement_test"]
+    execution = _execution()
+    execution["results"] = [
+        {
+            "source_item_id": "catalog:accommodation-program",
+            "source_verification_status": "CATALOG_SOURCE_CLASSIFICATION",
+            "title": "Research Fellowship with Accommodation",
+            "publication_url": "https://catalog.example.test/fellowship",
+            "funding_benefits": ["Accommodation"],
+            "funding_coverage": "PARTIAL_FUNDING_EXPLICIT",
+            "funding_evidence_status": "CONFIRMED",
+        },
+        {
+            "source_item_id": "web-search:source-1:inspected-page",
+            "source_verification_status": "OFFICIAL_PAGE_INSPECTED",
+            "official_page_inspection_status": "INSPECTED",
+            "official_page_storage_allowed": True,
+            "official_page_reporting_allowed": True,
+            "official_page_provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+            "official_page_url": "https://provider.example.test/program",
+            "official_page_fetched_at": "2027-01-01T08:05:00Z",
+            "official_page_field_statuses": [
+                {
+                    "field_path": "eligibility.countries",
+                    "status": "MISSING",
+                    "evidence_status": "MISSING",
+                    "reason": "Not relevant to the requested accommodation information.",
+                }
+            ],
+            "official_page_facts": [],
+        },
+    ]
+
+    async def fake_execute(_message: str) -> dict:
+        return execution
+
+    monkeypatch.setattr(agent_routes, "execute_instruction", fake_execute)
+
+    with TestClient(_app(user_id="user-a", db=db)) as client:
+        first = client.post("/agent/messages", json={"message": "Trouve une bourse"})
+        assert first.status_code == 200
+        conversation_id = first.json()["conversation_id"]
+
+        async def unexpected_search(_message: str) -> dict:
+            raise AssertionError("A saved conversation memory must not rediscover")
+
+        monkeypatch.setattr(agent_routes, "execute_instruction", unexpected_search)
+        follow_up = client.post(
+            "/agent/messages",
+            json={"conversation_id": conversation_id, "message": "Et le logement ?"},
+        )
+
+    assert follow_up.status_code == 200
+    body = follow_up.json()
+    assert body["execution"]["intent"] == "REFERENCE_PRIOR_CATALOG_OPPORTUNITY"
+    assert "Hébergement" in body["assistant_message"]
+    assert "catalog.example.test/fellowship" in body["assistant_message"]
+    assert "provider.example.test/program" not in body["assistant_message"]
