@@ -5117,7 +5117,9 @@ def _evaluate_reasoning_execution(reasoning_plan: dict[str, Any], steps: list[di
         status = "success" if raw_status == "completed" else (
             "partial" if raw_status in {"warning", "partial"} else "failure"
         )
-        if raw_status == "completed" and "parcours partiel" in detail.lower():
+        if task_id == "catalog_discovery" and "indisponible" in detail.lower():
+            status = "failure"
+        elif raw_status == "completed" and "parcours partiel" in detail.lower():
             status = "partial"
         observations.append(
             TaskObservation(
@@ -5275,9 +5277,17 @@ async def execute_instruction(message: str) -> dict[str, Any]:
             follow_redirects=False,
             trust_env=False,
         ) as client:
-            raw_items, catalog_complete, pages_read, next_offset = await _fetch_catalog(
-                client
-            )
+            catalog_warning: str | None = None
+            try:
+                raw_items, catalog_complete, pages_read, next_offset = await _fetch_catalog(
+                    client
+                )
+            except RuntimeError as exc:
+                # Keep the failed primary source visible, but allow already-authorized
+                # independent discovery providers to continue their bounded work.
+                raw_items, catalog_complete, pages_read, next_offset = [], False, 0, 0
+                catalog_warning = str(exc) or "Le catalogue est indisponible."
+                logger.warning("Akin catalog unavailable; trying enabled fallback sources")
             search_step_configured = (
                 "web_search.search" in selected_tools
                 or "x_recent_search.search" in selected_tools
@@ -5412,10 +5422,16 @@ async def execute_instruction(message: str) -> dict[str, Any]:
         logger.warning("Akin catalog tool failed: %s", type(exc).__name__)
         raise RuntimeError("Le catalogue d’opportunités est indisponible.") from exc
 
-    steps[1]["status"] = "completed"
+    steps[1]["status"] = (
+        "warning" if catalog_warning or not catalog_complete else "completed"
+    )
     steps[1]["detail"] = (
-        f"{len(raw_items)} annonce(s) chargée(s) sur {pages_read} page(s). "
-        + ("Parcours complet." if catalog_complete else "Parcours partiel.")
+        catalog_warning
+        if catalog_warning
+        else (
+            f"{len(raw_items)} annonce(s) chargée(s) sur {pages_read} page(s). "
+            + ("Parcours complet." if catalog_complete else "Parcours partiel.")
+        )
     )
     steps.append(
         {
@@ -5458,6 +5474,11 @@ async def execute_instruction(message: str) -> dict[str, Any]:
         web_search_warning=web_search_warning,
         expired_excluded_count=expired_excluded_count,
     )
+    if catalog_warning:
+        assistant_message = (
+            "Le catalogue principal n’a pas répondu ; j’ai poursuivi uniquement avec "
+            "les sources secondaires autorisées. " + assistant_message
+        )
     non_opportunity_resource_count = sum(
         _metadata(item).get("_akin_directory_resource") is True
         or _metadata(item).get("_akin_news_article") is True
@@ -5636,6 +5657,7 @@ async def execute_instruction(message: str) -> dict[str, Any]:
                 for item in catalog_result_items
             ),
             "catalog_complete": catalog_complete,
+            "catalog_warning": catalog_warning,
             "pages_read": pages_read,
             "next_offset": next_offset,
             "matched_count": len(results),
