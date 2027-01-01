@@ -509,3 +509,51 @@ et `new_search_performed=false`. Flutter affiche un repère visible indiquant qu
 la réponse provient de la mémoire de la conversation et qu'aucune nouvelle
 recherche n'a été lancée. Cette mémoire est un mécanisme de restitution, pas une
 validation de fraîcheur ni une autorisation de republication supplémentaire.
+
+### Mémoire des fiches classifiées du catalogue
+
+En complément des instantanés de pages officielles, Akin conserve maintenant un
+instantané compact des opportunités provenant du catalogue central. La projection
+n'accepte que les résultats portant exactement
+`source_verification_status=CATALOG_SOURCE_CLASSIFICATION`, avec un identifiant
+non-Web, un titre, une URL de publication HTTPS et un horodatage de l'exécution.
+Les pistes `WEB_LINK_ONLY`, les résultats sans classification reconnue et les
+anciens résultats bruts ne sont pas promus rétroactivement en mémoire validée.
+
+La projection est enregistrée séparément sous
+`executions[].catalog_opportunity_memory`, sans modifier la fiche catalogue déjà
+conservée sous `executions[].results`. Elle garde au plus cinq fiches distinctes
+par exécution, ainsi que les éléments structurés utiles : titre et source,
+organisme, lieu et zone géographique, liens de candidature, dates, état des
+candidatures au moment de l'examen, champs d'admissibilité classifiés, public
+cible, domaines, niveaux d'études, modalités de financement, avantages reconnus,
+rémunération et langues de formation. Les valeurs d'énumérations sont vérifiées
+contre des listes fermées ; les avantages sont normalisés à partir d'alias exacts
+et non d'une simple présence de mot-clé.
+
+Les extraits de preuve, justifications en prose, avertissements, descriptions
+libres d'éligibilité, conflits, signaux de classement et descriptions de pages
+ne sont pas copiés dans cette mémoire. La date `observed_at` correspond à la fin
+de l'exécution catalogue. L'historique réutilise au maximum cinq fiches uniques,
+les plus récentes d'abord. Les instantanés de plus de trente jours sont signalés
+comme anciens ; le statut affiché reste explicitement historique et ne constitue
+pas une nouvelle validation de l'ouverture des candidatures.
+
+Les questions de suivi reconnues peuvent retrouver une échéance, une ouverture,
+les avantages de logement/transport/repas, la classification du financement,
+l'admissibilité au Bénin ou à l'international, le public étudiant, la candidature
+individuelle, le lieu, les domaines, le salaire, les dates de programme, les
+niveaux d'études ou les langues. Akin ne déduit pas une durée exacte à partir de
+dates de début et de fin. Un champ absent est présenté comme absent de l'instantané,
+non comme une preuve d'inéligibilité ou d'absence de prise en charge.
+
+La mémoire catalogue est isolée par `user_id` comme le reste de l'historique.
+Elle utilise uniquement le sous-document `catalog_opportunity_memory` et ne lit
+pas les `results` bruts des anciennes conversations. Le flux de suivi essaie
+d'abord les preuves officielles lorsqu'elles contiennent une observation sur le
+sujet demandé, puis la mémoire catalogue si aucune observation officielle
+pertinente n'est conservée. Une nouvelle demande de découverte garde la priorité
+sur toute mémoire et déclenche le parcours normal. Les réponses de mémoire portent
+l'intention `REFERENCE_PRIOR_CATALOG_OPPORTUNITY`, le mode
+`conversation_catalog_memory`, `conversation_memory_used=true`,
+`catalog_opportunities_reused` et `new_search_performed=false`.
