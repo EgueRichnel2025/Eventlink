@@ -2210,18 +2210,33 @@ def _result_item(
             "ses conditions ne peuvent pas être vérifiées depuis cette fiche."
         )
 
-    if (
-        funding in {"NOT_SPECIFIED", None}
-        and plan.get("funding_preference", plan.get("funding_request", False))
-        and not is_web_search_lead
+    if funding in {"NOT_SPECIFIED", None} and plan.get(
+        "funding_preference", plan.get("funding_request", False)
     ):
-        warnings.append(
-            (
-                "Le financement n'a pas été examiné : Akin n'a conservé que le lien vers la page."
-                if is_web_search_lead
-                else "Le financement n'est pas établi par les informations disponibles."
+        if official_page_inspected and funding_evidence_status == "CONFIRMED":
+            warnings.append(
+                "La page officielle fournit des éléments financiers, mais la couverture "
+                "totale des frais n'est pas établie. Ne considère pas ce signal comme une "
+                "preuve de financement intégral."
             )
-        )
+        elif official_page_inspected and funding_evidence_status == "CONTRADICTORY":
+            warnings.append(
+                "Les éléments financiers officiels sont contradictoires ; aucune couverture "
+                "ne peut être confirmée automatiquement."
+            )
+        elif official_page_inspected:
+            warnings.append(
+                "La page officielle a été consultée, mais aucun fait financier compact "
+                "et exploitable n'a été confirmé. Le financement reste à vérifier."
+            )
+        elif is_web_search_lead:
+            warnings.append(
+                "Le financement n'a pas été examiné : Akin n'a conservé que le lien vers la page."
+            )
+        else:
+            warnings.append(
+                "Le financement n'est pas établi par les informations disponibles."
+            )
     elif funding == "AWARD_AMOUNT_PUBLISHED":
         warnings.append(
             "Un montant est publié, mais cela ne prouve pas un financement intégral."

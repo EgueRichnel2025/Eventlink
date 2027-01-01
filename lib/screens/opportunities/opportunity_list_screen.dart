@@ -1492,6 +1492,22 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
                           .toList(growable: false),
                     ),
                   ),
+                if (isWebSearchLead &&
+                    result.isOfficialPageInspected &&
+                    result.fundingEvidenceStatus == 'CONFIRMED' &&
+                    (result.fundingCoverage == null ||
+                        result.fundingCoverage == 'NOT_SPECIFIED'))
+                  _akinResultSection(
+                    title: 'Interprétation du financement',
+                    child: const Text(
+                      'La page officielle fournit des éléments financiers, mais ceux-ci ne prouvent pas que tous les frais sont couverts. Le financement intégral reste à confirmer.',
+                      style: TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 11,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
                 if (result.applicationStatusLabel?.isNotEmpty == true) ...[
                   const SizedBox(height: AppSpacing.sm),
                   _detailLine(
