@@ -124,19 +124,20 @@ class OpportunityClassificationModel {
         json['international_organization_eligibility'],
         'NOT_STATED',
       ),
-      foreignComponentsAllowed:
-          rawForeignComponents is bool ? rawForeignComponents : null,
+      foreignComponentsAllowed: rawForeignComponents is bool
+          ? rawForeignComponents
+          : null,
       fundingCoverage: _value(json['funding_coverage'], 'NOT_SPECIFIED'),
       confidence: _value(json['confidence'], 'LOW'),
       evidence: rawEvidence is List
           ? rawEvidence
-              .whereType<Map>()
-              .map(
-                (item) => OpportunityClassificationEvidenceModel.fromJson(
-                  Map<String, dynamic>.from(item),
-                ),
-              )
-              .toList(growable: false)
+                .whereType<Map>()
+                .map(
+                  (item) => OpportunityClassificationEvidenceModel.fromJson(
+                    Map<String, dynamic>.from(item),
+                  ),
+                )
+                .toList(growable: false)
           : const [],
     );
   }
@@ -156,42 +157,43 @@ class OpportunityClassificationModel {
   }
 
   String get opportunityTypeLabel => switch (opportunityType) {
-        'SCHOLARSHIP' => 'Bourse',
-        'FELLOWSHIP' => 'Fellowship',
-        'INTERNSHIP' => 'Stage',
-        'TRAINING' => 'Formation',
-        'RESEARCH_FUNDING' => 'Financement de recherche',
-        'BUSINESS_SUPPORT' => 'Soutien aux entreprises',
-        'OTHER_FUNDING' => 'Autre financement',
-        _ => 'Type non classé',
-      };
+    'JOB' => 'Emploi',
+    'TENDER' => 'Marché public / appel d’offres',
+    'COMPETITION' => 'Concours / compétition',
+    'SCHOLARSHIP' => 'Bourse',
+    'FELLOWSHIP' => 'Fellowship',
+    'INTERNSHIP' => 'Stage',
+    'TRAINING' => 'Formation',
+    'RESEARCH_FUNDING' => 'Financement de recherche',
+    'BUSINESS_SUPPORT' => 'Soutien aux entreprises',
+    'OTHER_FUNDING' => 'Autre financement',
+    _ => 'Type non classé',
+  };
 
   String get targetAudienceLabel => switch (targetAudience) {
-        'INDIVIDUALS' => 'Candidats individuels',
-        'ORGANIZATIONS' => 'Organisations et institutions',
-        'INDIVIDUALS_AND_ORGANIZATIONS' => 'Individus et organisations',
-        'UNRESTRICTED_ENTITY_TYPES' => 'Types de demandeurs non restreints',
-        _ => 'Public cible non précisé',
-      };
+    'INDIVIDUALS' => 'Candidats individuels',
+    'ORGANIZATIONS' => 'Organisations et institutions',
+    'INDIVIDUALS_AND_ORGANIZATIONS' => 'Individus et organisations',
+    'UNRESTRICTED_ENTITY_TYPES' => 'Types de demandeurs non restreints',
+    _ => 'Public cible non précisé',
+  };
 
   String get studentRelevanceLabel => switch (studentRelevance) {
-        'DIRECT' => 'Ciblage étudiant explicite',
-        'POTENTIALLY_DIRECT' => 'Ciblage étudiant possible, à vérifier',
-        'EARLY_CAREER_RESEARCH' => 'Recherche / début de carrière',
-        'INDIVIDUAL_RELEVANT' => 'Candidature individuelle possible',
-        'INDIRECT_INSTITUTIONAL' => 'Financement via une institution',
-        'INSTITUTIONAL' => 'Candidature par une organisation',
-        _ => 'Pertinence étudiante non déterminée',
-      };
+    'DIRECT' => 'Ciblage étudiant explicite',
+    'POTENTIALLY_DIRECT' => 'Ciblage étudiant possible, à vérifier',
+    'EARLY_CAREER_RESEARCH' => 'Recherche / début de carrière',
+    'INDIVIDUAL_RELEVANT' => 'Candidature individuelle possible',
+    'INDIRECT_INSTITUTIONAL' => 'Financement via une institution',
+    'INSTITUTIONAL' => 'Candidature par une organisation',
+    _ => 'Pertinence étudiante non déterminée',
+  };
 
   String get individualEligibilityLabel =>
       switch (internationalIndividualEligibility) {
         'EXPLICITLY_ALLOWED' =>
           'La source mentionne explicitement les candidats internationaux.',
-        'EXPLICITLY_RESTRICTED' =>
-          'La source impose une condition de citoyenneté ou de résidence américaine.',
-        'CONFLICTING_SIGNALS' =>
-          'Les indications sur les candidats internationaux sont contradictoires.',
+        'EXPLICITLY_RESTRICTED' => 'La source impose une condition de citoyenneté ou de résidence américaine.',
+        'CONFLICTING_SIGNALS' => 'Les indications sur les candidats internationaux sont contradictoires.',
         _ =>
           'L’éligibilité des candidats hors des États-Unis n’est pas précisée.',
       };
@@ -202,29 +204,26 @@ class OpportunityClassificationModel {
           'La source autorise explicitement les organisations étrangères.',
         'EXPLICITLY_RESTRICTED' =>
           'La source exclut explicitement les organisations étrangères.',
-        'US_BASED_ORGANIZATION_REQUIRED' =>
-          'La source exige une organisation ou institution située aux États-Unis.',
-        'CONFLICTING_SIGNALS' =>
-          'Les indications géographiques pour les organisations sont contradictoires.',
+        'US_BASED_ORGANIZATION_REQUIRED' => 'La source exige une organisation ou institution située aux États-Unis.',
+        'CONFLICTING_SIGNALS' => 'Les indications géographiques pour les organisations sont contradictoires.',
         _ => 'L’éligibilité géographique des organisations n’est pas précisée.',
       };
 
   String get fundingCoverageLabel => switch (fundingCoverage) {
-        'FULLY_FUNDED_EXPLICIT' => 'Financement intégral annoncé explicitement',
-        'PARTIAL_FUNDING_EXPLICIT' =>
-          'Financement partiel annoncé explicitement',
-        'COST_SHARING_REQUIRED' => 'Cofinancement exigé',
-        'AWARD_AMOUNT_PUBLISHED' => 'Montant indicatif publié',
-        'NO_COST_SHARING_REPORTED' =>
-          'Aucun partage des coûts indiqué par la source',
-        _ => 'Modalités de financement non précisées',
-      };
+    'FULLY_FUNDED_EXPLICIT' => 'Financement intégral annoncé explicitement',
+    'PARTIAL_FUNDING_EXPLICIT' => 'Financement partiel annoncé explicitement',
+    'COST_SHARING_REQUIRED' => 'Cofinancement exigé',
+    'AWARD_AMOUNT_PUBLISHED' => 'Montant indicatif publié',
+    'NO_COST_SHARING_REPORTED' =>
+      'Aucun partage des coûts indiqué par la source',
+    _ => 'Modalités de financement non précisées',
+  };
 
   String get confidenceLabel => switch (confidence) {
-        'HIGH' => 'Données source détaillées',
-        'MEDIUM' => 'Données source partielles',
-        _ => 'Données source limitées',
-      };
+    'HIGH' => 'Données source détaillées',
+    'MEDIUM' => 'Données source partielles',
+    _ => 'Données source limitées',
+  };
 }
 
 /// Donnée d'opportunité publique synchronisée depuis le catalogue Grants.gov.
@@ -275,8 +274,9 @@ class OpportunityModel {
 
   factory OpportunityModel.fromJson(Map<String, dynamic> json) {
     final rawMetadata = json['metadata'];
-    final decodedMetadata =
-        rawMetadata is Map ? _decodeMetadataValue(rawMetadata) : null;
+    final decodedMetadata = rawMetadata is Map
+        ? _decodeMetadataValue(rawMetadata)
+        : null;
     final metadata = decodedMetadata is Map<String, dynamic>
         ? decodedMetadata
         : <String, dynamic>{};
@@ -290,8 +290,9 @@ class OpportunityModel {
       publicationUrl: _optionalString(json['publication_url']),
       publishedAt: _optionalString(json['published_at']),
       sourceUpdatedAt: _optionalString(json['source_updated_at']),
-      retrievedAt:
-          rawRetrievedAt == null ? null : DateTime.tryParse(rawRetrievedAt),
+      retrievedAt: rawRetrievedAt == null
+          ? null
+          : DateTime.tryParse(rawRetrievedAt),
       metadata: metadata,
       classification: json['classification'] is Map
           ? OpportunityClassificationModel.fromJson(
@@ -352,13 +353,12 @@ class OpportunityCatalogPage {
     final rawItems = json['items'];
     final items = rawItems is List
         ? rawItems
-            .whereType<Map>()
-            .map(
-              (item) => OpportunityModel.fromJson(
-                Map<String, dynamic>.from(item),
-              ),
-            )
-            .toList(growable: false)
+              .whereType<Map>()
+              .map(
+                (item) =>
+                    OpportunityModel.fromJson(Map<String, dynamic>.from(item)),
+              )
+              .toList(growable: false)
         : const <OpportunityModel>[];
 
     return OpportunityCatalogPage(

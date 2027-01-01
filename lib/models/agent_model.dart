@@ -125,7 +125,21 @@ class AgentOpportunityResult {
   final String? sourceItemId;
   final String? externalId;
   final String? agency;
+  final String? employer;
+  final String? location;
+  final String? geographicEligibility;
+  final String? eligibilityNotice;
+  final num? salaryMin;
+  final num? salaryMax;
+  final String? salaryCurrency;
+  final String? salaryPeriod;
+  final String? contractType;
+  final String? experience;
+  final List<String> educationLevels;
+  final List<String> professionalFields;
+  final int? numberOfPositions;
   final String? publicationUrl;
+  final String? applicationUrl;
   final String? publishedAt;
   final String? openDate;
   final String? closeDate;
@@ -135,6 +149,15 @@ class AgentOpportunityResult {
   final String? applicationStatus;
   final String? applicationStatusLabel;
   final String? publicationFreshness;
+  final String? provider;
+  final List<String> courseLanguages;
+  final String? courseLevel;
+  final List<Map<String, dynamic>> courseRuns;
+  final String? courseEnrollmentStart;
+  final String? courseEnrollmentEnd;
+  final bool? hasAuditTrack;
+  final bool? hasFreeAuditTrack;
+  final bool? hasPaidOrVerifiedTrack;
   final String? opportunityType;
   final String? targetAudience;
   final List<String> audienceSegments;
@@ -161,6 +184,7 @@ class AgentOpportunityResult {
   final String? officialPageUrl;
   final String? officialPageFetchedAt;
   final List<Map<String, dynamic>> officialPageFacts;
+  final List<Map<String, dynamic>> officialPageFieldStatuses;
   final List<String> applicantTypes;
   final String? attribution;
   final String? discoveryFamily;
@@ -177,10 +201,25 @@ class AgentOpportunityResult {
     this.officialPageUrl,
     this.officialPageFetchedAt,
     this.officialPageFacts = const [],
+    this.officialPageFieldStatuses = const [],
     required this.applicantTypes,
     this.externalId,
     this.agency,
+    this.employer,
+    this.location,
+    this.geographicEligibility,
+    this.eligibilityNotice,
+    this.salaryMin,
+    this.salaryMax,
+    this.salaryCurrency,
+    this.salaryPeriod,
+    this.contractType,
+    this.experience,
+    this.educationLevels = const [],
+    this.professionalFields = const [],
+    this.numberOfPositions,
     this.publicationUrl,
+    this.applicationUrl,
     this.publishedAt,
     this.openDate,
     this.closeDate,
@@ -190,6 +229,15 @@ class AgentOpportunityResult {
     this.applicationStatus,
     this.applicationStatusLabel,
     this.publicationFreshness,
+    this.provider,
+    this.courseLanguages = const [],
+    this.courseLevel,
+    this.courseRuns = const [],
+    this.courseEnrollmentStart,
+    this.courseEnrollmentEnd,
+    this.hasAuditTrack,
+    this.hasFreeAuditTrack,
+    this.hasPaidOrVerifiedTrack,
     this.opportunityType,
     this.targetAudience,
     this.studentRelevance,
@@ -216,18 +264,54 @@ class AgentOpportunityResult {
   bool get isOfficialPageInspected =>
       officialPageInspectionStatus == 'INSPECTED';
 
+  String? get salaryLabel {
+    if (salaryMin == null && salaryMax == null) return null;
+    final bounds = salaryMin != null && salaryMax != null
+        ? salaryMin.toString() + '–' + salaryMax.toString()
+        : (salaryMin ?? salaryMax).toString();
+    final currency = salaryCurrency?.trim();
+    final period = salaryPeriod?.trim();
+    return [
+      bounds,
+      if (currency?.isNotEmpty == true) currency!,
+      if (period?.isNotEmpty == true) '/ ' + period!,
+    ].join(' ');
+  }
+
   factory AgentOpportunityResult.fromJson(Map<String, dynamic> json) {
     List<String> strings(Object? value) => value is List
         ? value.map((item) => item.toString()).toList()
         : const <String>[];
+    List<Map<String, dynamic>> maps(Object? value) => value is List
+        ? value
+              .whereType<Map>()
+              .map((item) => Map<String, dynamic>.from(item))
+              .toList()
+        : const <Map<String, dynamic>>[];
+    bool? boolean(Object? value) => value is bool ? value : null;
     final rawEvidence = json['evidence'];
     final rawOfficialPageFacts = json['official_page_facts'];
+    final rawOfficialPageFieldStatuses = json['official_page_field_statuses'];
     return AgentOpportunityResult(
       title: (json['title'] ?? 'Opportunité sans titre').toString(),
       sourceItemId: json['source_item_id']?.toString(),
       externalId: json['external_id']?.toString(),
       agency: json['agency']?.toString(),
+      employer: json['employer']?.toString(),
+      location: json['location']?.toString(),
+      geographicEligibility: json['geographic_eligibility']?.toString(),
+      eligibilityNotice: json['eligibility_notice']?.toString(),
+      salaryMin: json['salary_min'] as num?,
+      salaryMax: json['salary_max'] as num?,
+      salaryCurrency: json['salary_currency']?.toString(),
+      salaryPeriod: json['salary_period']?.toString(),
+      contractType: json['contract_type']?.toString(),
+      experience: json['experience']?.toString(),
+      educationLevels: strings(json['education_levels']),
+      professionalFields: strings(json['professional_fields']),
+      numberOfPositions: (json['number_of_positions'] as num?)?.toInt(),
       publicationUrl: json['publication_url']?.toString(),
+      applicationUrl: json['application_url']?.toString(),
       publishedAt: json['published_at']?.toString(),
       openDate: json['open_date']?.toString(),
       closeDate: json['close_date']?.toString(),
@@ -237,6 +321,15 @@ class AgentOpportunityResult {
       applicationStatus: json['application_status']?.toString(),
       applicationStatusLabel: json['application_status_label']?.toString(),
       publicationFreshness: json['publication_freshness']?.toString(),
+      provider: json['provider']?.toString(),
+      courseLanguages: strings(json['course_languages']),
+      courseLevel: json['course_level']?.toString(),
+      courseRuns: maps(json['course_runs']),
+      courseEnrollmentStart: json['course_enrollment_start']?.toString(),
+      courseEnrollmentEnd: json['course_enrollment_end']?.toString(),
+      hasAuditTrack: boolean(json['has_audit_track']),
+      hasFreeAuditTrack: boolean(json['has_free_audit_track']),
+      hasPaidOrVerifiedTrack: boolean(json['has_paid_or_verified_track']),
       opportunityType: json['opportunity_type']?.toString(),
       targetAudience: json['target_audience']?.toString(),
       audienceSegments: strings(json['audience_segments']),
@@ -273,6 +366,12 @@ class AgentOpportunityResult {
       officialPageFetchedAt: json['official_page_fetched_at']?.toString(),
       officialPageFacts: rawOfficialPageFacts is List
           ? rawOfficialPageFacts
+                .whereType<Map>()
+                .map((item) => Map<String, dynamic>.from(item))
+                .toList()
+          : const [],
+      officialPageFieldStatuses: rawOfficialPageFieldStatuses is List
+          ? rawOfficialPageFieldStatuses
                 .whereType<Map>()
                 .map((item) => Map<String, dynamic>.from(item))
                 .toList()
