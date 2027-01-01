@@ -395,3 +395,56 @@ def test_agent_answers_official_evidence_follow_up_without_running_search(
         assert executions[1]["intent"] == "REFERENCE_PRIOR_OFFICIAL_EVIDENCE"
 
     assert calls == 1
+
+
+def test_official_evidence_memory_cannot_be_read_from_another_users_conversation(
+    monkeypatch,
+) -> None:
+    mongo = AsyncMongoMockClient()
+    db = mongo["eventlink_agent_evidence_memory_isolation_test"]
+    execution = _execution()
+    execution["official_page_evidence"] = [
+        {
+            "provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+            "page_url": "https://private.example.test/program",
+            "fetched_at": "2027-01-01T08:05:00Z",
+            "field_statuses": [],
+            "facts": [
+                {
+                    "field_path": "funding.description",
+                    "status": "EXPLICIT",
+                    "value": "Private conversation evidence must stay private",
+                    "source_url": "https://private.example.test/program",
+                    "observed_at": "2027-01-01T08:05:00Z",
+                    "locator": "Official funding section",
+                    "evidence_status": "CONFIRMED",
+                }
+            ],
+        }
+    ]
+    calls = 0
+
+    async def fake_execute(_message: str) -> dict:
+        nonlocal calls
+        calls += 1
+        return execution
+
+    monkeypatch.setattr(agent_routes, "execute_instruction", fake_execute)
+
+    with TestClient(_app(user_id="user-a", db=db)) as owner:
+        created = owner.post("/agent/messages", json={"message": "Trouve une bourse"})
+        assert created.status_code == 200
+        conversation_id = created.json()["conversation_id"]
+
+    with TestClient(_app(user_id="user-b", db=db)) as other_user:
+        response = other_user.post(
+            "/agent/messages",
+            json={
+                "conversation_id": conversation_id,
+                "message": "Et pour le financement ?",
+            },
+        )
+
+    assert response.status_code == 404
+    assert "Private conversation evidence must stay private" not in response.text
+    assert calls == 1
