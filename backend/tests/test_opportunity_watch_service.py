@@ -166,3 +166,33 @@ def test_project_watch_normalizes_naive_mongodb_datetime_to_utc():
     )
 
     assert projected["created_at"].endswith("+00:00")
+
+
+def test_project_watch_reports_active_only_after_first_monitoring_baseline():
+    common = {
+        "_id": ObjectId(),
+        "source_item_id": "item",
+        "source_id": "provider",
+        "created_at": datetime(2027, 1, 1),
+    }
+    pending = project_watch(common)
+    active = project_watch(
+        {
+            **common,
+            "state": "monitoring_active",
+            "next_check_at": datetime(2027, 1, 2),
+        },
+        now=datetime(2027, 1, 1),
+    )
+    stale = project_watch(
+        {
+            **common,
+            "state": "monitoring_active",
+            "next_check_at": datetime(2026, 12, 31),
+        },
+        now=datetime(2027, 1, 1),
+    )
+
+    assert pending["monitoring_available"] is False
+    assert active["monitoring_available"] is True
+    assert stale["monitoring_available"] is False

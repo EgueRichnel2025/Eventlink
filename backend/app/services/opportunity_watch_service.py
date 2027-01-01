@@ -9,8 +9,13 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 NOT_SCHEDULED_STATE = "saved_waiting_for_monitoring"
 
 
-def project_watch(document: dict[str, Any]) -> dict[str, Any]:
-    """Expose only stable identifiers and honest monitoring capability state."""
+def project_watch(
+    document: dict[str, Any], *, now: datetime | None = None
+) -> dict[str, Any]:
+    """Expose stable identifiers and whether the last worker schedule is still current."""
+    current_time = now or datetime.now(UTC)
+    if current_time.tzinfo is None:
+        current_time = current_time.replace(tzinfo=UTC)
     created_at = document["created_at"]
     if isinstance(created_at, datetime):
         if created_at.tzinfo is None:
@@ -19,13 +24,22 @@ def project_watch(document: dict[str, Any]) -> dict[str, Any]:
     else:
         created_at_value = str(created_at)
 
+    state = document.get("state", NOT_SCHEDULED_STATE)
+    next_check_at = document.get("next_check_at")
+    if isinstance(next_check_at, datetime) and next_check_at.tzinfo is None:
+        next_check_at = next_check_at.replace(tzinfo=UTC)
+    monitoring_available = (
+        state == "monitoring_active"
+        and isinstance(next_check_at, datetime)
+        and next_check_at > current_time
+    )
     return {
         "id": str(document["_id"]),
         "source_item_id": document["source_item_id"],
         "source_id": document["source_id"],
         "created_at": created_at_value,
-        "state": document.get("state", NOT_SCHEDULED_STATE),
-        "monitoring_available": False,
+        "state": state,
+        "monitoring_available": monitoring_available,
     }
 
 
