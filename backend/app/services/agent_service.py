@@ -5050,6 +5050,38 @@ def _select_official_page_inspection_candidates(
     return selected
 
 
+def _is_aware_iso_timestamp(value: Any) -> bool:
+    """Accept only parseable timestamps that carry an explicit timezone."""
+    if not isinstance(value, str) or not value.strip():
+        return False
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return parsed.tzinfo is not None and parsed.utcoffset() is not None
+
+
+def _official_page_url_key(value: Any) -> tuple[str, str, int | None, str, str] | None:
+    """Build a strict HTTP page identity, excluding fragments not sent to servers."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = urlsplit(value.strip())
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return None
+    if parsed.scheme.lower() != "https" or not hostname or parsed.username or parsed.password:
+        return None
+    return (
+        parsed.scheme.lower(),
+        hostname.casefold().rstrip("."),
+        None if port == 443 else port,
+        parsed.path or "/",
+        parsed.query,
+    )
+
+
 async def _inspect_official_page_leads(
     client: httpx.AsyncClient,
     candidates: list[dict[str, Any]],
@@ -5101,6 +5133,23 @@ async def _inspect_official_page_leads(
         if not isinstance(payload, dict) or not isinstance(payload.get("fields"), list):
             metadata["official_page_inspection_status"] = "INVALID_RESPONSE"
             continue
+        requested_page_key = _official_page_url_key(url)
+        returned_page_url = payload.get("page_url")
+        provider_source_id = payload.get("provider_source_id")
+        try:
+            valid_provider_source_id = isinstance(provider_source_id, str) and UUID(
+                provider_source_id
+            )
+        except (ValueError, TypeError, AttributeError):
+            valid_provider_source_id = False
+        if (
+            requested_page_key is None
+            or _official_page_url_key(returned_page_url) != requested_page_key
+            or not valid_provider_source_id
+            or not _is_aware_iso_timestamp(payload.get("fetched_at"))
+        ):
+            metadata["official_page_inspection_status"] = "INVALID_RESPONSE"
+            continue
         if payload.get("reporting_allowed") is not True:
             metadata["official_page_inspection_status"] = "REPORTING_NOT_APPROVED"
             metadata["official_page_url"] = str(payload.get("page_url") or url)[:2048]
@@ -5116,7 +5165,17 @@ async def _inspect_official_page_leads(
             field_path = str(field.get("field_path") or "")
             if field_path not in _REPORTABLE_OFFICIAL_PAGE_FACT_FIELDS:
                 continue
-            field_status = str(field.get("status") or "MISSING").upper()
+            if field_path in status_by_path:
+                metadata["official_page_inspection_status"] = "INVALID_RESPONSE"
+                field_statuses = []
+                facts = []
+                break
+            field_status = str(field.get("status") or "").upper()
+            if field_status not in {"EXPLICIT", "MISSING", "CONFLICTING"}:
+                metadata["official_page_inspection_status"] = "INVALID_RESPONSE"
+                field_statuses = []
+                facts = []
+                break
             status_by_path[field_path] = field_status
             field_statuses.append(
                 {
@@ -5127,6 +5186,13 @@ async def _inspect_official_page_leads(
             )
             raw_facts = field.get("facts")
             if not isinstance(raw_facts, list):
+                metadata["official_page_inspection_status"] = "INVALID_RESPONSE"
+                field_statuses = []
+                facts = []
+                break
+            # The upstream schema may retain conflicting source facts for audit,
+            # but none may be promoted as a single confirmed field value.
+            if field_status != "EXPLICIT":
                 continue
             for fact in raw_facts:
                 if not isinstance(fact, dict):
@@ -5137,12 +5203,17 @@ async def _inspect_official_page_leads(
                     for part in (value, source_url)
                 ):
                     continue
+                if len(source_url) > 2048 or _official_page_url_key(source_url) != requested_page_key:
+                    continue
+                if not _is_aware_iso_timestamp(fact.get("observed_at")):
+                    continue
+                locator = fact.get("locator")
+                if not isinstance(locator, str) or not locator.strip():
+                    continue
                 clean_value = value.strip()
                 # The upstream contract already omits prose, but enforce the same
                 # compact bound here before constructing any user-facing payload.
                 if len(clean_value) > 240:
-                    continue
-                if field_status == "CONFLICTING":
                     continue
                 facts.append(
                     {
@@ -5151,10 +5222,12 @@ async def _inspect_official_page_leads(
                         "value": clean_value,
                         "source_url": source_url[:2048],
                         "observed_at": str(fact.get("observed_at") or ""),
-                        "locator": str(fact.get("locator") or "")[:160],
+                        "locator": locator[:160],
                     }
                 )
 
+        if metadata.get("official_page_inspection_status") == "INVALID_RESPONSE":
+            continue
         metadata["official_page_inspection_status"] = "INSPECTED"
         metadata["official_page_url"] = str(payload.get("page_url") or url)[:2048]
         metadata["official_page_fetched_at"] = str(payload.get("fetched_at") or "")
