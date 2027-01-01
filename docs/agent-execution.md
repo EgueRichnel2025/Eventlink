@@ -590,3 +590,34 @@ partir de la mémoire de la conversation autorisée à l'utilisateur authentifi�
 Une instruction explicite de rechercher de nouvelles opportunités conserve la
 priorité sur la comparaison mémorisée. L'interface affiche un badge distinct
 « Comparaison depuis la mémoire · sans nouvelle recherche ».
+
+### Rapprochement des classifications catalogue et des preuves officielles
+
+Lorsqu'une demande explicite mentionne à la fois une comparaison et des preuves
+ou sources officielles, Akin peut présenter les instantanés catalogue et les
+contrôles officiels déjà conservés dans la même conversation. Le rapprochement
+automatique n'est permis que si l'URL HTTPS de la page contrôlée est identique à
+l'URL de publication d'une seule fiche catalogue (hôte normalisé, port HTTPS par
+défaut et fragment ignorés ; chemin et paramètres conservés). Si plusieurs fiches
+partagent cette URL, si les URL diffèrent ou si la fiche n'est pas présente dans
+la mémoire accessible, aucun lien n'est créé.
+
+Le sous-document `catalogue_reference` de `official_page_evidence` conserve
+uniquement l'identifiant, le titre, l'URL et la date de la fiche correspondante.
+La projection et la lecture révalident ces quatre valeurs ainsi que l'égalité
+d'URL ; une référence invalide est ignorée. Les pages sans correspondance sont
+présentées dans une section indépendante et ne sont jamais attribuées à une
+opportunité par simple proximité temporelle ou présence dans la même exécution.
+
+La réponse expose séparément les classifications catalogue et les faits/statuts
+observés sur la page officielle, avec leurs dates et niveaux de preuve respectifs.
+Un contrôle officiel n'augmente ni ne remplace le niveau de preuve catalogue. Les
+champs de sens différent ne sont pas déclarés contradictoires automatiquement,
+les observations anciennes sont signalées et aucun score ou gagnant automatique
+n'est produit. Une nouvelle demande de recherche conserve la priorité.
+
+Cette réponse utilise l'intention `COMPARE_CATALOG_AND_OFFICIAL_EVIDENCE`, le mode
+`conversation_catalog_official_evidence_comparison` et les indicateurs
+`official_evidence_catalogue_links`, `independent_official_evidence_sources` et
+`new_search_performed=false`. Elle reste soumise à l'isolation de l'historique par
+`user_id` et l'interface affiche le badge de comparaison depuis la mémoire.
