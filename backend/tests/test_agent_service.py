@@ -1886,6 +1886,8 @@ async def test_official_page_inspection_promotes_only_governed_source_facts(
 @pytest.mark.parametrize(
     ("status_code", "expected_status", "warning_fragment"),
     [
+        (301, "PAGE_REDIRECTED", "ne suit pas automatiquement ce changement"),
+        (302, "PAGE_REDIRECTED", "ne suit pas automatiquement ce changement"),
         (401, "SERVICE_AUTHENTICATION_FAILED", "n'a pas pu être authentifiée"),
         (408, "SERVICE_UNAVAILABLE", "temporairement indisponible"),
         (422, "PAGE_REJECTED", "a refusé cette adresse"),
@@ -1934,6 +1936,38 @@ async def test_official_inspection_maps_http_failures_to_safe_user_states(
     )
     assert any(warning_fragment in warning for warning in result["warnings"])
     assert result["source_verification_status"] == "WEB_LINK_ONLY"
+
+
+@pytest.mark.asyncio
+async def test_official_inspection_invalid_json_is_not_treated_as_verified(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_SERVICE_TOKEN", "http-contract-token")
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_BASE_URL", "https://agent.contract.test")
+    page_url = "https://funding.example.test/invalid-json"
+    lead = agent_service._web_search_result_item(
+        {"title": "Research fellowship", "url": page_url},
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2027-01-01T08:00:00Z",
+    )
+    assert lead is not None
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"this is not JSON", request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        attempted, inspected = await agent_service._inspect_official_page_leads(
+            client, [lead]
+        )
+
+    assert (attempted, inspected) == (1, 0)
+    assert lead["metadata"]["official_page_inspection_status"] == "INVALID_RESPONSE"
+    assert not lead["metadata"].get("official_page_facts")
+    plan = agent_service.plan_instruction("Trouve ce fellowship.")
+    result = agent_service._result_item(agent_service._rank_catalog([lead], plan)[0], plan)
+    assert result["source_verification_status"] == "WEB_LINK_ONLY"
+    assert any("contrat attendu" in warning for warning in result["warnings"])
 
 
 @pytest.mark.asyncio
