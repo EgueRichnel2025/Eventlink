@@ -377,3 +377,23 @@ ne suffit pas à affirmer que tous les coûts sont couverts. Une demande de
 financement intégral continue d'exiger la classification explicite
 `FULLY_FUNDED_EXPLICIT`. Lorsqu'une page ne fournit aucun fait compact, Akin garde
 le financement comme non vérifié et affiche un avertissement explicite.
+
+
+### Contrat HTTP strict de l'inspection officielle
+
+Le client EventLink vérifie désormais l'enveloppe de réponse de l'Agent avant de
+retenir un fait : l'identifiant de source fournisseur doit être un UUID,
+`page_url` doit désigner exactement la même page HTTPS que celle demandée (hôte,
+port, chemin et requête, sans tenir compte du fragment), et `fetched_at` doit être
+un horodatage avec fuseau. Les statuts de champ acceptés sont uniquement
+`EXPLICIT`, `MISSING` et `CONFLICTING`, sans doublon de champ. Une valeur n'est
+retenue que si elle est explicitement déclarée, si son URL source correspond à
+la page inspectée et si son horodatage et son localisateur sont valides. Les faits
+attachés à un champ `MISSING` ou `CONFLICTING` ne sont jamais promus. Une réponse
+malformée devient `INVALID_RESPONSE` et laisse la piste non vérifiée.
+
+Les tests de contrat utilisent un `httpx.AsyncClient` réel avec
+`MockTransport` : le corps JSON, le Bearer, l'URL et la réponse JSON passent par
+la sérialisation et le transport HTTPX. Des cas séparés couvrent les pages
+substituées, la redistribution refusée, les faits attribués à un autre hôte, les
+horodatages/localisateurs absents, les champs dupliqués et les statuts inconnus.
