@@ -608,3 +608,46 @@ def test_catalogue_memory_does_not_reuse_legacy_raw_results_without_snapshot(
     assert (
         response.json()["execution"]["intent"] != "REFERENCE_PRIOR_CATALOG_OPPORTUNITY"
     )
+
+
+def test_catalogue_evidence_memory_cannot_be_read_from_another_users_thread(
+    monkeypatch,
+) -> None:
+    mongo = AsyncMongoMockClient()
+    db = mongo["eventlink_agent_catalogue_memory_isolation_test"]
+    execution = _execution()
+    execution["results"] = [
+        {
+            "source_item_id": "catalog:owner-only",
+            "source_verification_status": "CATALOG_SOURCE_CLASSIFICATION",
+            "title": "Owner-only catalogue opportunity",
+            "publication_url": "https://private.example.test/opportunity",
+            "funding_coverage": "AWARD_AMOUNT_PUBLISHED",
+        }
+    ]
+    calls = 0
+
+    async def fake_execute(_message: str) -> dict:
+        nonlocal calls
+        calls += 1
+        return execution
+
+    monkeypatch.setattr(agent_routes, "execute_instruction", fake_execute)
+
+    with TestClient(_app(user_id="user-a", db=db)) as owner:
+        created = owner.post("/agent/messages", json={"message": "Trouve une bourse"})
+        assert created.status_code == 200
+        conversation_id = created.json()["conversation_id"]
+
+    with TestClient(_app(user_id="user-b", db=db)) as other_user:
+        response = other_user.post(
+            "/agent/messages",
+            json={
+                "conversation_id": conversation_id,
+                "message": "Et pour le financement ?",
+            },
+        )
+
+    assert response.status_code == 404
+    assert "Owner-only catalogue opportunity" not in response.text
+    assert calls == 1
