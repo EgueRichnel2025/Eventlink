@@ -63,6 +63,7 @@ class AgentExecution {
   final List<String> toolsUsed;
   final int resultCount;
   final List<AgentOpportunityResult> results;
+  final List<Map<String, dynamic>> officialPageEvidence;
   final Map<String, dynamic> resultSummary;
 
   const AgentExecution({
@@ -74,6 +75,7 @@ class AgentExecution {
     required this.toolsUsed,
     required this.resultCount,
     this.results = const [],
+    this.officialPageEvidence = const [],
     this.resultSummary = const {},
     this.startedAt,
     this.completedAt,
@@ -83,6 +85,7 @@ class AgentExecution {
     final rawSteps = json['steps'];
     final rawTools = json['tools_used'];
     final rawResults = json['results'];
+    final rawOfficialPageEvidence = json['official_page_evidence'];
     final rawSummary = json['result_summary'];
     return AgentExecution(
       id: (json['id'] ?? '').toString(),
@@ -113,6 +116,12 @@ class AgentExecution {
                     Map<String, dynamic>.from(item),
                   ),
                 )
+                .toList()
+          : const [],
+      officialPageEvidence: rawOfficialPageEvidence is List
+          ? rawOfficialPageEvidence
+                .whereType<Map>()
+                .map((item) => Map<String, dynamic>.from(item))
                 .toList()
           : const [],
       resultSummary: rawSummary is Map<String, dynamic> ? rawSummary : const {},
