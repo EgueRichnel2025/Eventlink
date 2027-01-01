@@ -224,3 +224,139 @@ def test_projection_omits_catalogue_reference_when_page_urls_are_different():
 
     assert projected is not None
     assert "catalogue_reference" not in projected
+
+
+def _history_entry(fetched_at: str, value: str | None) -> dict:
+    facts = []
+    statuses = [
+        {
+            "field_path": "funding.description",
+            "status": "EXPLICIT" if value else "MISSING",
+            "evidence_status": "CONFIRMED" if value else "MISSING",
+        }
+    ]
+    if value:
+        facts.append(
+            {
+                "field_path": "funding.description",
+                "status": "EXPLICIT",
+                "value": value,
+                "source_url": PAGE_URL,
+                "observed_at": fetched_at,
+                "locator": "body_text",
+                "evidence_status": "CONFIRMED",
+            }
+        )
+    return {
+        "provider_source_id": PROVIDER_ID,
+        "page_url": PAGE_URL,
+        "fetched_at": fetched_at,
+        "facts": facts,
+        "field_statuses": statuses,
+    }
+
+
+def test_official_evidence_history_reports_changed_values_without_claiming_live_change() -> (
+    None
+):
+    from app.services.official_page_history import (
+        build_official_evidence_change_history,
+    )
+
+    execution_history = [
+        {
+            "official_page_evidence": [
+                _history_entry("2026-12-01T08:00:00Z", "USD 5,000 / month")
+            ]
+        },
+        {
+            "official_page_evidence": [
+                _history_entry("2027-01-01T08:00:00Z", "USD 6,000 / month")
+            ]
+        },
+    ]
+
+    result = build_official_evidence_change_history(
+        "Qu'est-ce qui a changé depuis le dernier contrôle ?", execution_history
+    )
+
+    assert result is not None
+    assert result["intent"] == "REVIEW_OFFICIAL_EVIDENCE_HISTORY"
+    assert result["result_summary"]["official_evidence_pages_compared"] == 1
+    assert result["result_summary"]["new_search_performed"] is False
+    assert "USD 5,000 / month" in result["assistant_message"]
+    assert "USD 6,000 / month" in result["assistant_message"]
+    assert "pas nécessairement une modification certaine" in result["assistant_message"]
+
+
+def test_official_evidence_history_does_not_call_a_missing_field_removed() -> None:
+    from app.services.official_page_history import (
+        build_official_evidence_change_history,
+    )
+
+    execution_history = [
+        {
+            "official_page_evidence": [
+                _history_entry("2026-12-01T08:00:00Z", "USD 5,000 / month")
+            ]
+        },
+        {"official_page_evidence": [_history_entry("2027-01-01T08:00:00Z", None)]},
+    ]
+
+    result = build_official_evidence_change_history(
+        "Montre l'historique des changements", execution_history
+    )
+
+    assert result is not None
+    assert (
+        "champ non retrouvé dans le dernier instantané" in result["assistant_message"]
+    )
+    assert "sans preuve de suppression" in result["assistant_message"]
+
+
+def test_official_evidence_history_requires_same_provider_and_exact_page() -> None:
+    from app.services.official_page_history import (
+        build_official_evidence_change_history,
+    )
+
+    first = _history_entry("2026-12-01T08:00:00Z", "USD 5,000 / month")
+    second = _history_entry("2027-01-01T08:00:00Z", "USD 6,000 / month")
+    second["page_url"] = "https://provider.example.test/another-page"
+    second["facts"][0]["source_url"] = second["page_url"]
+    execution_history = [
+        {"official_page_evidence": [first]},
+        {"official_page_evidence": [second]},
+    ]
+
+    assert (
+        build_official_evidence_change_history(
+            "Compare les versions de la page officielle", execution_history
+        )
+        is None
+    )
+
+
+def test_official_evidence_history_does_not_intercept_new_search_requests() -> None:
+    from app.services.official_page_history import (
+        build_official_evidence_change_history,
+    )
+
+    execution_history = [
+        {
+            "official_page_evidence": [
+                _history_entry("2026-12-01T08:00:00Z", "USD 5,000 / month")
+            ]
+        },
+        {
+            "official_page_evidence": [
+                _history_entry("2027-01-01T08:00:00Z", "USD 6,000 / month")
+            ]
+        },
+    ]
+
+    assert (
+        build_official_evidence_change_history(
+            "Trouve d'autres bourses et compare les versions", execution_history
+        )
+        is None
+    )
