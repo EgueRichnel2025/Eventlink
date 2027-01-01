@@ -13,7 +13,12 @@ ObservationStatus = Literal[
     "success", "partial", "failure", "skipped", "insufficient_evidence"
 ]
 DecisionKind = Literal[
-    "continue", "review_partial_result", "retry_candidate", "stop", "preserve_skip"
+    "continue",
+    "continue_with_fallback",
+    "review_partial_result",
+    "retry_candidate",
+    "stop",
+    "preserve_skip",
 ]
 
 REPLANNING_VERSION = "akin-adaptive-replanning-v1"
@@ -99,6 +104,36 @@ def evaluate_observations(
                 "La tâche n'a pas été exécutée ; son absence ne vaut pas un résultat négatif.",
             )
         decisions.append(decision)
+
+    # A failed primary catalog can be compensated by actual evidence from an
+    # independent, already-authorized discovery provider in the same run.
+    catalog_failed = any(
+        item.task_id == "catalog_discovery" and item.status == "failure"
+        for item in items
+    )
+    fallback_evidence = [
+        item
+        for item in items
+        if item.task_id in {"web_discovery", "x_discovery", "edx_discovery"}
+        and item.status in {"success", "partial"}
+        and item.evidence_count > 0
+    ]
+    if catalog_failed and fallback_evidence:
+        fallback_names = ", ".join(item.task_id for item in fallback_evidence)
+        decisions = [
+            ReplanDecision(
+                decision.task_id,
+                "continue_with_fallback",
+                (
+                    "Le catalogue principal a échoué, mais des éléments ont été reçus "
+                    f"depuis une source secondaire autorisée : {fallback_names}. "
+                    "Les résultats restent soumis à leurs propres niveaux de vérification."
+                ),
+            )
+            if decision.task_id == "catalog_discovery"
+            else decision
+            for decision in decisions
+        ]
 
     failures = sum(item.status == "failure" for item in items)
     partials = sum(
