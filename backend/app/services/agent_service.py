@@ -16,6 +16,7 @@ import httpx
 from app.config.settings import settings
 from app.services.llm_provider import plan_with_gemini
 from app.services.reasoning_engine import build_reasoning_plan
+from app.services.adaptive_replanning import TaskObservation, evaluate_observations
 from app.services.opportunity_agent_client import opportunity_agent_headers
 
 logger = logging.getLogger(__name__)
@@ -5083,6 +5084,56 @@ def _akin_capabilities_response() -> str:
     )
 
 
+def _evaluate_reasoning_execution(reasoning_plan: dict[str, Any], steps: list[dict[str, Any]]) -> dict[str, Any]:
+    """Translate concrete execution steps into observations for the replanner."""
+    step_by_id = {str(step.get("id")): step for step in steps}
+    task_step_ids = {
+        "catalog_discovery": "catalog",
+        "catalog_qualification": "filter",
+        "web_discovery": "web_search",
+        "x_discovery": "web_search",
+        "edx_discovery": "edx_course_catalog",
+        "official_verification": "official_page_inspection",
+        "synthesis": "prepare",
+    }
+    observations: list[TaskObservation] = []
+    for task in reasoning_plan.get("tasks", []):
+        task_id = str(task.get("id") or "")
+        step = step_by_id.get(task_step_ids.get(task_id, ""))
+        if step is None:
+            observations.append(
+                TaskObservation(
+                    task_id=task_id,
+                    status="skipped",
+                    detail=(
+                        "Aucune étape d'exécution indépendante n'est actuellement "
+                        "raccordée à cette tâche du plan."
+                    ),
+                )
+            )
+            continue
+        raw_status = str(step.get("status") or "").lower()
+        detail = str(step.get("detail") or "Statut issu de la trace d'exécution.")
+        status = "success" if raw_status == "completed" else (
+            "partial" if raw_status in {"warning", "partial"} else "failure"
+        )
+        if raw_status == "completed" and "parcours partiel" in detail.lower():
+            status = "partial"
+        observations.append(
+            TaskObservation(
+                task_id=task_id,
+                status=status,
+                detail=detail,
+                evidence_count=(
+                    int(step.get("evidence_count", 0))
+                    if isinstance(step.get("evidence_count", 0), int)
+                    else 0
+                ),
+            )
+        )
+    return evaluate_observations(observations)
+
+
 async def execute_instruction(message: str) -> dict[str, Any]:
     """Run Akin's constrained planner and evidence-aware catalog retrieval."""
     started = datetime.now(UTC)
@@ -5509,6 +5560,8 @@ async def execute_instruction(message: str) -> dict[str, Any]:
     if displayed_web_search_count:
         displayed_sources.append("Web search")
 
+    replanning = _evaluate_reasoning_execution(reasoning_plan, steps)
+
     return {
         "id": execution_id,
         "status": "completed" if catalog_complete else "partial",
@@ -5519,6 +5572,7 @@ async def execute_instruction(message: str) -> dict[str, Any]:
         "completed_at": completed.isoformat(),
         "steps": steps,
         "reasoning_plan": reasoning_plan,
+        "execution_evaluation": replanning,
         "tools_used": [
             "opportunity_catalog.list",
             *(["edx.course_catalog.discover"] if edx_discovery_attempted else []),

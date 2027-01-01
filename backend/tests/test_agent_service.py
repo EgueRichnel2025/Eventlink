@@ -415,6 +415,14 @@ async def test_execute_instruction_returns_trace_and_source_backed_results(
     assert result["intent"] == "FIND_BY_CATEGORY"
     assert result["reasoning_plan"]["version"] == "akin-reasoning-plan-v2"
     assert result["reasoning_plan"]["mode"] == "deterministic_task_graph"
+    assert result["execution_evaluation"]["version"] == "akin-adaptive-replanning-v1"
+    assert result["execution_evaluation"]["mode"] == "evidence_grounded_advisory"
+    assert result["execution_evaluation"]["summary"]["automatic_retries_executed"] == 0
+    assert [item["status"] for item in result["execution_evaluation"]["observations"]] == [
+        "success",
+        "success",
+        "success",
+    ]
     assert result["reasoning_plan"]["tools_selected"] == [
         "opportunity_catalog.list",
         "opportunity_catalog.filter",
