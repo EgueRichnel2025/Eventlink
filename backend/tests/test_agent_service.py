@@ -1730,6 +1730,7 @@ async def test_official_page_inspection_promotes_only_governed_source_facts(
 
     payload = {
         "provider_source_id": "01a29233-74a7-7608-9f93-3483853fa4d5",
+        "storage_allowed": True,
         "reporting_allowed": True,
         "page_title": "Programme officiel",
         "page_description": "Présentation du programme.",
@@ -2034,6 +2035,7 @@ async def test_official_inspection_never_exceeds_three_distinct_page_requests(
         calls.append(page_url)
         payload = {
             "provider_source_id": provider_source_id,
+            "storage_allowed": True,
             "reporting_allowed": True,
             "page_url": page_url,
             "fetched_at": "2027-01-01T08:05:00Z",
@@ -2069,6 +2071,7 @@ async def test_official_inspection_http_contract_uses_real_httpx_serialization(
     assert lead is not None
     payload = {
         "provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+        "storage_allowed": True,
         "reporting_allowed": True,
         "page_url": page_url,
         "fetched_at": "2027-01-01T08:05:00Z",
@@ -2137,6 +2140,7 @@ async def test_official_inspection_http_contract_uses_real_httpx_serialization(
         (
             {
                 "provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+                "storage_allowed": True,
                 "reporting_allowed": True,
                 "page_url": "https://other.example.test/fellowship",
                 "fetched_at": "2027-01-01T08:05:00Z",
@@ -2147,6 +2151,7 @@ async def test_official_inspection_http_contract_uses_real_httpx_serialization(
         (
             {
                 "provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+                "storage_allowed": True,
                 "reporting_allowed": False,
                 "page_url": "https://funding.example.test/fellowship",
                 "fetched_at": "2027-01-01T08:05:00Z",
@@ -2211,6 +2216,7 @@ async def test_official_inspection_blocks_raw_funding_prose_even_from_a_valid_ht
     assert lead is not None
     payload = {
         "provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+        "storage_allowed": True,
         "reporting_allowed": True,
         "page_url": page_url,
         "fetched_at": "2027-01-01T08:05:00Z",
@@ -2259,6 +2265,63 @@ async def test_official_inspection_blocks_raw_funding_prose_even_from_a_valid_ht
 
 
 @pytest.mark.asyncio
+async def test_official_inspection_requires_storage_permission_before_accepting_facts(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_SERVICE_TOKEN", "http-contract-token")
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_BASE_URL", "https://agent.contract.test")
+    page_url = "https://funding.example.test/no-storage"
+    lead = agent_service._web_search_result_item(
+        {"title": "Research fellowship", "url": page_url},
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2027-01-01T08:00:00Z",
+    )
+    assert lead is not None
+    payload = {
+        "provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+        "storage_allowed": False,
+        "reporting_allowed": True,
+        "page_url": page_url,
+        "fetched_at": "2027-01-01T08:05:00Z",
+        "fields": [
+            {
+                "field_path": "funding.description",
+                "status": "explicit",
+                "facts": [
+                    {
+                        "value": "USD 5,000 / month; stipend support stated",
+                        "source_url": page_url,
+                        "observed_at": "2027-01-01T08:05:00Z",
+                        "locator": "body_text",
+                    }
+                ],
+            }
+        ],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=payload, request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        attempted, inspected = await agent_service._inspect_official_page_leads(
+            client, [lead]
+        )
+
+    assert (attempted, inspected) == (1, 0)
+    assert lead["metadata"]["official_page_inspection_status"] == "STORAGE_NOT_APPROVED"
+    assert lead["metadata"]["official_page_storage_allowed"] is False
+    assert lead["metadata"]["official_page_reporting_allowed"] is False
+    assert lead["metadata"].get("official_page_facts", []) == []
+    result = agent_service._result_item(
+        agent_service._rank_catalog([lead], agent_service.plan_instruction("Trouve ce fellowship."))[0],
+        agent_service.plan_instruction("Trouve ce fellowship."),
+    )
+    assert result["official_page_storage_allowed"] is False
+    assert any("conservation des faits" in warning for warning in result["warnings"])
+
+
+@pytest.mark.asyncio
 async def test_official_inspection_never_promotes_facts_from_a_missing_field_status(
     monkeypatch,
 ) -> None:
@@ -2274,6 +2337,7 @@ async def test_official_inspection_never_promotes_facts_from_a_missing_field_sta
     assert lead is not None
     payload = {
         "provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+        "storage_allowed": True,
         "reporting_allowed": True,
         "page_url": page_url,
         "fetched_at": "2027-01-01T08:05:00Z",
@@ -2326,6 +2390,7 @@ async def test_official_inspection_discards_facts_without_valid_timestamp_or_loc
     assert lead is not None
     payload = {
         "provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+        "storage_allowed": True,
         "reporting_allowed": True,
         "page_url": page_url,
         "fetched_at": "2027-01-01T08:05:00Z",
@@ -2395,6 +2460,7 @@ async def test_official_inspection_rejects_duplicate_or_unknown_field_statuses(
     ]
     payload = {
         "provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+        "storage_allowed": True,
         "reporting_allowed": True,
         "page_url": page_url,
         "fetched_at": "2027-01-01T08:05:00Z",
@@ -2430,6 +2496,7 @@ async def test_official_inspection_http_contract_discards_cross_origin_fact_attr
     assert lead is not None
     payload = {
         "provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+        "storage_allowed": True,
         "reporting_allowed": True,
         "page_url": page_url,
         "fetched_at": "2027-01-01T08:05:00Z",
@@ -2476,6 +2543,7 @@ async def test_official_funding_facts_are_exposed_without_inventing_funding_cove
     assert lead is not None
     payload = {
         "provider_source_id": "01a29233-74a7-7608-9f93-3483853fa4d5",
+        "storage_allowed": True,
         "reporting_allowed": True,
         "page_url": "https://funding.example.test/fellowship",
         "fetched_at": "2027-01-01T08:00:00Z",
@@ -2555,6 +2623,7 @@ async def test_official_page_inspection_keeps_conflicting_deadlines_unresolved()
     assert lead is not None
     payload = {
         "provider_source_id": "01a2cd44-f17b-71aa-9d11-f1653eda5e98",
+        "storage_allowed": True,
         "reporting_allowed": True,
         "page_url": "https://appels-propositions.auf.org/appel-test",
         "fetched_at": "2026-12-31T12:00:00Z",
@@ -2635,6 +2704,7 @@ async def test_official_page_inspection_withholds_facts_without_redistribution_p
     assert lead is not None
     payload = {
         "provider_source_id": "01a2cd44-f17b-71aa-9d11-f1653eda5e98",
+        "storage_allowed": True,
         "reporting_allowed": False,
         "page_url": "https://appels-propositions.auf.org/appel-test",
         "fetched_at": "2026-12-31T12:00:00Z",
@@ -5495,6 +5565,7 @@ async def test_official_page_arbitration_preserves_catalogue_conflicts_and_stale
     lead["metadata"]["close_date"] = "2027-04-30"
     payload = {
         "provider_source_id": "01a29233-74a7-7608-9f93-3483853fa4d5",
+        "storage_allowed": True,
         "reporting_allowed": True,
         "page_url": "https://example.test/appel",
         "fetched_at": "2027-01-01T08:00:00Z",
@@ -5551,6 +5622,7 @@ async def test_official_benin_country_list_does_not_override_existing_restrictio
     )
     payload = {
         "provider_source_id": "01a29233-74a7-7608-9f93-3483853fa4d5",
+        "storage_allowed": True,
         "reporting_allowed": True,
         "page_url": "https://example.test/eligibility",
         "fetched_at": "2027-01-01T08:00:00Z",
@@ -5594,6 +5666,7 @@ async def test_official_page_arbitration_marks_past_deadline_stale() -> None:
     assert lead is not None
     payload = {
         "provider_source_id": "01a29233-74a7-7608-9f93-3483853fa4d5",
+        "storage_allowed": True,
         "reporting_allowed": True,
         "page_url": "https://example.test/ancien",
         "fetched_at": "2027-01-01T08:00:00Z",
