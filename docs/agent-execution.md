@@ -260,3 +260,10 @@ secondaires gardent leur statut de liens non vérifiés et leurs règles de prov
 Une indisponibilité du catalogue est observée comme un échec, tandis qu'un parcours
 paginé incomplet reste un résultat partiel. Aucun fournisseur désactivé n'est activé
 pour compenser une panne.
+
+Lorsque le catalogue échoue mais qu'une source secondaire autorisée renvoie réellement
+des éléments, l'évaluation marque la tâche principale `continue_with_fallback`.
+Cette décision exige un nombre d'éléments observés strictement positif ; une simple
+tentative de recherche ou une source qui n'a rien renvoyé ne suffit pas. Elle ne
+requalifie jamais les liens Web en opportunités vérifiées et n'exécute pas de nouvel
+appel : elle décrit le repli qui a effectivement eu lieu pendant le parcours courant.
