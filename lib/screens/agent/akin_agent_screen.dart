@@ -1138,10 +1138,11 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
         const <Map<String, dynamic>>[];
     final usedConversationMemory =
         message.response?.resultSummary['conversation_memory_used'] == true;
-    final isCatalogComparison =
-        message.response?.execution.intent ==
-        'COMPARE_PRIOR_CATALOG_OPPORTUNITIES';
-    final memoryBadgeLabel = isCatalogComparison
+    final isMemoryComparison = const {
+      'COMPARE_PRIOR_CATALOG_OPPORTUNITIES',
+      'COMPARE_CATALOG_AND_OFFICIAL_EVIDENCE',
+    }.contains(message.response?.execution.intent);
+    final memoryBadgeLabel = isMemoryComparison
         ? 'Comparaison depuis la mémoire · sans nouvelle recherche'
         : 'Mémoire de la conversation · sans nouvelle recherche';
     return Row(
