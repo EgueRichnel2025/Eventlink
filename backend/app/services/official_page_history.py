@@ -1,8 +1,10 @@
 """Governance-bounded projection of approved official-page facts for chat history."""
 
-from datetime import datetime
+import re
+import unicodedata
+from datetime import UTC, datetime
 from urllib.parse import urlsplit
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from app.services.official_funding_evidence import is_compact_official_funding_value
 
@@ -181,4 +183,296 @@ def project_official_page_evidence_for_history(
     }
 
 
-__all__ = ["project_official_page_evidence_for_history"]
+__all__ = [
+    "build_official_evidence_follow_up",
+    "collect_official_evidence_from_history",
+    "project_official_page_evidence_for_history",
+]
+
+
+_FOLLOW_UP_CUES = re.compile(
+    r"\b(?:et|alors|pour cette|pour celui|pour celle|dans ce cas|qu'en est il|qu'en est-il|rappelle|tu as dit|tu avais trouve|cette bourse|ce programme|cette offre|cet appel|celle ci|celui ci|la meme|l'offre|cette opportunite)\b"
+)
+_NEW_SEARCH_CUES = re.compile(
+    r"\b(?:trouve|chercher|cherche|recherche|liste|autres|nouvelle|nouveau|similaires|opportunites|annonces|bourses|stages)\b"
+)
+_FIELD_LABELS = {
+    "opportunity.organizer": "Organisme",
+    "application.opening_date": "Ouverture",
+    "application.deadline": "Date limite",
+    "application.url": "Lien de candidature",
+    "eligibility.countries": "Pays éligibles",
+    "opportunity.study_level": "Niveau d'études",
+    "opportunity.location": "Lieu",
+    "opportunity.duration": "Durée",
+    "opportunity.program_start_date": "Début du programme",
+    "opportunity.program_end_date": "Fin du programme",
+    "opportunity.cohort_dates": "Dates de cohorte",
+    "opportunity.dates": "Dates",
+    "eligibility.age": "Âge",
+    "funding.description": "Financement et avantages",
+}
+
+
+def _normalised_text(value: str) -> str:
+    decomposed = unicodedata.normalize("NFD", value.casefold())
+    return "".join(char for char in decomposed if unicodedata.category(char) != "Mn")
+
+
+def collect_official_evidence_from_history(
+    executions: object, *, limit: int = 3
+) -> list[dict[str, object]]:
+    """Return only structurally valid, compact evidence saved in this conversation."""
+    if not isinstance(executions, list) or limit < 1:
+        return []
+    collected: list[dict[str, object]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for execution in reversed(executions):
+        if not isinstance(execution, dict):
+            continue
+        entries = execution.get("official_page_evidence")
+        if not isinstance(entries, list):
+            continue
+        for entry in reversed(entries):
+            if not isinstance(entry, dict):
+                continue
+            try:
+                provider_id = str(UUID(str(entry.get("provider_source_id"))))
+            except (ValueError, TypeError, AttributeError):
+                continue
+            page_url, fetched_at = entry.get("page_url"), entry.get("fetched_at")
+            page_key = _page_identity(page_url)
+            if page_key is None or not _aware_timestamp(fetched_at):
+                continue
+            identity = (provider_id, str(page_url), str(fetched_at))
+            if identity in seen:
+                continue
+            facts: list[dict[str, str]] = []
+            for fact in (
+                entry.get("facts") if isinstance(entry.get("facts"), list) else []
+            )[:40]:
+                if not isinstance(fact, dict):
+                    continue
+                path, value, source_url = (
+                    fact.get("field_path"),
+                    fact.get("value"),
+                    fact.get("source_url"),
+                )
+                observed_at, locator = fact.get("observed_at"), fact.get("locator")
+                ev_status = str(fact.get("evidence_status") or "UNVERIFIED").upper()
+                if (
+                    not isinstance(path, str)
+                    or path not in _REPORTABLE_HISTORY_FIELDS
+                    or fact.get("status") != "EXPLICIT"
+                    or not isinstance(value, str)
+                    or not value.strip()
+                    or len(value) > 240
+                    or _page_identity(source_url) != page_key
+                    or not _aware_timestamp(observed_at)
+                    or not isinstance(locator, str)
+                    or not locator.strip()
+                    or len(locator) > 160
+                ):
+                    continue
+                if ev_status not in _ALLOWED_EVIDENCE_STATUSES:
+                    ev_status = "UNVERIFIED"
+                facts.append(
+                    {
+                        "field_path": str(path),
+                        "value": value.strip(),
+                        "evidence_status": ev_status,
+                    }
+                )
+            statuses: list[dict[str, str]] = []
+            for field in (
+                entry.get("field_statuses")
+                if isinstance(entry.get("field_statuses"), list)
+                else []
+            )[:20]:
+                if not isinstance(field, dict):
+                    continue
+                path, status = (
+                    field.get("field_path"),
+                    str(field.get("status") or "").upper(),
+                )
+                ev_status = str(field.get("evidence_status") or "UNVERIFIED").upper()
+                if (
+                    not isinstance(path, str)
+                    or path not in _REPORTABLE_HISTORY_FIELDS
+                    or status not in _ALLOWED_FIELD_STATUSES
+                ):
+                    continue
+                if ev_status not in _ALLOWED_EVIDENCE_STATUSES:
+                    ev_status = "UNVERIFIED"
+                statuses.append(
+                    {
+                        "field_path": str(path),
+                        "status": status,
+                        "evidence_status": ev_status,
+                    }
+                )
+            if not facts and not statuses:
+                continue
+            seen.add(identity)
+            collected.append(
+                {
+                    "provider_source_id": provider_id,
+                    "page_url": str(page_url).strip(),
+                    "fetched_at": str(fetched_at).strip(),
+                    "facts": facts,
+                    "field_statuses": statuses,
+                }
+            )
+            if len(collected) >= limit:
+                return collected
+    return collected
+
+
+def build_official_evidence_follow_up(
+    message: str, executions: object
+) -> dict[str, object] | None:
+    """Answer narrow follow-ups from saved official facts without another search."""
+    normalized = _normalised_text(message)
+    if not _FOLLOW_UP_CUES.search(normalized) or _NEW_SEARCH_CUES.search(normalized):
+        return None
+    records = collect_official_evidence_from_history(executions)
+    if not records:
+        return None
+    topics = {
+        "logement et hébergement": (
+            "logement",
+            "hebergement",
+            "accommodation",
+            "housing",
+        ),
+        "transport": ("transport", "deplacement", "voyage"),
+        "restauration": ("restauration", "repas", "nourriture", "food"),
+        "financement": (
+            "financement",
+            "finance",
+            "montant",
+            "bourse",
+            "salaire",
+            "indemnite",
+            "frais",
+            "allocation",
+        ),
+        "date limite": ("date limite", "deadline", "echeance", "cloture"),
+        "éligibilité": ("eligible", "eligibilite", "pays", "nationalite"),
+        "lieu": ("lieu", "ville", "pays", "localisation"),
+        "durée": ("duree", "mois", "semaines"),
+    }
+    topic = next(
+        (
+            label
+            for label, cues in topics.items()
+            if any(cue in normalized for cue in cues)
+        ),
+        None,
+    )
+    paths = {
+        "financement": {"funding.description"},
+        "date limite": {"application.deadline", "application.opening_date"},
+        "éligibilité": {"eligibility.countries", "eligibility.age"},
+        "lieu": {"opportunity.location"},
+        "durée": {"opportunity.duration"},
+    }
+    relevant_paths = paths.get(
+        topic,
+        {"funding.description"}
+        if topic in {"logement et hébergement", "transport", "restauration"}
+        else set(),
+    )
+    lines = [
+        "J’ai retrouvé les preuves officielles conservées dans cette conversation. Elles décrivent la page au moment du contrôle et ne garantissent pas que l’information soit toujours à jour."
+    ]
+    for index, record in enumerate(records, start=1):
+        fetched = datetime.fromisoformat(str(record["fetched_at"]))
+        age_days = (datetime.now(UTC) - fetched.astimezone(UTC)).days
+        age_note = (
+            " Contrôle ancien : une nouvelle vérification est recommandée."
+            if age_days > 30
+            else ""
+        )
+        lines.append(
+            f"\nSource {index} — contrôle du {fetched.date().isoformat()}.{age_note}"
+        )
+        facts, statuses = record["facts"], record["field_statuses"]
+        if topic in {"logement et hébergement", "transport", "restauration"}:
+            terms = topics[topic]
+            selected = [
+                f
+                for f in facts
+                if f["field_path"] == "funding.description"
+                and any(term in _normalised_text(f["value"]) for term in terms)
+            ]
+        elif topic is not None:
+            selected = [f for f in facts if f["field_path"] in relevant_paths]
+        else:
+            selected = facts[:6]
+        if selected:
+            for fact in selected[:6]:
+                note = (
+                    " (information signalée comme ancienne)"
+                    if fact["evidence_status"] == "STALE"
+                    else " (contradiction à vérifier)"
+                    if fact["evidence_status"] == "CONTRADICTORY"
+                    else ""
+                )
+                lines.append(
+                    f"- {_FIELD_LABELS[fact['field_path']]} : {fact['value']}{note}"
+                )
+        elif topic is not None:
+            missing = any(
+                s["field_path"] in relevant_paths and s["status"] == "MISSING"
+                for s in statuses
+            )
+            conflicting = any(
+                s["field_path"] in relevant_paths and s["status"] == "CONFLICTING"
+                for s in statuses
+            )
+            detail = (
+                "la page contrôlée ne précisait pas cet élément"
+                if missing
+                else "les informations relevées étaient contradictoires"
+                if conflicting
+                else "je n’ai pas de preuve conservée permettant de le confirmer"
+            )
+            lines.append(f"- {topic.capitalize()} : {detail}.")
+        else:
+            lines.append(
+                "- Aucun fait explicite n’a été conservé pour les champs contrôlés."
+                if not facts
+                else ""
+            )
+        lines.append(f"Source officielle : {record['page_url']}")
+    now = datetime.now(UTC).isoformat()
+    return {
+        "id": str(uuid4()),
+        "status": "completed",
+        "intent": "REFERENCE_PRIOR_OFFICIAL_EVIDENCE",
+        "planning_mode": "conversation_evidence_memory",
+        "planner_prompt_version": "akin-official-evidence-memory-v1",
+        "started_at": now,
+        "completed_at": now,
+        "steps": [
+            {
+                "id": "conversation_evidence_memory",
+                "title": "Retrouver les preuves officielles conservées",
+                "detail": f"{len(records)} contrôle(s) officiel(s) retrouvé(s), sans nouvelle recherche.",
+                "tool": "conversation.official_page_evidence",
+                "status": "completed",
+                "evidence_count": sum(len(item["facts"]) for item in records),
+            }
+        ],
+        "tools_used": ["conversation.official_page_evidence"],
+        "result_count": 0,
+        "assistant_message": "\n".join(line for line in lines if line),
+        "results": [],
+        "result_summary": {
+            "conversation_memory_used": True,
+            "official_evidence_sources_reused": len(records),
+            "new_search_performed": False,
+        },
+        "animation_state": "speaking",
+    }
