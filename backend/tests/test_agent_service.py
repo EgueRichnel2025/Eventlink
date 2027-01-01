@@ -4416,7 +4416,17 @@ async def test_catalog_failure_falls_back_to_enabled_web_discovery(monkeypatch) 
                     "retrieved_at": "2027-01-01T00:00:00Z",
                     "persisted": False,
                     "results_are_verified_opportunities": False,
-                    "results": [],
+                    "results": (
+                        [
+                            {
+                                "title": "Artificial Intelligence Research Fellowship",
+                                "url": "https://example.org/open-fellowship",
+                                "score": 0.91,
+                            }
+                        ]
+                        if len(type(self).search_calls) == 1
+                        else []
+                    ),
                 }
             )
 
@@ -4442,4 +4452,10 @@ async def test_catalog_failure_falls_back_to_enabled_web_discovery(monkeypatch) 
         if item["task_id"] == "catalog_discovery"
     )
     assert catalog_observation["status"] == "failure"
+    catalog_decision = next(
+        item for item in result["execution_evaluation"]["decisions"]
+        if item["task_id"] == "catalog_discovery"
+    )
+    assert catalog_decision["decision"] == "continue_with_fallback"
+    assert result["result_summary"]["web_search_count"] == 1
     assert len(result["tools_used"]) >= 2
