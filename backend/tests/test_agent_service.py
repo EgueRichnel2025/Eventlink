@@ -4392,6 +4392,7 @@ async def test_catalog_failure_falls_back_to_enabled_web_discovery(monkeypatch) 
 
         def __init__(self, **kwargs) -> None:
             type(self).search_calls = []
+            self.get_calls = 0
 
         async def __aenter__(self):
             return self
@@ -4400,6 +4401,7 @@ async def test_catalog_failure_falls_back_to_enabled_web_discovery(monkeypatch) 
             return None
 
         async def get(self, url: str, *, params: dict, headers: dict):
+            self.get_calls += 1
             raise httpx.ConnectError("catalog offline")
 
         async def post(self, url: str, *, json: dict, headers: dict):
@@ -4440,6 +4442,8 @@ async def test_catalog_failure_falls_back_to_enabled_web_discovery(monkeypatch) 
     assert result["status"] == "partial"
     assert result["result_summary"]["catalog_count"] == 0
     assert result["result_summary"]["catalog_complete"] is False
+    assert result["result_summary"]["catalog_retry_count"] == 1
+    assert result["execution_evaluation"]["summary"]["automatic_retries_executed"] == 1
     assert "catalogue" in result["result_summary"]["catalog_warning"].lower()
     assert "indisponible" in result["result_summary"]["catalog_warning"].lower()
     assert catalog_step["status"] == "warning"
@@ -4459,3 +4463,48 @@ async def test_catalog_failure_falls_back_to_enabled_web_discovery(monkeypatch) 
     assert catalog_decision["decision"] == "continue_with_fallback"
     assert result["result_summary"]["web_search_count"] == 1
     assert len(result["tools_used"]) >= 2
+
+
+@pytest.mark.asyncio
+async def test_transient_catalog_transport_failure_is_retried_once(monkeypatch) -> None:
+    monkeypatch.setattr(agent_service, "plan_with_gemini", lambda _message: _none())
+
+    class RetryCatalogClient:
+        def __init__(self, **kwargs) -> None:
+            self.get_calls = 0
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, url: str, *, params: dict, headers: dict):
+            self.get_calls += 1
+            if self.get_calls == 1:
+                raise httpx.ConnectError("temporary connection failure")
+            return FakeUpstreamResponse(
+                {
+                    "items": [_item(title="Artificial Intelligence Fellowship")],
+                    "limit": 50,
+                    "offset": 0,
+                    "has_more": False,
+                }
+            )
+
+        async def post(self, url: str, *, json: dict, headers: dict):
+            raise AssertionError("No secondary provider should be called")
+
+    monkeypatch.setattr(agent_service.httpx, "AsyncClient", RetryCatalogClient)
+    result = await agent_service.execute_instruction("Trouve des fellowships en IA")
+
+    assert result["status"] == "completed"
+    assert result["result_summary"]["catalog_count"] == 1
+    assert result["result_summary"]["catalog_retry_count"] == 1
+    assert result["execution_evaluation"]["summary"]["automatic_retries_executed"] == 1
+    catalog_observation = next(
+        item for item in result["execution_evaluation"]["observations"]
+        if item["task_id"] == "catalog_discovery"
+    )
+    assert catalog_observation["status"] == "success"
+    assert catalog_observation["retry_count"] == 1
