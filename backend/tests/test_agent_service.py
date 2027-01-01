@@ -4379,3 +4379,67 @@ def test_result_item_preserves_the_stack_provider_employer_and_attribution() -> 
     assert result["publication_url"] == item["publication_url"]
     assert result["application_url"] == "https://careers.example.org/jobs/ml-engineer"
     assert result["attribution"] == item["attribution"]
+
+
+@pytest.mark.asyncio
+async def test_catalog_failure_falls_back_to_enabled_web_discovery(monkeypatch) -> None:
+    source_id = "01a29233-74a7-7608-9f93-3483853fa4d5"
+    monkeypatch.setattr(agent_service, "plan_with_gemini", lambda _message: _none())
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_WEB_SEARCH_SOURCE_ID", source_id)
+
+    class CatalogUnavailableClient:
+        search_calls: list[dict] = []
+
+        def __init__(self, **kwargs) -> None:
+            type(self).search_calls = []
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, url: str, *, params: dict, headers: dict):
+            raise httpx.ConnectError("catalog offline")
+
+        async def post(self, url: str, *, json: dict, headers: dict):
+            if url.endswith("/api/v1/search/plan"):
+                return FakeUpstreamResponse(
+                    {"detail": "planner unavailable"}, status_code=422
+                )
+            type(self).search_calls.append(json)
+            return FakeUpstreamResponse(
+                {
+                    "source_id": source_id,
+                    "provider_id": "tavily-search-v1",
+                    "query": json["query"],
+                    "retrieved_at": "2027-01-01T00:00:00Z",
+                    "persisted": False,
+                    "results_are_verified_opportunities": False,
+                    "results": [],
+                }
+            )
+
+    monkeypatch.setattr(agent_service.httpx, "AsyncClient", CatalogUnavailableClient)
+    result = await agent_service.execute_instruction(
+        "Trouve des bourses en intelligence artificielle"
+    )
+
+    catalog_step = next(step for step in result["steps"] if step["id"] == "catalog")
+    web_step = next(step for step in result["steps"] if step["id"] == "web_search")
+    assert result["status"] == "partial"
+    assert result["result_summary"]["catalog_count"] == 0
+    assert result["result_summary"]["catalog_complete"] is False
+    assert "catalogue" in result["result_summary"]["catalog_warning"].lower()
+    assert "indisponible" in result["result_summary"]["catalog_warning"].lower()
+    assert catalog_step["status"] == "warning"
+    assert web_step["status"] == "warning"
+    assert len(CatalogUnavailableClient.search_calls) == agent_service.MAX_WEB_DISCOVERY_QUERIES
+    assert "poursuivi uniquement avec les sources secondaires autorisées" in result["assistant_message"]
+    assert len(result["execution_evaluation"]["observations"]) > 0
+    catalog_observation = next(
+        item for item in result["execution_evaluation"]["observations"]
+        if item["task_id"] == "catalog_discovery"
+    )
+    assert catalog_observation["status"] == "failure"
+    assert len(result["tools_used"]) >= 2
