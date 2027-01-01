@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 from app.services.official_page_history import (
     build_official_evidence_follow_up,
     collect_official_evidence_from_history,
@@ -116,3 +118,59 @@ def test_follow_up_can_explicitly_refer_to_the_previous_scholarship():
 
     assert response is not None
     assert "Financement et avantages" in response["assistant_message"]
+
+
+def test_stale_official_observation_is_never_presented_as_current():
+    fact = _snapshot()["facts"][0] | {"evidence_status": "STALE"}
+    snapshot = _snapshot(
+        fetched_at="2026-11-01T08:05:00Z",
+        facts=[fact],
+    )
+    response = build_official_evidence_follow_up(
+        "Et pour le financement ?", [{"official_page_evidence": [snapshot]}]
+    )
+
+    assert response is not None
+    assert "Contrôle ancien" in response["assistant_message"]
+    assert "information signalée comme ancienne" in response["assistant_message"]
+
+
+def test_contradictory_observation_remains_marked_as_a_conflict():
+    fact = _snapshot()["facts"][0] | {"evidence_status": "CONTRADICTORY"}
+    snapshot = _snapshot(facts=[fact])
+    response = build_official_evidence_follow_up(
+        "Et pour le financement ?", [{"official_page_evidence": [snapshot]}]
+    )
+
+    assert response is not None
+    assert "contradiction à vérifier" in response["assistant_message"]
+
+
+def test_history_retrieval_caps_sources_and_deduplicates_snapshots():
+    snapshots = [
+        _snapshot(
+            provider_source_id=str(uuid4()),
+            page_url=f"https://provider.example.test/{index}",
+        )
+        for index in range(5)
+    ]
+    snapshots.append(snapshots[0])
+
+    collected = collect_official_evidence_from_history(
+        [{"official_page_evidence": snapshots}]
+    )
+
+    assert len(collected) == 3
+    assert len({item["provider_source_id"] for item in collected}) == 3
+
+
+def test_malformed_stored_field_paths_are_discarded_safely():
+    snapshot = _snapshot(
+        field_statuses=[{"field_path": ["funding.description"], "status": "EXPLICIT"}],
+        facts=[{"field_path": ["funding.description"], "value": "malicious"}],
+    )
+
+    assert (
+        collect_official_evidence_from_history([{"official_page_evidence": [snapshot]}])
+        == []
+    )
