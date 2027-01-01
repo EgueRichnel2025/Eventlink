@@ -23,6 +23,7 @@ from app.schemas.agent_schemas import (
 )
 from app.services.agent_service import execute_instruction
 from app.services.catalog_opportunity_history import (
+    build_catalog_opportunity_comparison,
     build_catalog_opportunity_follow_up,
     project_catalog_opportunity_for_history,
 )
@@ -220,7 +221,9 @@ async def envoyer_message(
 
     try:
         prior_executions = document.get("executions", [])
-        execution = build_official_evidence_follow_up(message, prior_executions)
+        execution = build_catalog_opportunity_comparison(message, prior_executions)
+        if execution is None:
+            execution = build_official_evidence_follow_up(message, prior_executions)
         if execution is None:
             execution = build_catalog_opportunity_follow_up(message, prior_executions)
         if execution is None:
