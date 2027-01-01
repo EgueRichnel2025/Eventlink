@@ -1952,6 +1952,10 @@ def _result_item(
                 "automatiquement ce changement d'adresse ; consulte le lien et vérifie "
                 "la destination auprès de l'organisateur."
             ),
+            "STORAGE_NOT_APPROVED": (
+                "La conservation des faits de cette page officielle n'est pas autorisée. "
+                "Akin ne conserve que le lien et ne stocke aucune valeur extraite."
+            ),
             "REPORTING_NOT_APPROVED": (
                 "La page officielle a été consultée, mais l'organisateur n'a pas autorisé "
                 "le partage des faits extraits dans la réponse Akin. Consulte la page "
@@ -2550,6 +2554,15 @@ def _result_item(
         ),
         "official_page_inspection_status": metadata.get(
             "official_page_inspection_status"
+        ),
+        "official_page_storage_allowed": metadata.get(
+            "official_page_storage_allowed", False
+        ),
+        "official_page_reporting_allowed": metadata.get(
+            "official_page_reporting_allowed", False
+        ),
+        "official_page_provider_source_id": metadata.get(
+            "official_page_provider_source_id"
         ),
         "official_page_title": None,
         "official_page_description": None,
@@ -5221,11 +5234,19 @@ async def _inspect_official_page_leads(
         ):
             metadata["official_page_inspection_status"] = "INVALID_RESPONSE"
             continue
+        if payload.get("storage_allowed") is not True:
+            metadata["official_page_inspection_status"] = "STORAGE_NOT_APPROVED"
+            metadata["official_page_storage_allowed"] = False
+            metadata["official_page_reporting_allowed"] = False
+            continue
+        metadata["official_page_storage_allowed"] = True
         if payload.get("reporting_allowed") is not True:
             metadata["official_page_inspection_status"] = "REPORTING_NOT_APPROVED"
+            metadata["official_page_reporting_allowed"] = False
             metadata["official_page_url"] = str(payload.get("page_url") or url)[:2048]
             metadata["official_page_fetched_at"] = str(payload.get("fetched_at") or "")
             continue
+        metadata["official_page_reporting_allowed"] = True
 
         facts: list[dict[str, Any]] = []
         field_statuses: list[dict[str, str]] = []
