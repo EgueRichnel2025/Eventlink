@@ -448,3 +448,163 @@ def test_official_evidence_memory_cannot_be_read_from_another_users_conversation
     assert response.status_code == 404
     assert "Private conversation evidence must stay private" not in response.text
     assert calls == 1
+
+
+def test_agent_persists_compact_catalogue_memory_and_reuses_it_without_search(
+    monkeypatch,
+) -> None:
+    mongo = AsyncMongoMockClient()
+    db = mongo["eventlink_agent_catalogue_memory_route_test"]
+    execution = _execution()
+    execution["results"] = [
+        {
+            "source_item_id": "catalog:research-fellowship-2027",
+            "source_verification_status": "CATALOG_SOURCE_CLASSIFICATION",
+            "title": "AI Research Fellowship",
+            "publication_url": "https://funding.example.test/fellowship",
+            "application_url": "https://funding.example.test/apply",
+            "agency": "Research Foundation",
+            "close_date": "15 March 2027",
+            "application_status": "OPEN_UNTIL_DATE",
+            "application_status_label": "Date limite non dépassée communiquée ; ouverture actuelle à confirmer",
+            "publication_freshness": "RECENT_PUBLICATION",
+            "funding_coverage": "AWARD_AMOUNT_PUBLISHED",
+            "funding_evidence_status": "CONFIRMED",
+            "funding_benefits": ["Accommodation", "Travel"],
+            "benin_specific_eligibility": "NOT_STATED",
+            "benin_eligibility_evidence_status": "MISSING",
+            "international_individual_eligibility": "EXPLICITLY_ALLOWED",
+            "international_eligibility_evidence_status": "CONFIRMED",
+            "evidence": [
+                {"explanation": "CATALOGUE_RAW_EXPLANATION_MUST_NOT_ENTER_MEMORY"}
+            ],
+            "eligibility_text": "CATALOGUE_RAW_ELIGIBILITY_TEXT_MUST_NOT_ENTER_MEMORY",
+            "warnings": ["CATALOGUE_RAW_WARNING_MUST_NOT_ENTER_MEMORY"],
+        },
+        {
+            "source_item_id": "web-search:source-1:lead",
+            "source_verification_status": "WEB_LINK_ONLY",
+            "title": "TRANSIENT_WEB_MEMORY_TITLE_MUST_NOT_BE_STORED",
+            "publication_url": "https://search.example.test/lead",
+        },
+    ]
+    execution["result_summary"] = {"catalog_count": 1, "web_search_count": 1}
+    calls = 0
+
+    async def fake_execute(_message: str) -> dict:
+        nonlocal calls
+        calls += 1
+        return execution
+
+    monkeypatch.setattr(agent_routes, "execute_instruction", fake_execute)
+
+    with TestClient(_app(user_id="user-a", db=db)) as client:
+        first = client.post(
+            "/agent/messages", json={"message": "Trouve une bourse de recherche"}
+        )
+        assert first.status_code == 200
+        conversation_id = first.json()["conversation_id"]
+        detail = client.get(f"/agent/conversations/{conversation_id}")
+        assert detail.status_code == 200
+        stored_execution = detail.json()["executions"][0]
+        assert len(stored_execution["results"]) == 1
+        memory = stored_execution["catalog_opportunity_memory"]
+        assert len(memory) == 1
+        assert memory[0]["source_item_id"] == "catalog:research-fellowship-2027"
+        assert memory[0]["funding_benefits"] == ["Accommodation", "Travel support"]
+        assert (
+            stored_execution["result_summary"]["catalog_opportunities_memory_retained"]
+            == 1
+        )
+        memory_text = repr(memory)
+        assert "CATALOGUE_RAW_EXPLANATION_MUST_NOT_ENTER_MEMORY" not in memory_text
+        assert "CATALOGUE_RAW_ELIGIBILITY_TEXT_MUST_NOT_ENTER_MEMORY" not in memory_text
+        assert "CATALOGUE_RAW_WARNING_MUST_NOT_ENTER_MEMORY" not in memory_text
+        assert "TRANSIENT_WEB_MEMORY_TITLE_MUST_NOT_BE_STORED" not in repr(
+            stored_execution
+        )
+
+        async def unexpected_search(_message: str) -> dict:
+            raise AssertionError(
+                "A saved catalogue follow-up must not run a new search"
+            )
+
+        monkeypatch.setattr(agent_routes, "execute_instruction", unexpected_search)
+        follow_up = client.post(
+            "/agent/messages",
+            json={
+                "conversation_id": conversation_id,
+                "message": "Et pour la date limite ?",
+            },
+        )
+        assert follow_up.status_code == 200
+        body = follow_up.json()
+        assert body["execution"]["intent"] == "REFERENCE_PRIOR_CATALOG_OPPORTUNITY"
+        assert body["result_summary"]["new_search_performed"] is False
+        assert "15 March 2027" in body["assistant_message"]
+        assert "funding.example.test/fellowship" in body["assistant_message"]
+        assert calls == 1
+
+        restored = client.get(f"/agent/conversations/{conversation_id}")
+        assert restored.status_code == 200
+        executions = restored.json()["executions"]
+        assert len(executions) == 2
+        assert executions[1]["intent"] == "REFERENCE_PRIOR_CATALOG_OPPORTUNITY"
+
+
+def test_catalogue_memory_does_not_reuse_legacy_raw_results_without_snapshot(
+    monkeypatch,
+) -> None:
+    mongo = AsyncMongoMockClient()
+    db = mongo["eventlink_agent_catalogue_memory_legacy_test"]
+    from bson import ObjectId
+
+    conversation_id = ObjectId()
+    awaitable_insert = db.agent_conversations.insert_one(
+        {
+            "_id": conversation_id,
+            "user_id": "user-a",
+            "title": "Earlier search",
+            "messages": [],
+            "executions": [
+                {
+                    "id": "legacy-run",
+                    "completed_at": "2027-01-01T08:00:00Z",
+                    "results": [
+                        {
+                            "source_item_id": "catalog:legacy",
+                            "source_verification_status": "CATALOG_SOURCE_CLASSIFICATION",
+                            "title": "Legacy opportunity",
+                            "publication_url": "https://legacy.example.test/item",
+                        }
+                    ],
+                }
+            ],
+        }
+    )
+    import asyncio
+
+    asyncio.run(awaitable_insert)
+    calls = 0
+
+    async def fake_execute(_message: str) -> dict:
+        nonlocal calls
+        calls += 1
+        return _execution()
+
+    monkeypatch.setattr(agent_routes, "execute_instruction", fake_execute)
+
+    with TestClient(_app(user_id="user-a", db=db)) as client:
+        response = client.post(
+            "/agent/messages",
+            json={
+                "conversation_id": str(conversation_id),
+                "message": "Et pour le financement ?",
+            },
+        )
+
+    assert response.status_code == 200
+    assert calls == 1
+    assert (
+        response.json()["execution"]["intent"] != "REFERENCE_PRIOR_CATALOG_OPPORTUNITY"
+    )
