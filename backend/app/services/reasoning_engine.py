@@ -10,7 +10,22 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Iterable
 
-REASONING_PLAN_VERSION = "akin-reasoning-plan-v1"
+REASONING_PLAN_VERSION = "akin-reasoning-plan-v2"
+
+ALLOWED_REASONING_TASK_IDS = frozenset(
+    {
+        "catalog_discovery",
+        "web_discovery",
+        "x_discovery",
+        "edx_discovery",
+        "catalog_qualification",
+        "official_verification",
+        "eligibility_analysis",
+        "funding_analysis",
+        "comparison",
+        "synthesis",
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,7 +83,9 @@ def _topological_order(tasks: Iterable[ReasoningTask]) -> list[ReasoningTask]:
             if set(task.depends_on) <= completed
         ]
         if not ready:
-            raise ValueError("Le graphe de raisonnement contient une dépendance invalide ou un cycle.")
+            raise ValueError(
+            "Le graphe de raisonnement contient une dépendance invalide ou un cycle."
+        )
         for task in ready:
             ordered.append(task)
             completed.add(task.id)
@@ -84,9 +101,17 @@ def build_reasoning_plan(
     x_search_enabled: bool = False,
     edx_discovery_enabled: bool = False,
     official_inspection_enabled: bool = False,
+    model_task_ids: Iterable[str] | None = None,
+    compare_requested: bool = False,
+    explicit_eligibility_requested: bool = False,
+    full_funding_requested: bool = False,
 ) -> dict:
     """Build a bounded task graph from validated intent and available capabilities."""
     category_set = set(categories)
+    requested_ids = set(model_task_ids or ())
+    unknown_ids = requested_ids - ALLOWED_REASONING_TASK_IDS
+    if unknown_ids:
+        raise ValueError("Le modèle a proposé une tâche de raisonnement non autorisée.")
     tasks = [
         ReasoningTask(
             id="catalog_discovery",
@@ -101,7 +126,7 @@ def build_reasoning_plan(
         ),
     ]
     discovery_dependencies = ["catalog_discovery"]
-    if web_search_enabled:
+    if web_search_enabled and (not requested_ids or "web_discovery" in requested_ids):
         tasks.append(
             ReasoningTask(
                 id="web_discovery",
@@ -110,7 +135,7 @@ def build_reasoning_plan(
             )
         )
         discovery_dependencies.append("web_discovery")
-    if x_search_enabled:
+    if x_search_enabled and (not requested_ids or "x_discovery" in requested_ids):
         tasks.append(
             ReasoningTask(
                 id="x_discovery",
@@ -119,7 +144,11 @@ def build_reasoning_plan(
             )
         )
         discovery_dependencies.append("x_discovery")
-    if edx_discovery_enabled and "TRAINING" in category_set:
+    if (
+        edx_discovery_enabled
+        and "TRAINING" in category_set
+        and (not requested_ids or "edx_discovery" in requested_ids)
+    ):
         tasks.append(
             ReasoningTask(
                 id="edx_discovery",
@@ -128,7 +157,11 @@ def build_reasoning_plan(
             )
         )
         discovery_dependencies.append("edx_discovery")
-    if official_inspection_enabled and web_search_enabled:
+    if (
+        official_inspection_enabled
+        and web_search_enabled
+        and (not requested_ids or "official_verification" in requested_ids)
+    ):
         tasks.append(
             ReasoningTask(
                 id="official_verification",
@@ -139,6 +172,40 @@ def build_reasoning_plan(
             )
         )
         discovery_dependencies.append("official_verification")
+    if explicit_eligibility_requested or "eligibility_analysis" in requested_ids:
+        tasks.append(
+            ReasoningTask(
+                id="eligibility_analysis",
+                objective=(
+                    "Examiner les preuves explicites d'éligibilité sans transformer "
+                    "une information inconnue en confirmation."
+                ),
+                tool=None,
+                depends_on=("catalog_qualification",),
+            )
+        )
+    if full_funding_requested or "funding_analysis" in requested_ids:
+        tasks.append(
+            ReasoningTask(
+                id="funding_analysis",
+                objective=(
+                    "Vérifier les éléments publiés sur le financement et distinguer "
+                    "financement intégral, partiel et inconnu."
+                ),
+                tool=None,
+                depends_on=("catalog_qualification",),
+            )
+        )
+    if compare_requested or "comparison" in requested_ids:
+        tasks.append(
+            ReasoningTask(
+                id="comparison",
+                objective="Comparer les opportunités retenues selon les critères exprimés par l'utilisateur.",
+                tool=None,
+                depends_on=("catalog_qualification",),
+            )
+        )
+
     tasks.append(
         ReasoningTask(
             id="synthesis",
@@ -150,6 +217,11 @@ def build_reasoning_plan(
                     task_id
                     for task_id in discovery_dependencies
                     if task_id != "catalog_discovery"
+                ]
+                + [
+                    task.id
+                    for task in tasks
+                    if task.id in {"eligibility_analysis", "funding_analysis", "comparison"}
                 ]
             ),
         )
@@ -163,7 +235,11 @@ def build_reasoning_plan(
         raise ValueError("Le plan contient un outil avec effet de bord non autorisé.")
     return {
         "version": REASONING_PLAN_VERSION,
-        "mode": "deterministic_task_graph",
+        "mode": (
+            "validated_model_task_graph"
+            if requested_ids
+            else "deterministic_task_graph"
+        ),
         "intent": intent,
         "tasks": [asdict(task) for task in ordered],
         "tools_selected": selected_tools,
@@ -178,6 +254,7 @@ def build_reasoning_plan(
 
 
 __all__ = [
+    "ALLOWED_REASONING_TASK_IDS",
     "REASONING_PLAN_VERSION",
     "TOOL_REGISTRY",
     "ReasoningTask",

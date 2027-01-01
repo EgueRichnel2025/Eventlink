@@ -89,3 +89,55 @@ def test_plan_declares_safety_constraints() -> None:
     assert plan["constraints"]["registered_tools_only"] is True
     assert plan["constraints"]["model_cannot_execute_tools"] is True
     assert plan["constraints"]["unknown_eligibility_is_not_approval"] is True
+
+
+def test_model_selection_adds_comparison_and_analysis_dependencies() -> None:
+    plan = build_reasoning_plan(
+        intent="BROWSE_OPPORTUNITIES",
+        model_task_ids=["catalog_discovery", "comparison", "funding_analysis"],
+    )
+
+    ids = [task["id"] for task in plan["tasks"]]
+    assert "comparison" in ids
+    assert "funding_analysis" in ids
+    assert plan["mode"] == "validated_model_task_graph"
+    synthesis = next(task for task in plan["tasks"] if task["id"] == "synthesis")
+    assert "comparison" in synthesis["depends_on"]
+    assert "funding_analysis" in synthesis["depends_on"]
+
+
+def test_model_cannot_select_disabled_provider_or_unregistered_task() -> None:
+    plan = build_reasoning_plan(
+        intent="BROWSE_OPPORTUNITIES",
+        categories=["TRAINING"],
+        web_search_enabled=False,
+        edx_discovery_enabled=False,
+        model_task_ids=["web_discovery", "edx_discovery"],
+    )
+
+    ids = [task["id"] for task in plan["tasks"]]
+    assert "web_discovery" not in ids
+    assert "edx_discovery" not in ids
+
+    with pytest.raises(ValueError, match="tâche de raisonnement non autorisée"):
+        build_reasoning_plan(
+            intent="BROWSE_OPPORTUNITIES",
+            model_task_ids=["execute_arbitrary_code"],
+        )
+
+
+def test_model_selected_optional_tools_are_not_enabled_by_the_model() -> None:
+    plan = build_reasoning_plan(
+        intent="BROWSE_OPPORTUNITIES",
+        categories=["TRAINING"],
+        web_search_enabled=False,
+        x_search_enabled=False,
+        edx_discovery_enabled=False,
+        official_inspection_enabled=False,
+        model_task_ids=["web_discovery", "x_discovery", "edx_discovery", "official_verification"],
+    )
+
+    assert plan["tools_selected"] == [
+        "opportunity_catalog.list",
+        "opportunity_catalog.filter",
+    ]
