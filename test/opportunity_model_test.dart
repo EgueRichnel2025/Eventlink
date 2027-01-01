@@ -42,13 +42,13 @@ void main() {
             },
           ],
         },
-        'attribution':
-            'This product uses the Grants.gov API but is not endorsed or certified by the U.S. Department of Health and Human Services.',
+        'attribution': 'This product uses the Grants.gov API but is not endorsed or certified by the U.S. Department of Health and Human Services.',
       });
 
       expect(opportunity.titreAffiche, 'AI research opportunity');
       expect(opportunity.agency, 'National Science Foundation');
       expect(opportunity.externalId, '365001');
+      expect(opportunity.sourceId, '01a29239-ab13-711b-80ca-3e70db600b5a');
       expect(opportunity.dateLimite, '02/15/2027');
       expect(opportunity.typesCandidats, ['Individuals']);
       expect(opportunity.eligibilite, 'Foreign applicants may apply.');
@@ -57,8 +57,10 @@ void main() {
       expect(opportunity.publicationUrl, contains('grants.gov'));
       expect(opportunity.attribution, contains('not endorsed or certified'));
       expect(opportunity.classification.opportunityTypeLabel, 'Bourse');
-      expect(opportunity.classification.targetAudienceLabel,
-          'Candidats individuels');
+      expect(
+        opportunity.classification.targetAudienceLabel,
+        'Candidats individuels',
+      );
       expect(opportunity.classification.studentRelevanceScore, 90);
       expect(
         opportunity.classification.individualEligibilityLabel,
@@ -83,9 +85,9 @@ void main() {
           ],
           'eligibility_text':
               'Must be a U.S. citizen, U.S. national, or U.S. permanent resident. '
-                  'Non-domestic (non-U.S.) Entities (Foreign Organizations) are not eligible to apply. '
-                  'Foreign components, as defined by the source, are allowed. '
-                  'Nested encoding: &amp;#64257; and &quot;quoted&quot;.',
+              'Non-domestic (non-U.S.) Entities (Foreign Organizations) are not eligible to apply. '
+              'Foreign components, as defined by the source, are allowed. '
+              'Nested encoding: &amp;#64257; and &quot;quoted&quot;.',
         },
       });
 
