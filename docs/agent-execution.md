@@ -327,3 +327,34 @@ Les dates limites officielles déjà passées sont conservées comme preuves
 `MISSING` ; il ne devient jamais une preuve négative ou positive. Les faits
 restent limités à la liste des champs autorisés et à la permission de restitution
 retournée par le service d'inspection.
+
+
+### Arbitrage de l'éligibilité et du financement
+
+Les réponses distinguent désormais la valeur métier de son état de preuve :
+`international_eligibility_evidence_status`, `benin_eligibility_evidence_status`,
+`individual_application_evidence_status`, `student_target_evidence_status` et
+`funding_evidence_status` exposent `CONFIRMED`, `MISSING`, `CONTRADICTORY` ou
+`UNVERIFIED` selon le champ disponible. Ces indicateurs ne remplacent pas les
+valeurs détaillées d'éligibilité ou de couverture financière.
+
+Une liste officielle des pays admissibles qui contient le Bénin confirme le
+périmètre béninois, à condition que la preuve ne soit pas contradictoire. Une
+liste qui ne mentionne pas le Bénin ne suffit pas à conclure à une exclusion.
+Une telle liste ne prouve pas non plus, à elle seule, l'éligibilité de toutes
+les nationalités, la possibilité de candidater individuellement ou le ciblage
+direct des étudiants : ces dimensions restent séparées.
+
+Le financement est actuellement qualifié à partir de la classification du
+catalogue. Un montant publié confirme seulement qu'un montant est annoncé ; il
+ne signifie pas que le programme est entièrement financé. La mention
+`NO_COST_SHARING_REPORTED` reste `UNVERIFIED`, puisqu'une absence de cofinancement
+signalé ne décrit pas les dépenses réellement couvertes. Une demande de
+financement intégral exige toujours `FULLY_FUNDED_EXPLICIT` et une preuve
+`CONFIRMED`. L'inspection officielle Akin actuelle ne restitue pas le champ
+`funding.description` ; aucune valeur de financement n'est donc déduite de la
+simple consultation d'une page. L'absence de ce champ sur une page ne supprime
+pas non plus une preuve explicite déjà fournie par la classification du
+catalogue. Cette capacité nécessitera une évolution
+coordonnée et autorisée du contrat d'inspection amont avant toute promotion de
+faits financiers officiels.
