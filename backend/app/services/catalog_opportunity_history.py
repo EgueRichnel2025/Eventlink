@@ -689,7 +689,291 @@ def build_catalog_opportunity_follow_up(
     }
 
 
+_COMPARISON_CUES = re.compile(
+    r"\b(?:compare|comparer|comparaison|comparatif|comparative|diff[eé]rences?|"
+    r"laquelle|lequel|meilleure?|mieux|avantages?|versus)\b"
+)
+_COMPARISON_REFERENCES = re.compile(
+    r"\b(?:ces|celles|ceux|les opportunites|les fiches|les bourses|les offres|"
+    r"les programmes|des opportunites|des fiches|des bourses|des offres|"
+    r"des programmes|entre elles|entre eux|entre ces|parmi celles|compare-les|"
+    r"compare les|tableau comparatif)\b"
+)
+
+
+def build_catalog_opportunity_comparison(
+    message: str, executions: object
+) -> dict[str, Any] | None:
+    """Compare up to five already saved catalogue snapshots without re-searching."""
+    normalized = _normalise(message)
+    comparison_new_search_cues = re.compile(
+        r"\b(?:trouve|chercher|cherche|recherche|liste|autres|nouvelle|nouveau|similaires)\b"
+    )
+    if (
+        not _COMPARISON_CUES.search(normalized)
+        or not _COMPARISON_REFERENCES.search(normalized)
+        or comparison_new_search_cues.search(normalized)
+    ):
+        return None
+    records = collect_catalog_opportunities_from_history(executions, limit=5)
+    if not records:
+        return None
+
+    def value(
+        record: dict[str, Any],
+        key: str,
+        *,
+        missing: str = "Non enregistré dans la fiche conservée.",
+    ) -> str:
+        candidate = record.get(key)
+        if isinstance(candidate, str) and candidate.strip():
+            return candidate.strip()
+        return missing
+
+    def mapped(record: dict[str, Any], key: str, labels: dict[str, str]) -> str:
+        candidate = record.get(key)
+        if isinstance(candidate, str) and candidate in labels:
+            return labels[candidate]
+        return "Non enregistré dans la fiche conservée."
+
+    def amount(record: dict[str, Any], lower: str, upper: str) -> str | None:
+        low, high = record.get(lower), record.get(upper)
+        if low is None and high is None:
+            return None
+        return f"{_format_catalog_amount(low)} – {_format_catalog_amount(high)}"
+
+    rows: list[tuple[str, Any]] = [
+        (
+            "Date limite et état des candidatures",
+            lambda item: (
+                " · ".join(
+                    part
+                    for part in (
+                        value(item, "close_date"),
+                        value(item, "application_status_label"),
+                    )
+                    if part != "Non enregistré dans la fiche conservée."
+                )
+                or "Non enregistré dans la fiche conservée."
+            ),
+        ),
+        (
+            "Admissibilité des candidats béninois",
+            lambda item: (
+                mapped(item, "benin_specific_eligibility", _ELIGIBILITY_LABELS)
+                + (
+                    f" · preuve : {_EVIDENCE_LABELS[item['benin_eligibility_evidence_status']]}"
+                    if item.get("benin_eligibility_evidence_status") in _EVIDENCE_LABELS
+                    else ""
+                )
+            ),
+        ),
+        (
+            "Éligibilité internationale",
+            lambda item: (
+                mapped(
+                    item, "international_individual_eligibility", _ELIGIBILITY_LABELS
+                )
+                + (
+                    f" · preuve : {_EVIDENCE_LABELS[item['international_eligibility_evidence_status']]}"
+                    if item.get("international_eligibility_evidence_status")
+                    in _EVIDENCE_LABELS
+                    else ""
+                )
+            ),
+        ),
+        (
+            "Financement classifié",
+            lambda item: {
+                "FULLY_FUNDED_EXPLICIT": "Prise en charge intégrale explicitement annoncée",
+                "PARTIAL_FUNDING_EXPLICIT": "Prise en charge partielle explicitement annoncée",
+                "AWARD_AMOUNT_PUBLISHED": "Montant publié ; couverture intégrale non démontrée",
+                "COST_SHARING_REQUIRED": "Participation financière requise selon la classification",
+                "NO_COST_SHARING_REPORTED": "Aucun cofinancement signalé ; couverture totale non démontrée",
+                "NOT_SPECIFIED": "Financement non précisé",
+            }.get(
+                item.get("funding_coverage"), "Non enregistré dans la fiche conservée."
+            ),
+        ),
+        (
+            "Montant d'aide publié",
+            lambda item: (
+                amount(item, "award_floor", "award_ceiling")
+                or "Aucun montant enregistré dans cette fiche."
+            ),
+        ),
+        (
+            "Niveau de preuve du financement",
+            lambda item: mapped(item, "funding_evidence_status", _EVIDENCE_LABELS),
+        ),
+        (
+            "Avantages recensés",
+            lambda item: (
+                ", ".join(
+                    _BENEFIT_DISPLAY_LABELS.get(benefit, benefit)
+                    for benefit in item.get("funding_benefits", [])
+                )
+                or "Aucun avantage normalisé enregistré dans cette fiche."
+            ),
+        ),
+        (
+            "Public étudiant",
+            lambda item: (
+                mapped(item, "student_target_eligibility", _ELIGIBILITY_LABELS)
+                + (
+                    f" · public : {', '.join(_AUDIENCE_LABELS.get(segment, segment) for segment in item.get('audience_segments', []))}"
+                    if item.get("audience_segments")
+                    else ""
+                )
+            ),
+        ),
+        (
+            "Lieu et zone géographique",
+            lambda item: (
+                " · ".join(
+                    part
+                    for part in (
+                        value(item, "location"),
+                        value(item, "geographic_eligibility"),
+                    )
+                    if part != "Non enregistré dans la fiche conservée."
+                )
+                or "Non enregistré dans la fiche conservée."
+            ),
+        ),
+        (
+            "Domaines",
+            lambda item: (
+                ", ".join(item.get("professional_fields", []))
+                or "Non enregistrés dans la fiche conservée."
+            ),
+        ),
+        (
+            "Niveaux d'études",
+            lambda item: (
+                ", ".join(
+                    _STUDY_LEVEL_LABELS.get(level, level)
+                    for level in item.get("education_levels", [])
+                )
+                or "Non enregistrés dans la fiche conservée."
+            ),
+        ),
+        (
+            "Lien de candidature",
+            lambda item: value(item, "application_url"),
+        ),
+    ]
+
+    if len(records) < 2:
+        record = records[0]
+        observed = datetime.fromisoformat(record["observed_at"])
+        now = datetime.now(UTC).isoformat()
+        return {
+            "id": str(uuid4()),
+            "status": "completed",
+            "intent": "COMPARE_PRIOR_CATALOG_OPPORTUNITIES",
+            "planning_mode": "conversation_catalog_comparison",
+            "planner_prompt_version": "akin-catalog-comparison-v1",
+            "started_at": now,
+            "completed_at": now,
+            "steps": [
+                {
+                    "id": "conversation_catalog_comparison",
+                    "title": "Vérifier les fiches disponibles pour comparaison",
+                    "detail": "Une seule fiche classifiée a été retrouvée ; une deuxième fiche est nécessaire pour établir une comparaison.",
+                    "tool": "conversation.catalog_opportunity_memory",
+                    "status": "completed",
+                    "evidence_count": 1,
+                }
+            ],
+            "tools_used": ["conversation.catalog_opportunity_memory"],
+            "result_count": 0,
+            "assistant_message": (
+                "Je n’ai retrouvé qu’une seule fiche catalogue dans cette conversation : "
+                f"{record['title']} (examinée le {observed.date().isoformat()}). "
+                "Il me faut au moins une deuxième fiche conservée pour comparer leurs critères. "
+                f"Source : {record['publication_url']}"
+            ),
+            "results": [],
+            "result_summary": {
+                "conversation_memory_used": True,
+                "catalog_opportunities_compared": 0,
+                "catalog_opportunities_available": 1,
+                "comparison_criteria_count": 0,
+                "new_search_performed": False,
+            },
+            "animation_state": "speaking",
+        }
+
+    lines = [
+        f"Comparaison de {len(records)} fiches du catalogue déjà examinées dans cette conversation.",
+        "Cette comparaison utilise uniquement les instantanés conservés. Elle ne vérifie pas à nouveau les annonces et ne désigne pas automatiquement une meilleure option.",
+    ]
+    for index, record in enumerate(records, start=1):
+        observed = datetime.fromisoformat(record["observed_at"])
+        age_days = (datetime.now(UTC) - observed.astimezone(UTC)).days
+        note = (
+            " · observation ancienne : revérification recommandée"
+            if age_days > 30
+            or str(record.get("publication_freshness", "")).startswith("OLD_")
+            else ""
+        )
+        lines.append(
+            f"\nFiche {index} : {record['title']} — examinée le {observed.date().isoformat()}{note}"
+        )
+        lines.append(f"Source : {record['publication_url']}")
+
+    for label, render in rows:
+        lines.append(f"\n{label}")
+        for index, record in enumerate(records, start=1):
+            lines.append(f"- Fiche {index} — {record['title']} : {render(record)}")
+
+    lines.append(
+        "\nÀ retenir : les mentions « non enregistré » signifient que le champ n'était pas présent dans l'instantané conservé ; elles ne prouvent ni admissibilité ni inéligibilité. Les différences doivent être interprétées selon tes priorités et confirmées auprès des sources avant toute candidature."
+    )
+    now = datetime.now(UTC).isoformat()
+    return {
+        "id": str(uuid4()),
+        "status": "completed",
+        "intent": "COMPARE_PRIOR_CATALOG_OPPORTUNITIES",
+        "planning_mode": "conversation_catalog_comparison",
+        "planner_prompt_version": "akin-catalog-comparison-v1",
+        "started_at": now,
+        "completed_at": now,
+        "steps": [
+            {
+                "id": "conversation_catalog_comparison",
+                "title": "Comparer les fiches catalogue conservées",
+                "detail": f"{len(records)} fiche(s) comparée(s), sans nouvelle recherche.",
+                "tool": "conversation.catalog_opportunity_memory",
+                "status": "completed",
+                "evidence_count": len(records),
+            }
+        ],
+        "tools_used": ["conversation.catalog_opportunity_memory"],
+        "result_count": 0,
+        "assistant_message": "\n".join(lines),
+        "results": [],
+        "result_summary": {
+            "conversation_memory_used": True,
+            "catalog_opportunities_compared": len(records),
+            "comparison_criteria_count": len(rows),
+            "new_search_performed": False,
+        },
+        "animation_state": "speaking",
+    }
+
+
+def _format_catalog_amount(value: object) -> str:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return "non précisé"
+    if isinstance(value, float) and not value.is_integer():
+        return f"{value:,.2f}".rstrip("0").rstrip(".")
+    return f"{value:,.0f}"
+
+
 __all__ = [
+    "build_catalog_opportunity_comparison",
     "build_catalog_opportunity_follow_up",
     "collect_catalog_opportunities_from_history",
     "project_catalog_opportunity_for_history",
