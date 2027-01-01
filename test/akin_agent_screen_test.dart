@@ -202,6 +202,43 @@ void main() {
       find.text('La fiche conservée indique une aide au logement.'),
       findsOneWidget,
     );
+
+    service.sendResponse = const AgentTurnResponse(
+      conversationId: 'conversation-test',
+      userMessage: 'Compare ces deux opportunités',
+      assistantMessage: 'Voici la comparaison des deux fiches.',
+      animationState: 'speaking',
+      execution: AgentExecution(
+        id: 'comparison-run',
+        status: 'completed',
+        intent: 'COMPARE_PRIOR_CATALOG_OPPORTUNITIES',
+        planningMode: 'conversation_catalog_comparison',
+        steps: [],
+        toolsUsed: ['conversation.catalog_opportunity_memory'],
+        resultCount: 0,
+      ),
+      results: [],
+      resultSummary: {
+        'conversation_memory_used': true,
+        'catalog_opportunities_compared': 2,
+        'comparison_criteria_count': 11,
+        'new_search_performed': false,
+      },
+    );
+    await tester.enterText(
+      find.byType(TextField),
+      'Compare ces deux opportunités',
+    );
+    await tester.tap(find.byTooltip('Envoyer'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+
+    expect(
+      find.text('Comparaison depuis la mémoire · sans nouvelle recherche'),
+      findsOneWidget,
+    );
+    expect(find.text('Voici la comparaison des deux fiches.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Akin restores a response already saved by the backend', (

@@ -147,6 +147,29 @@ void main() {
     expect(execution.resultSummary['new_search_performed'], isFalse);
   });
 
+  test('decodes the catalogue comparison conversation memory marker', () {
+    final execution = AgentExecution.fromJson({
+      'id': 'catalog-comparison-run',
+      'status': 'completed',
+      'intent': 'COMPARE_PRIOR_CATALOG_OPPORTUNITIES',
+      'planning_mode': 'conversation_catalog_comparison',
+      'steps': [],
+      'tools_used': ['conversation.catalog_opportunity_memory'],
+      'result_count': 0,
+      'result_summary': {
+        'conversation_memory_used': true,
+        'catalog_opportunities_compared': 3,
+        'comparison_criteria_count': 11,
+        'new_search_performed': false,
+      },
+    });
+
+    expect(execution.planningMode, 'conversation_catalog_comparison');
+    expect(execution.intent, 'COMPARE_PRIOR_CATALOG_OPPORTUNITIES');
+    expect(execution.resultSummary['catalog_opportunities_compared'], 3);
+    expect(execution.resultSummary['new_search_performed'], isFalse);
+  });
+
   test('decodes the official-evidence conversation memory marker', () {
     final execution = AgentExecution.fromJson({
       'id': 'memory-run',
