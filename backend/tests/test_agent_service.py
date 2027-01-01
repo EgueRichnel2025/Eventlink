@@ -1888,6 +1888,7 @@ async def test_official_page_inspection_promotes_only_governed_source_facts(
     [
         (301, "PAGE_REDIRECTED", "ne suit pas automatiquement ce changement"),
         (302, "PAGE_REDIRECTED", "ne suit pas automatiquement ce changement"),
+        (400, "INSPECTION_REJECTED", "a rejeté la demande"),
         (401, "SERVICE_AUTHENTICATION_FAILED", "n'a pas pu être authentifiée"),
         (408, "SERVICE_UNAVAILABLE", "temporairement indisponible"),
         (422, "PAGE_REJECTED", "a refusé cette adresse"),
