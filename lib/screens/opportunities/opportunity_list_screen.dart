@@ -1302,9 +1302,50 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
                     result.officialPageFacts.isEmpty)
                   _akinResultSection(
                     title: 'Page officielle consultée',
-                    child: const Text(
-                      'La page a bien été consultée, mais aucun des champs recherchés n’y était explicitement indiqué.',
-                      style: TextStyle(
+                    child: Text(
+                      result.officialPageFieldStatuses.any(
+                            (field) =>
+                                field['evidence_status']
+                                    ?.toString()
+                                    .toUpperCase() ==
+                                'UNVERIFIED',
+                          )
+                          ? 'La page a été consultée, mais certaines mentions ne contiennent pas de fait structuré pouvant être restitué de façon fiable. Les champs concernés restent à vérifier.'
+                          : 'La page a bien été consultée, mais aucun des champs recherchés n’y était explicitement indiqué.',
+                      style: const TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 11,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+                if (result.isOfficialPageInspected &&
+                    result.officialPageFacts.isNotEmpty &&
+                    result.officialPageFieldStatuses.any(
+                      (field) =>
+                          field['evidence_status']?.toString().toUpperCase() ==
+                          'UNVERIFIED',
+                    ))
+                  _akinResultSection(
+                    title: 'Mentions non exploitables',
+                    child: Text(
+                      result.officialPageFieldStatuses
+                              .where(
+                                (field) =>
+                                    field['evidence_status']
+                                        ?.toString()
+                                        .toUpperCase() ==
+                                    'UNVERIFIED',
+                              )
+                              .map(
+                                (field) => _officialPageFactLabel(
+                                  field['field_path']?.toString(),
+                                ),
+                              )
+                              .toSet()
+                              .join(' · ') +
+                          ' : la page comporte une mention, mais Akin ne la présente pas comme un fait confirmé.',
+                      style: const TextStyle(
                         color: AppColors.textSecondary,
                         fontSize: 11,
                         height: 1.4,
