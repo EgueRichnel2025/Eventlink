@@ -39,7 +39,16 @@ void main() {
             'student_relevance': 'INDIRECT_INSTITUTIONAL',
             'student_relevance_score': 30,
             'international_individual_eligibility': 'NOT_STATED',
+            'international_eligibility_evidence_status': 'MISSING',
+            'benin_specific_eligibility': 'EXPLICITLY_CONFIRMED',
+            'benin_eligibility_evidence_status': 'CONFIRMED',
+            'individual_application_eligibility': 'EXPLICITLY_CONFIRMED',
+            'individual_application_evidence_status': 'CONFIRMED',
+            'student_target_eligibility': 'NOT_STATED',
+            'student_target_evidence_status': 'MISSING',
             'funding_coverage': 'AWARD_AMOUNT_PUBLISHED',
+            'funding_evidence_status': 'CONFIRMED',
+            'funding_evidence_source': 'CATALOGUE_CLASSIFICATION',
             'confidence': 'HIGH',
             'evidence': [
               {
@@ -62,6 +71,24 @@ void main() {
       expect(response.results, hasLength(1));
       expect(response.results.single.targetAudience, 'ORGANIZATIONS');
       expect(response.results.single.internationalEligibility, 'NOT_STATED');
+      expect(
+        response.results.single.internationalEligibilityEvidenceStatus,
+        'MISSING',
+      );
+      expect(
+        response.results.single.beninEligibilityEvidenceStatus,
+        'CONFIRMED',
+      );
+      expect(
+        response.results.single.individualApplicationEvidenceStatus,
+        'CONFIRMED',
+      );
+      expect(response.results.single.studentTargetEvidenceStatus, 'MISSING');
+      expect(response.results.single.fundingEvidenceStatus, 'CONFIRMED');
+      expect(
+        response.results.single.fundingEvidenceSource,
+        'CATALOGUE_CLASSIFICATION',
+      );
       expect(
         response.results.single.evidence.single['field'],
         'applicant_types',

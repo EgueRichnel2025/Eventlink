@@ -1822,6 +1822,10 @@ async def test_official_page_inspection_promotes_only_governed_source_facts(
     assert result["open_date"] == "01/03/2027"
     assert result["close_date"] == "31/03/2027"
     assert result["benin_specific_eligibility"] == "EXPLICITLY_CONFIRMED"
+    assert result["benin_eligibility_evidence_status"] == "CONFIRMED"
+    # A country list including Benin does not independently prove worldwide
+    # international access or direct student eligibility.
+    assert result["international_eligibility_evidence_status"] == "MISSING"
     assert result["agency"] == "Fondation Vallet"
     assert any(
         fact["field_path"] == "opportunity.organizer"
@@ -4754,6 +4758,51 @@ async def test_official_page_arbitration_preserves_catalogue_conflicts_and_stale
 
 
 @pytest.mark.asyncio
+async def test_official_benin_country_list_does_not_override_existing_restriction() -> None:
+    lead = agent_service._web_search_result_item(
+        {"title": "Appel à candidatures", "url": "https://example.test/eligibility"},
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2026-12-31T12:00:00Z",
+    )
+    assert lead is not None
+    lead["metadata"]["eligibility_text"] = (
+        "Applicants from Benin are not eligible to apply."
+    )
+    payload = {
+        "reporting_allowed": True,
+        "page_url": "https://example.test/eligibility",
+        "fetched_at": "2027-01-01T08:00:00Z",
+        "fields": [
+            {
+                "field_path": "eligibility.countries",
+                "status": "explicit",
+                "facts": [{
+                    "value": "Benin, Ghana and Togo",
+                    "source_url": "https://example.test/eligibility",
+                    "observed_at": "2027-01-01T08:00:00Z",
+                    "locator": "body_text",
+                }],
+            }
+        ],
+    }
+
+    class InspectionClient(FakeAsyncClient):
+        async def post(self, url: str, *, json: dict, headers: dict):
+            return FakeUpstreamResponse(payload)
+
+    await agent_service._inspect_official_page_leads(
+        InspectionClient(response=FakeUpstreamResponse({})), [lead]
+    )
+    metadata = lead["metadata"]
+    assert metadata.get("geographic_eligibility") is None
+    assert metadata["official_page_facts"][0]["evidence_status"] == "CONTRADICTORY"
+    assert metadata["official_page_field_statuses"][0]["evidence_status"] == "CONTRADICTORY"
+    assert metadata["official_page_source_conflicts"]
+    assert agent_service._benin_eligibility_with_official_evidence(metadata) == "CONFLICTING_SIGNALS"
+
+
+@pytest.mark.asyncio
 async def test_official_page_arbitration_marks_past_deadline_stale() -> None:
     lead = agent_service._web_search_result_item(
         {"title": "Ancien appel", "url": "https://example.test/ancien"},
@@ -4796,3 +4845,155 @@ async def test_official_page_arbitration_marks_past_deadline_stale() -> None:
         agent_service._rank_catalog([lead], plan)[0], plan
     )
     assert any("date limite déjà passée" in warning for warning in result["warnings"])
+
+
+def test_official_country_evidence_confirms_benin_without_inventing_exclusion() -> None:
+    explicit_benin = {
+        "official_page_field_statuses": [{
+            "field_path": "eligibility.countries",
+            "status": "EXPLICIT",
+            "evidence_status": "CONFIRMED",
+        }],
+        "official_page_facts": [{
+            "field_path": "eligibility.countries",
+            "status": "EXPLICIT",
+            "evidence_status": "CONFIRMED",
+            "value": "Bénin, Togo et Sénégal",
+        }],
+    }
+    country_list_without_benin = {
+        "official_page_field_statuses": [{
+            "field_path": "eligibility.countries",
+            "status": "EXPLICIT",
+            "evidence_status": "CONFIRMED",
+        }],
+        "official_page_facts": [{
+            "field_path": "eligibility.countries",
+            "status": "EXPLICIT",
+            "evidence_status": "CONFIRMED",
+            "value": "Ghana et Togo",
+        }],
+    }
+    contradictory = {
+        "official_page_field_statuses": [{
+            "field_path": "eligibility.countries",
+            "status": "EXPLICIT",
+            "evidence_status": "CONTRADICTORY",
+        }],
+        "official_page_facts": [{
+            "field_path": "eligibility.countries",
+            "status": "EXPLICIT",
+            "evidence_status": "CONTRADICTORY",
+            "value": "Bénin, Togo et Sénégal",
+        }],
+    }
+
+    assert agent_service._benin_eligibility_with_official_evidence(explicit_benin) == "EXPLICITLY_CONFIRMED"
+    # A list that omits Benin does not prove that Beninese applicants are forbidden.
+    assert agent_service._benin_eligibility_with_official_evidence(country_list_without_benin) == "NOT_STATED"
+    assert agent_service._benin_eligibility_with_official_evidence(contradictory) == "CONFLICTING_SIGNALS"
+
+
+def test_official_benin_country_list_conflicts_with_explicit_catalogue_restriction() -> None:
+    metadata = {
+        "eligibility_text": "Applicants from Benin are not eligible to apply.",
+        "official_page_field_statuses": [{
+            "field_path": "eligibility.countries",
+            "status": "EXPLICIT",
+            "evidence_status": "CONFIRMED",
+        }],
+        "official_page_facts": [{
+            "field_path": "eligibility.countries",
+            "status": "EXPLICIT",
+            "evidence_status": "CONFIRMED",
+            "value": "Benin, Ghana and Togo",
+        }],
+    }
+    assert agent_service._benin_eligibility_with_official_evidence(metadata) == "CONFLICTING_SIGNALS"
+
+
+def test_funding_evidence_status_does_not_overstate_amount_or_no_cost_sharing() -> None:
+    metadata: dict = {}
+    assert agent_service._funding_evidence_status("FULLY_FUNDED_EXPLICIT", metadata) == "CONFIRMED"
+    assert agent_service._funding_evidence_status("PARTIAL_FUNDING_EXPLICIT", metadata) == "CONFIRMED"
+    assert agent_service._funding_evidence_status("AWARD_AMOUNT_PUBLISHED", metadata) == "CONFIRMED"
+    assert agent_service._funding_evidence_status("COST_SHARING_REQUIRED", metadata) == "CONFIRMED"
+    assert agent_service._funding_evidence_status("NOT_SPECIFIED", metadata) == "MISSING"
+    assert agent_service._funding_evidence_status("NO_COST_SHARING_REPORTED", metadata) == "UNVERIFIED"
+
+    # A future funding assessment from the inspector must take precedence over
+    # a stale or conflicting catalogue classification; absence is not a refusal.
+    metadata["official_page_field_statuses"] = [{
+        "field_path": "funding.description",
+        "status": "CONFLICTING",
+        "evidence_status": "CONTRADICTORY",
+    }]
+    assert agent_service._funding_evidence_status("FULLY_FUNDED_EXPLICIT", metadata) == "CONTRADICTORY"
+    metadata["official_page_field_statuses"] = [{
+        "field_path": "funding.description",
+        "status": "MISSING",
+        "evidence_status": "MISSING",
+    }]
+    # Absence on the inspected page does not erase explicit catalogue evidence.
+    assert agent_service._funding_evidence_status("FULLY_FUNDED_EXPLICIT", metadata) == "CONFIRMED"
+
+
+def test_result_exposes_separate_eligibility_and_funding_evidence_states() -> None:
+    item = _item(title="Artificial Intelligence Fellowship", international="NOT_STATED")
+    item["classification"]["funding_coverage"] = "AWARD_AMOUNT_PUBLISHED"
+    candidate = {
+        "item": item,
+        "score": 10,
+        "query_score": 1,
+        "category_match": True,
+        "related_category": False,
+        "reasons": [],
+    }
+    result = agent_service._result_item(candidate, {})
+
+    assert result["international_eligibility_evidence_status"] == "MISSING"
+    assert result["benin_eligibility_evidence_status"] == "MISSING"
+    assert result["individual_application_evidence_status"] == "CONFIRMED"
+    assert result["student_target_evidence_status"] == "CONFIRMED"
+    assert result["funding_evidence_status"] == "CONFIRMED"
+    assert result["funding_evidence_source"] == "CATALOGUE_CLASSIFICATION"
+    assert result["funding_coverage"] == "AWARD_AMOUNT_PUBLISHED"
+    assert any("ne prouve pas un financement intégral" in warning for warning in result["warnings"])
+
+
+
+def test_no_cost_sharing_signal_does_not_satisfy_confirmed_funding_preference() -> None:
+    item = _item(title="Artificial Intelligence Fellowship")
+    item["classification"]["funding_coverage"] = "NO_COST_SHARING_REPORTED"
+    candidate = {
+        "item": item,
+        "score": 5,
+        "query_score": 1,
+        "category_match": True,
+        "related_category": False,
+        "reasons": [],
+    }
+    result = agent_service._result_item(
+        candidate,
+        {"funding_preference": True},
+    )
+
+    assert result["funding_evidence_status"] == "UNVERIFIED"
+    assert result["match_level"] == "POTENTIAL"
+    assert any("ne prouve pas" in warning for warning in result["warnings"])
+
+
+def test_conflicting_official_funding_evidence_blocks_strict_full_funding_filter() -> None:
+    item = _item(title="Fully funded Artificial Intelligence Fellowship")
+    item["classification"]["funding_coverage"] = "FULLY_FUNDED_EXPLICIT"
+    item["metadata"]["official_page_field_statuses"] = [{
+        "field_path": "funding.description",
+        "status": "CONFLICTING",
+        "evidence_status": "CONTRADICTORY",
+    }]
+    plan = {
+        "categories": [],
+        "query_terms": [],
+        "require_explicit_full_funding": True,
+    }
+    assert item not in agent_service._filter_catalog([item], plan)
