@@ -1598,6 +1598,78 @@ def test_web_search_lead_is_always_potential_and_warns_about_unverified_fields()
     assert result["eligibility_text"] is None
 
 
+def test_official_inspection_budget_prioritizes_missing_benin_eligibility() -> None:
+    def lead(url: str, relevance: str) -> dict:
+        return {
+            "publication_url": url,
+            "metadata": {
+                "_akin_web_search_lead": True,
+                "search_provider": "tavily-search-v1",
+                "discovery_relevance": relevance,
+            },
+        }
+
+    irrelevant = lead("https://example.test/irrelevant", "IRRELEVANT")
+    relevant = lead("https://example.test/relevant", "RELEVANT")
+    weak = lead("https://example.test/weak", "WEAK")
+    ranked = [
+        {"item": irrelevant, "score": 100},
+        {"item": relevant, "score": 10},
+        {"item": weak, "score": 20},
+    ]
+
+    selected = agent_service._select_official_page_inspection_candidates(
+        ranked, {"benin_preference": True}, limit=2
+    )
+
+    assert selected == [relevant, weak]
+    assert "benin_eligibility_missing" in relevant["metadata"][
+        "official_page_inspection_reason"
+    ]
+    assert relevant["metadata"]["official_page_inspection_priority"] > weak[
+        "metadata"
+    ]["official_page_inspection_priority"]
+
+
+def test_official_inspection_selection_skips_inspected_duplicates_and_other_sources() -> None:
+    already_inspected = {
+        "publication_url": "https://example.test/seen",
+        "metadata": {
+            "_akin_web_search_lead": True,
+            "search_provider": "tavily-search-v1",
+            "official_page_inspection_status": "INSPECTED",
+        },
+    }
+    first = {
+        "publication_url": "https://example.test/new",
+        "metadata": {
+            "_akin_web_search_lead": True,
+            "search_provider": "tavily-search-v1",
+            "discovery_relevance": "RELEVANT",
+        },
+    }
+    duplicate = {"publication_url": "https://example.test/new", "metadata": dict(first["metadata"])}
+    other_provider = {
+        "publication_url": "https://example.test/other",
+        "metadata": {"_akin_web_search_lead": True, "search_provider": "other"},
+    }
+
+    selected = agent_service._select_official_page_inspection_candidates(
+        [
+            {"item": already_inspected, "score": 100},
+            {"item": first, "score": 10},
+            {"item": duplicate, "score": 9},
+            {"item": other_provider, "score": 100},
+        ],
+        {},
+    )
+
+    assert selected == [first]
+    assert agent_service._select_official_page_inspection_candidates(
+        [{"item": first, "score": 10}], {}, limit=0
+    ) == []
+
+
 @pytest.mark.asyncio
 async def test_official_page_inspection_promotes_only_governed_source_facts(
     monkeypatch,
