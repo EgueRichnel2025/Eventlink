@@ -31,6 +31,7 @@ from app.services.conversation_opportunity_evidence_comparison import (
     build_conversation_opportunity_evidence_comparison,
 )
 from app.services.official_page_history import (
+    build_official_evidence_change_history,
     build_official_evidence_follow_up,
     official_page_urls_match,
     project_official_page_evidence_for_history,
@@ -225,9 +226,11 @@ async def envoyer_message(
 
     try:
         prior_executions = document.get("executions", [])
-        execution = build_conversation_opportunity_evidence_comparison(
-            message, prior_executions
-        )
+        execution = build_official_evidence_change_history(message, prior_executions)
+        if execution is None:
+            execution = build_conversation_opportunity_evidence_comparison(
+                message, prior_executions
+            )
         if execution is None:
             execution = build_catalog_opportunity_comparison(message, prior_executions)
         if execution is None:
