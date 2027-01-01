@@ -22,6 +22,7 @@ from app.services.adaptive_replanning import (
     evaluate_observations,
 )
 from app.services.opportunity_agent_client import opportunity_agent_headers
+from app.services.official_funding_evidence import is_compact_official_funding_value
 
 logger = logging.getLogger(__name__)
 
@@ -5211,8 +5212,12 @@ async def _inspect_official_page_leads(
                 if not isinstance(locator, str) or not locator.strip():
                     continue
                 clean_value = value.strip()
-                # The upstream contract already omits prose, but enforce the same
-                # compact bound here before constructing any user-facing payload.
+                # Defence in depth: do not display source prose even if an upstream
+                # regression accidentally places it in the compact funding field.
+                if field_path == "funding.description" and not (
+                    is_compact_official_funding_value(clean_value)
+                ):
+                    continue
                 if len(clean_value) > 240:
                     continue
                 facts.append(
