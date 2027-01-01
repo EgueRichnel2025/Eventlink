@@ -409,6 +409,7 @@ def build_official_evidence_change_history(
         grouped.setdefault((provider_id, page_key), []).append(record)
 
     comparisons: list[tuple[dict[str, object], dict[str, object], list[str]]] = []
+    timeline: list[dict[str, object]] = []
     for snapshots in grouped.values():
         if len(snapshots) < 2:
             continue
@@ -437,6 +438,7 @@ def build_official_evidence_change_history(
 
         old_values, new_values = indexed(previous), indexed(latest)
         changes: list[str] = []
+        timeline_changes: list[dict[str, str]] = []
         for field_path in sorted(set(old_values) | set(new_values)):
             old, new = old_values.get(field_path), new_values.get(field_path)
             label = _FIELD_LABELS.get(field_path, field_path)
@@ -444,25 +446,73 @@ def build_official_evidence_change_history(
                 changes.append(
                     f"- {label} : observation disponible au dernier contrôle ({new[0].lower()})."
                 )
+                timeline_changes.append(
+                    {
+                        "field": label,
+                        "kind": "added",
+                        "previous": "",
+                        "latest": new[1] or new[0],
+                    }
+                )
             elif new is None and old is not None:
                 changes.append(
                     f"- {label} : champ non retrouvé dans le dernier instantané ; cela ne prouve pas sa suppression sur la page."
+                )
+                timeline_changes.append(
+                    {
+                        "field": label,
+                        "kind": "not_observed",
+                        "previous": old[1] or old[0],
+                        "latest": "Non retrouvé",
+                    }
                 )
             elif old is not None and new is not None and old != new:
                 if old[0] == "EXPLICIT" and new[0] == "MISSING":
                     changes.append(
                         f"- {label} : valeur précédemment observée « {old[1]} » ; champ non retrouvé dans le dernier instantané, sans preuve de suppression sur la page."
                     )
+                    timeline_changes.append(
+                        {
+                            "field": label,
+                            "kind": "not_observed",
+                            "previous": old[1],
+                            "latest": "Non retrouvé",
+                        }
+                    )
                 elif old[0] == new[0] == "EXPLICIT":
                     changes.append(
                         f"- {label} : valeur observée précédemment « {old[1]} » ; dernière valeur observée « {new[1]} »."
+                    )
+                    timeline_changes.append(
+                        {
+                            "field": label,
+                            "kind": "changed",
+                            "previous": old[1],
+                            "latest": new[1],
+                        }
                     )
                 else:
                     changes.append(
                         f"- {label} : statut observé passé de {old[0]} à {new[0]}."
                     )
+                    timeline_changes.append(
+                        {
+                            "field": label,
+                            "kind": "status",
+                            "previous": old[0],
+                            "latest": new[0],
+                        }
+                    )
         if changes:
             comparisons.append((previous, latest, changes))
+            timeline.append(
+                {
+                    "page_url": str(latest["page_url"]),
+                    "previous_at": str(previous["fetched_at"]),
+                    "latest_at": str(latest["fetched_at"]),
+                    "changes": timeline_changes,
+                }
+            )
 
     if not comparisons:
         return None
@@ -512,6 +562,7 @@ def build_official_evidence_change_history(
         "result_summary": {
             "conversation_memory_used": True,
             "official_evidence_pages_compared": len(comparisons),
+            "official_evidence_history_timeline": timeline,
             "new_search_performed": False,
         },
         "animation_state": "speaking",
