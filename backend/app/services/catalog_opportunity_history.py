@@ -9,15 +9,14 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-_ALLOWED_APPLICATION_STATUSES = frozenset(
-    {
-        "CLOSED",
-        "UPCOMING",
-        "CONTINUOUS_APPLICATIONS",
-        "OPEN_UNTIL_DATE",
-        "DEADLINE_NOT_SPECIFIED",
-    }
-)
+_APPLICATION_STATUS_LABELS = {
+    "CLOSED": "Candidatures clôturées selon les informations de la source",
+    "UPCOMING": "Candidatures pas encore ouvertes selon les dates de la source",
+    "CONTINUOUS_APPLICATIONS": "Candidatures continues confirmées par la source",
+    "OPEN_UNTIL_DATE": "Date limite non dépassée communiquée ; ouverture actuelle à confirmer",
+    "DEADLINE_NOT_SPECIFIED": "Date limite non précisée par la source",
+}
+_ALLOWED_APPLICATION_STATUSES = frozenset(_APPLICATION_STATUS_LABELS)
 _ALLOWED_FRESHNESS = frozenset(
     {
         "RECENT_PUBLICATION",
@@ -66,7 +65,6 @@ _TEXT_FIELDS = {
     "program_start_date": 64,
     "program_end_date": 64,
     "cohort_label": 100,
-    "application_status_label": 140,
     "provider": 60,
     "course_level": 80,
     "opportunity_type": 60,
@@ -74,16 +72,8 @@ _TEXT_FIELDS = {
     "student_relevance": 60,
     "salary_currency": 12,
     "salary_period": 24,
-    "international_individual_eligibility": 40,
-    "benin_specific_eligibility": 40,
-    "individual_application_eligibility": 40,
-    "student_target_eligibility": 40,
-    "funding_coverage": 50,
-    "funding_evidence_status": 30,
     "study_level": 60,
     "level_compatibility": 60,
-    "confidence": 20,
-    "match_level": 20,
 }
 _LIST_FIELDS = {
     "education_levels": 8,
@@ -183,6 +173,7 @@ def project_catalog_opportunity_for_history(
         or not source_item_id.strip()
         or source_item_id.startswith("web-search:")
         or len(source_item_id) > 256
+        or any(ord(char) < 32 for char in source_item_id)
         or not _valid_https_url(result.get("publication_url"))
         or not _valid_timestamp(observed_at)
     ):
@@ -225,6 +216,9 @@ def project_catalog_opportunity_for_history(
     application_status = str(result.get("application_status") or "").upper()
     if application_status in _ALLOWED_APPLICATION_STATUSES:
         snapshot["application_status"] = application_status
+        snapshot["application_status_label"] = _APPLICATION_STATUS_LABELS[
+            application_status
+        ]
     freshness = str(result.get("publication_freshness") or "").upper()
     if freshness in _ALLOWED_FRESHNESS:
         snapshot["publication_freshness"] = freshness
@@ -352,6 +346,14 @@ def build_catalog_opportunity_follow_up(
         "candidature individuelle": ("individuel", "individuelle", "personne seule"),
         "lieu": ("lieu", "ville", "localisation"),
         "domaine": ("domaine", "secteur", "discipline", "specialite"),
+        "candidature": (
+            "postuler",
+            "candidature",
+            "inscription",
+            "lien pour candidater",
+        ),
+        "langue": ("langue", "anglais", "francais", "langues"),
+        "durée": ("duree", "longtemps", "combien de temps", "mois", "semaines"),
     }
     topic = next(
         (
@@ -361,6 +363,8 @@ def build_catalog_opportunity_follow_up(
         ),
         None,
     )
+    if topic is None:
+        return None
 
     def add(lines: list[str], label: str, value: object) -> None:
         if isinstance(value, str) and value.strip():
@@ -504,6 +508,11 @@ def build_catalog_opportunity_follow_up(
             )
             add(
                 lines,
+                "Zone géographique publiée",
+                record.get("geographic_eligibility"),
+            )
+            add(
+                lines,
                 "État de preuve",
                 record.get("international_eligibility_evidence_status"),
             )
@@ -531,6 +540,21 @@ def build_catalog_opportunity_follow_up(
         elif topic == "domaine":
             add(lines, "Domaines", record.get("professional_fields"))
             add(lines, "Niveaux d’études", record.get("education_levels"))
+        elif topic == "candidature":
+            add(lines, "Lien de candidature", record.get("application_url"))
+            add(lines, "Statut enregistré", record.get("application_status_label"))
+        elif topic == "langue":
+            add(
+                lines,
+                "Langues de formation enregistrées",
+                record.get("course_languages"),
+            )
+        elif topic == "durée":
+            add(lines, "Début", record.get("program_start_date"))
+            add(lines, "Fin", record.get("program_end_date"))
+            lines.append(
+                "- La durée exacte n’était pas enregistrée comme un champ distinct."
+            )
         else:
             add(
                 lines,

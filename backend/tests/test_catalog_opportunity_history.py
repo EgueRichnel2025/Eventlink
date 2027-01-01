@@ -282,3 +282,66 @@ def test_follow_up_answers_programme_dates_and_study_level():
     assert dates is not None and "2027-06-01" in dates["assistant_message"]
     assert dates is not None and "2027-08-30" in dates["assistant_message"]
     assert level is not None and "UNDERGRADUATE" in level["assistant_message"]
+
+
+def test_projection_rebuilds_display_status_from_allowed_enum():
+    projected = project_catalog_opportunity_for_history(
+        _result(
+            application_status="UNTRUSTED_STATUS",
+            application_status_label="INJECTED_STATUS_LABEL",
+            funding_coverage="CLAIMED_FULL_FUNDING",
+            confidence="CERTAIN_ALWAYS",
+            match_level="PERFECT",
+        ),
+        observed_at=OBSERVED_AT,
+    )
+
+    assert projected is not None
+    assert "application_status" not in projected
+    assert "funding_coverage" not in projected
+    assert "confidence" not in projected
+    assert "match_level" not in projected
+    assert "INJECTED_STATUS_LABEL" not in repr(projected)
+
+
+def test_vague_follow_up_does_not_trigger_catalogue_memory():
+    response = build_catalog_opportunity_follow_up("Et alors ?", _history(_result()))
+
+    assert response is None
+
+
+def test_follow_up_returns_application_url_and_audit_language():
+    application = build_catalog_opportunity_follow_up(
+        "Et comment postuler ?", _history(_result())
+    )
+    language = build_catalog_opportunity_follow_up(
+        "Et quelles langues ?",
+        _history(_result(course_languages=["English", "French"])),
+    )
+
+    assert application is not None
+    assert "https://funding.example.test/apply" in application["assistant_message"]
+    assert language is not None
+    assert "English, French" in language["assistant_message"]
+
+
+def test_duration_question_does_not_infer_exact_duration_from_dates():
+    response = build_catalog_opportunity_follow_up(
+        "Et la durée ?",
+        _history(
+            _result(program_start_date="2027-06-01", program_end_date="2027-08-30")
+        ),
+    )
+
+    assert response is not None
+    assert "La durée exacte n’était pas enregistrée" in response["assistant_message"]
+
+
+def test_international_follow_up_includes_source_geography():
+    response = build_catalog_opportunity_follow_up(
+        "Et pour l'international ?",
+        _history(_result(geographic_eligibility="Worldwide; remote participation")),
+    )
+
+    assert response is not None
+    assert "Worldwide; remote participation" in response["assistant_message"]
