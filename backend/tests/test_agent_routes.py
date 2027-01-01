@@ -937,3 +937,170 @@ def test_catalogue_comparison_cannot_read_another_users_conversation(
     assert response.status_code == 404
     assert "Private opportunity" not in response.text
     assert calls == 1
+
+
+def test_agent_compares_catalogue_with_exactly_linked_official_page_memory(
+    monkeypatch,
+) -> None:
+    mongo = AsyncMongoMockClient()
+    db = mongo["eventlink_agent_catalogue_official_comparison_test"]
+    publication_url = "https://provider.example.test/program?cohort=2027"
+    execution = _execution()
+    execution["completed_at"] = "2027-01-01T08:00:00Z"
+    execution["results"] = [
+        {
+            "source_item_id": "catalog:program-2027",
+            "source_verification_status": "CATALOG_SOURCE_CLASSIFICATION",
+            "title": "Research Fellowship 2027",
+            "publication_url": publication_url,
+            "benin_specific_eligibility": "NOT_STATED",
+            "benin_eligibility_evidence_status": "MISSING",
+            "funding_coverage": "PARTIAL_FUNDING_EXPLICIT",
+            "funding_evidence_status": "CONFIRMED",
+        },
+        {
+            "source_item_id": "web-search:source-1:official-program",
+            "title": "TRANSIENT_OFFICIAL_SEARCH_TITLE_MUST_NOT_BE_STORED",
+            "publication_url": "https://search.example.test/redirect",
+            "official_page_inspection_status": "INSPECTED",
+            "official_page_storage_allowed": True,
+            "official_page_reporting_allowed": True,
+            "official_page_provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+            "official_page_url": publication_url,
+            "official_page_fetched_at": "2027-01-01T09:00:00Z",
+            "official_page_field_statuses": [
+                {
+                    "field_path": "eligibility.countries",
+                    "status": "MISSING",
+                    "evidence_status": "MISSING",
+                    "reason": "Raw reason must not be stored.",
+                }
+            ],
+            "official_page_facts": [
+                {
+                    "field_path": "funding.description",
+                    "status": "EXPLICIT",
+                    "value": "USD 5,000 / month; stipend support stated",
+                    "source_url": publication_url,
+                    "observed_at": "2027-01-01T09:00:00Z",
+                    "locator": "Funding section",
+                    "evidence_status": "CONFIRMED",
+                }
+            ],
+        },
+    ]
+
+    async def fake_execute(_message: str) -> dict:
+        return execution
+
+    monkeypatch.setattr(agent_routes, "execute_instruction", fake_execute)
+
+    with TestClient(_app(user_id="user-a", db=db)) as client:
+        first = client.post("/agent/messages", json={"message": "Trouve une bourse"})
+        assert first.status_code == 200
+        conversation_id = first.json()["conversation_id"]
+        detail = client.get(f"/agent/conversations/{conversation_id}")
+        assert detail.status_code == 200
+        stored = detail.json()["executions"][0]
+        evidence = stored["official_page_evidence"][0]
+        assert (
+            evidence["catalogue_reference"]["source_item_id"] == "catalog:program-2027"
+        )
+        assert evidence["catalogue_reference"]["publication_url"] == publication_url
+        assert (
+            stored["result_summary"]["official_page_evidence_linked_to_catalogue"] == 1
+        )
+        assert "TRANSIENT_OFFICIAL_SEARCH_TITLE_MUST_NOT_BE_STORED" not in repr(stored)
+
+        async def unexpected_search(_message: str) -> dict:
+            raise AssertionError("Saved catalogue and official evidence must be reused")
+
+        monkeypatch.setattr(agent_routes, "execute_instruction", unexpected_search)
+        comparison = client.post(
+            "/agent/messages",
+            json={
+                "conversation_id": conversation_id,
+                "message": "Compare la fiche aux preuves officielles",
+            },
+        )
+        assert comparison.status_code == 200
+        body = comparison.json()
+
+    assert body["execution"]["intent"] == "COMPARE_CATALOG_AND_OFFICIAL_EVIDENCE"
+    assert body["result_summary"]["official_evidence_catalogue_links"] == 1
+    assert "Research Fellowship 2027" in body["assistant_message"]
+    assert "USD 5,000 / month; stipend support stated" in body["assistant_message"]
+    assert "Admissibilité non précisée" in body["assistant_message"]
+    assert "NOT_STATED" not in body["assistant_message"]
+    assert body["result_summary"]["new_search_performed"] is False
+
+    with TestClient(_app(user_id="user-b", db=db)) as other_user:
+        unauthorized = other_user.post(
+            "/agent/messages",
+            json={
+                "conversation_id": conversation_id,
+                "message": "Compare la fiche aux preuves officielles",
+            },
+        )
+
+    assert unauthorized.status_code == 404
+
+
+def test_agent_does_not_link_one_official_page_to_ambiguous_catalogue_urls(
+    monkeypatch,
+) -> None:
+    mongo = AsyncMongoMockClient()
+    db = mongo["eventlink_agent_ambiguous_catalogue_link_test"]
+    publication_url = "https://provider.example.test/shared-page"
+    execution = _execution()
+    execution["results"] = [
+        {
+            "source_item_id": "catalog:record-one",
+            "source_verification_status": "CATALOG_SOURCE_CLASSIFICATION",
+            "title": "First catalogue record",
+            "publication_url": publication_url,
+        },
+        {
+            "source_item_id": "catalog:record-two",
+            "source_verification_status": "CATALOG_SOURCE_CLASSIFICATION",
+            "title": "Second catalogue record",
+            "publication_url": publication_url,
+        },
+        {
+            "source_item_id": "web-search:source-1:ambiguous-page",
+            "title": "TRANSIENT_TITLE_MUST_NOT_BE_STORED",
+            "publication_url": "https://search.example.test/redirect",
+            "official_page_inspection_status": "INSPECTED",
+            "official_page_storage_allowed": True,
+            "official_page_reporting_allowed": True,
+            "official_page_provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+            "official_page_url": publication_url,
+            "official_page_fetched_at": "2027-01-01T09:00:00Z",
+            "official_page_field_statuses": [
+                {
+                    "field_path": "application.deadline",
+                    "status": "MISSING",
+                    "evidence_status": "MISSING",
+                }
+            ],
+            "official_page_facts": [],
+        },
+    ]
+
+    async def fake_execute(_message: str) -> dict:
+        return execution
+
+    monkeypatch.setattr(agent_routes, "execute_instruction", fake_execute)
+
+    with TestClient(_app(user_id="user-a", db=db)) as client:
+        response = client.post("/agent/messages", json={"message": "Trouve une bourse"})
+        assert response.status_code == 200
+        detail = client.get(
+            f"/agent/conversations/{response.json()['conversation_id']}"
+        )
+        assert detail.status_code == 200
+        stored = detail.json()["executions"][0]
+
+    evidence = stored["official_page_evidence"][0]
+    assert "catalogue_reference" not in evidence
+    assert "official_page_evidence_linked_to_catalogue" not in stored["result_summary"]

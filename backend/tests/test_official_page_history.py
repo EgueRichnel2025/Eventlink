@@ -187,3 +187,40 @@ def test_omits_unbounded_invalid_records_and_ignores_unknown_field_paths() -> No
         item["field_path"] != "eligibility.private_notes"
         for item in projected["field_statuses"]
     )
+
+
+def test_projection_keeps_only_a_catalogue_reference_with_an_identical_page_url():
+    result = _result()
+    reference = {
+        "source_item_id": "catalog:approved-fellowship",
+        "title": "Approved fellowship",
+        "publication_url": "https://PROVIDER.example.test:443/fellowship?cohort=2027#section",
+        "observed_at": "2027-01-01T08:00:00Z",
+    }
+
+    projected = project_official_page_evidence_for_history(
+        result, catalogue_reference=reference
+    )
+
+    assert projected is not None
+    assert projected["catalogue_reference"] == {
+        "source_item_id": "catalog:approved-fellowship",
+        "title": "Approved fellowship",
+        "publication_url": reference["publication_url"],
+        "observed_at": "2027-01-01T08:00:00Z",
+    }
+
+
+def test_projection_omits_catalogue_reference_when_page_urls_are_different():
+    projected = project_official_page_evidence_for_history(
+        _result(),
+        catalogue_reference={
+            "source_item_id": "catalog:other-record",
+            "title": "Other record",
+            "publication_url": "https://provider.example.test/another-program",
+            "observed_at": "2027-01-01T08:00:00Z",
+        },
+    )
+
+    assert projected is not None
+    assert "catalogue_reference" not in projected
