@@ -1,12 +1,11 @@
 """Tests for Akin's authenticated conversation persistence API."""
 
+from app.database.mongodb import get_database
+from app.routes import agent_routes
+from app.utils.dependencies import get_current_user_id
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from mongomock_motor import AsyncMongoMockClient
-
-from app.routes import agent_routes
-from app.utils.dependencies import get_current_user_id
-from app.database.mongodb import get_database
 
 
 def _execution() -> dict:
@@ -53,7 +52,9 @@ def test_agent_messages_require_authentication() -> None:
     app.include_router(agent_routes.router)
 
     with TestClient(app) as client:
-        response = client.post("/agent/messages", json={"message": "Trouve des bourses"})
+        response = client.post(
+            "/agent/messages", json={"message": "Trouve des bourses"}
+        )
 
     assert response.status_code == 401
 
@@ -179,11 +180,135 @@ def test_agent_returns_transient_web_leads_without_persisting_them(monkeypatch) 
         stored_execution = detail.json()["executions"][0]
         stored_results = stored_execution["results"]
 
-    assert [item["title"] for item in stored_results] == [
-        "Official catalog fellowship"
-    ]
+    assert [item["title"] for item in stored_results] == ["Official catalog fellowship"]
     assert stored_execution["result_summary"]["transient_results_not_retained"] == 1
     assert "TRANSIENT_PROVIDER_TEXT_MUST_NOT_BE_STORED" not in repr(stored_execution)
     assert "Transient Web discovery lead" not in repr(stored_execution)
     assert "CLOSED" not in repr(stored_execution)
     assert "international_organizations_humanitarian" not in repr(stored_execution)
+
+
+def test_agent_persists_only_governed_official_facts_from_transient_web_leads(
+    monkeypatch,
+) -> None:
+    mongo = AsyncMongoMockClient()
+    db = mongo["eventlink_agent_official_evidence_history_test"]
+    execution = _execution()
+    execution["result_count"] = 4
+    execution["results"] = [
+        {
+            "source_item_id": "catalog-record-1",
+            "title": "Persisted catalog fellowship",
+            "publication_url": "https://catalog.example.test/fellowship",
+        },
+        {
+            "source_item_id": "web-search:source-1:tavily-search-v1:approved",
+            "title": "TRANSIENT_WEB_TITLE_MUST_NOT_BE_STORED",
+            "publication_url": "https://search.example.test/redirect",
+            "search_excerpt": "TRANSIENT_WEB_EXCERPT_MUST_NOT_BE_STORED",
+            "official_page_inspection_status": "INSPECTED",
+            "official_page_storage_allowed": True,
+            "official_page_reporting_allowed": True,
+            "official_page_provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+            "official_page_url": "https://provider.example.test/fellowship?cohort=2027",
+            "official_page_fetched_at": "2027-01-01T08:05:00Z",
+            "official_page_field_statuses": [
+                {
+                    "field_path": "funding.description",
+                    "status": "EXPLICIT",
+                    "evidence_status": "CONFIRMED",
+                    "reason": "Raw reason must not be stored.",
+                },
+                {
+                    "field_path": "eligibility.countries",
+                    "status": "MISSING",
+                    "evidence_status": "MISSING",
+                    "reason": "No country list was found.",
+                },
+            ],
+            "official_page_facts": [
+                {
+                    "field_path": "funding.description",
+                    "status": "EXPLICIT",
+                    "value": "USD 5,000 / month; stipend support stated",
+                    "source_url": "https://provider.example.test/fellowship?cohort=2027",
+                    "observed_at": "2027-01-01T08:05:00Z",
+                    "locator": "body_text",
+                    "evidence_status": "CONFIRMED",
+                }
+            ],
+            "official_page_source_conflicts": [
+                {
+                    "existing_record_value": "OTHER_SOURCE_PRIVATE_CONTEXT_MUST_NOT_BE_STORED"
+                }
+            ],
+        },
+        {
+            "source_item_id": "web-search:source-1:tavily-search-v1:storage-denied",
+            "title": "STORAGE_DENIED_TRANSIENT_TITLE_MUST_NOT_BE_STORED",
+            "publication_url": "https://search.example.test/storage-denied",
+            "official_page_inspection_status": "STORAGE_NOT_APPROVED",
+            "official_page_storage_allowed": False,
+            "official_page_reporting_allowed": False,
+            "official_page_provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+            "official_page_url": "https://provider.example.test/storage-denied",
+            "official_page_fetched_at": "2027-01-01T08:05:00Z",
+            "official_page_facts": [],
+            "official_page_field_statuses": [],
+        },
+        {
+            "source_item_id": "web-search:source-1:tavily-search-v1:unapproved",
+            "title": "UNAPPROVED_TRANSIENT_TITLE_MUST_NOT_BE_STORED",
+            "publication_url": "https://search.example.test/unapproved",
+            "official_page_inspection_status": "REPORTING_NOT_APPROVED",
+            "official_page_storage_allowed": True,
+            "official_page_reporting_allowed": False,
+            "official_page_provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+            "official_page_url": "https://provider.example.test/unapproved",
+            "official_page_fetched_at": "2027-01-01T08:05:00Z",
+            "official_page_facts": [],
+            "official_page_field_statuses": [],
+        },
+    ]
+    execution["result_summary"] = {"catalog_count": 1, "web_search_count": 3}
+
+    async def fake_execute(_message: str) -> dict:
+        return execution
+
+    monkeypatch.setattr(agent_routes, "execute_instruction", fake_execute)
+
+    with TestClient(_app(user_id="user-a", db=db)) as client:
+        response = client.post(
+            "/agent/messages",
+            json={"message": "Trouve une bourse de recherche"},
+        )
+        assert response.status_code == 200
+        body = response.json()
+        assert len(body["results"]) == 4
+        detail = client.get(f"/agent/conversations/{body['conversation_id']}")
+        assert detail.status_code == 200
+        stored_execution = detail.json()["executions"][0]
+
+    assert [item["title"] for item in stored_execution["results"]] == [
+        "Persisted catalog fellowship"
+    ]
+    evidence = stored_execution["official_page_evidence"]
+    assert len(evidence) == 1
+    assert evidence[0]["provider_source_id"] == "01a2b801-67ad-7476-8a49-deb5da6da4ac"
+    assert (
+        evidence[0]["page_url"]
+        == "https://provider.example.test/fellowship?cohort=2027"
+    )
+    assert evidence[0]["facts"][0]["value"] == (
+        "USD 5,000 / month; stipend support stated"
+    )
+    assert evidence[0]["field_statuses"][1]["evidence_status"] == "MISSING"
+    assert stored_execution["result_summary"]["transient_results_not_retained"] == 3
+    assert stored_execution["result_summary"]["official_page_evidence_retained"] == 1
+    stored_text = repr(stored_execution)
+    assert "TRANSIENT_WEB_TITLE_MUST_NOT_BE_STORED" not in stored_text
+    assert "TRANSIENT_WEB_EXCERPT_MUST_NOT_BE_STORED" not in stored_text
+    assert "UNAPPROVED_TRANSIENT_TITLE_MUST_NOT_BE_STORED" not in stored_text
+    assert "STORAGE_DENIED_TRANSIENT_TITLE_MUST_NOT_BE_STORED" not in stored_text
+    assert "OTHER_SOURCE_PRIVATE_CONTEXT_MUST_NOT_BE_STORED" not in stored_text
+    assert "Raw reason must not be stored" not in stored_text
