@@ -443,3 +443,13 @@ Les autres réponses client `4xx` sont affichées comme demande d'inspection
 rejetée (`INSPECTION_REJECTED`) avec un avertissement dédié. Cette distinction
 évite d'affirmer à tort que la page a été inspectée ou que les faits ont été
 extraits lorsque le service a seulement refusé la requête.
+
+### Vérification du commutateur d'activation
+
+Le parcours complet est testé dans les deux configurations du paramètre
+`OPPORTUNITY_AGENT_OFFICIAL_PAGE_INSPECTION_ENABLED`. Lorsqu'il est absent ou
+faux, aucune requête d'inspection n'est exécutée et les pistes restent
+`WEB_LINK_ONLY`. Lorsqu'il est vrai et que la demande exige une preuve officielle,
+la tâche `official_page.inspect` est ajoutée au plan puis exécutée sur les
+candidats Web retenus. Ces tests utilisent un client HTTP sans réseau et des
+services simulés ; ils ne dépendent d'aucun fournisseur ni jeton de production.
