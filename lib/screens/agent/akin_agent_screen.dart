@@ -1138,6 +1138,12 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
         const <Map<String, dynamic>>[];
     final usedConversationMemory =
         message.response?.resultSummary['conversation_memory_used'] == true;
+    final isCatalogComparison =
+        message.response?.execution.intent ==
+        'COMPARE_PRIOR_CATALOG_OPPORTUNITIES';
+    final memoryBadgeLabel = isCatalogComparison
+        ? 'Comparaison depuis la mémoire · sans nouvelle recherche'
+        : 'Mémoire de la conversation · sans nouvelle recherche';
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1188,20 +1194,23 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
                       borderRadius: BorderRadius.circular(20),
                       border: Border.all(color: const Color(0xFFEBD2B7)),
                     ),
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 5,
+                      ),
                       child: Wrap(
                         crossAxisAlignment: WrapCrossAlignment.center,
                         spacing: 5,
                         children: [
-                          Icon(
+                          const Icon(
                             Icons.history_rounded,
                             size: 12,
                             color: Color(0xFF9A6847),
                           ),
                           Text(
-                            'Mémoire de la conversation · sans nouvelle recherche',
-                            style: TextStyle(
+                            memoryBadgeLabel,
+                            style: const TextStyle(
                               color: Color(0xFF8A5D40),
                               fontSize: 9,
                               fontWeight: FontWeight.w700,
