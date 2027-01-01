@@ -4763,6 +4763,81 @@ def _build_planned_web_discovery_queries(
     return query_details
 
 
+def _select_official_page_inspection_candidates(
+    ranked_candidates: list[dict[str, Any]],
+    plan: dict[str, Any],
+    *,
+    limit: int = MAX_OFFICIAL_PAGE_INSPECTIONS,
+) -> list[dict[str, Any]]:
+    """Spend the bounded inspection budget where official facts can close gaps."""
+    if limit <= 0:
+        return []
+    eligible: list[tuple[int, int, dict[str, Any], list[str]]] = []
+    for position, candidate in enumerate(ranked_candidates):
+        item = candidate.get("item")
+        if not isinstance(item, dict):
+            continue
+        metadata = _metadata(item)
+        if (
+            metadata.get("_akin_web_search_lead") is not True
+            or metadata.get("search_provider") != "tavily-search-v1"
+            or metadata.get("official_page_inspection_status")
+        ):
+            continue
+        url = str(item.get("publication_url") or "").strip()
+        if not url:
+            continue
+        reasons: list[str] = []
+        # Ranking remains a useful tie-breaker, but must not drown out the
+        # evidence-gap and topic-relevance signals used for inspection allocation.
+        ranked_score = int(candidate.get("score") or 0)
+        score = max(-4, min(8, ranked_score // 10))
+        relevance = metadata.get("discovery_relevance")
+        if relevance == "RELEVANT":
+            score += 12
+            reasons.append("strong_topic_match")
+        elif relevance == "WEAK":
+            score += 5
+            reasons.append("weak_topic_match_needs_confirmation")
+        elif relevance == "IRRELEVANT":
+            score -= 12
+            reasons.append("low_topic_relevance")
+
+        existing_fields = {
+            str(entry.get("field_path"))
+            for entry in metadata.get("official_page_field_statuses", [])
+            if isinstance(entry, dict)
+        }
+        if plan.get("benin_preference") or plan.get("require_benin_specific_eligibility"):
+            if "eligibility.countries" not in existing_fields and not metadata.get("geographic_eligibility"):
+                score += 10
+                reasons.append("benin_eligibility_missing")
+        if plan.get("funding_preference") or plan.get("funding_request"):
+            if "application.deadline" not in existing_fields and not metadata.get("close_date"):
+                score += 4
+                reasons.append("deadline_missing")
+        if not existing_fields:
+            score += 3
+            reasons.append("official_facts_not_yet_inspected")
+        eligible.append((score, -position, item, reasons))
+
+    eligible.sort(key=lambda entry: (entry[0], entry[1]), reverse=True)
+    selected: list[dict[str, Any]] = []
+    seen_urls: set[str] = set()
+    for priority, _position, item, reasons in eligible:
+        url = str(item.get("publication_url") or "").strip()
+        if url in seen_urls:
+            continue
+        seen_urls.add(url)
+        metadata = _metadata(item)
+        metadata["official_page_inspection_priority"] = priority
+        metadata["official_page_inspection_reason"] = reasons or ["ranked_candidate"]
+        selected.append(item)
+        if len(selected) >= max(0, limit):
+            break
+    return selected
+
+
 async def _inspect_official_page_leads(
     client: httpx.AsyncClient,
     candidates: list[dict[str, Any]],
@@ -5571,11 +5646,9 @@ async def execute_instruction(message: str) -> dict[str, Any]:
                 )
             combined_items = raw_items + web_search_items
             ranked = _rank_catalog(combined_items, plan)
-            inspection_candidates = [
-                candidate["item"]
-                for candidate in ranked
-                if _metadata(candidate["item"]).get("_akin_web_search_lead") is True
-            ]
+            inspection_candidates = _select_official_page_inspection_candidates(
+                ranked, plan, limit=MAX_OFFICIAL_PAGE_INSPECTIONS
+            )
             inspection_attempted, official_pages_inspected = (0, 0)
             if "official_page.inspect" in selected_tools:
                 (
