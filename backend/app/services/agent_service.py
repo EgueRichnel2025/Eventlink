@@ -5131,6 +5131,11 @@ def _evaluate_reasoning_execution(reasoning_plan: dict[str, Any], steps: list[di
                     if isinstance(step.get("evidence_count", 0), int)
                     else 0
                 ),
+                retry_count=(
+                    int(step.get("retry_count", 0))
+                    if isinstance(step.get("retry_count", 0), int)
+                    else 0
+                ),
             )
         )
     return evaluate_observations(observations)
@@ -5278,16 +5283,31 @@ async def execute_instruction(message: str) -> dict[str, Any]:
             trust_env=False,
         ) as client:
             catalog_warning: str | None = None
+            catalog_retry_count = 0
             try:
                 raw_items, catalog_complete, pages_read, next_offset = await _fetch_catalog(
                     client
                 )
             except RuntimeError as exc:
-                # Keep the failed primary source visible, but allow already-authorized
-                # independent discovery providers to continue their bounded work.
-                raw_items, catalog_complete, pages_read, next_offset = [], False, 0, 0
-                catalog_warning = str(exc) or "Le catalogue est indisponible."
-                logger.warning("Akin catalog unavailable; trying enabled fallback sources")
+                cause = exc.__cause__
+                retryable_transport_failure = isinstance(
+                    cause, (httpx.TimeoutException, httpx.ConnectError)
+                )
+                if retryable_transport_failure:
+                    # The catalog endpoint is an idempotent GET: allow one transport-only retry.
+                    catalog_retry_count = 1
+                    try:
+                        raw_items, catalog_complete, pages_read, next_offset = await _fetch_catalog(
+                            client
+                        )
+                    except RuntimeError as retry_exc:
+                        raw_items, catalog_complete, pages_read, next_offset = [], False, 0, 0
+                        catalog_warning = str(retry_exc) or "Le catalogue est indisponible."
+                else:
+                    raw_items, catalog_complete, pages_read, next_offset = [], False, 0, 0
+                    catalog_warning = str(exc) or "Le catalogue est indisponible."
+                if catalog_warning:
+                    logger.warning("Akin catalog unavailable; trying enabled fallback sources")
             search_step_configured = (
                 "web_search.search" in selected_tools
                 or "x_recent_search.search" in selected_tools
@@ -5427,12 +5447,14 @@ async def execute_instruction(message: str) -> dict[str, Any]:
         "warning" if catalog_warning or not catalog_complete else "completed"
     )
     steps[1]["evidence_count"] = len(raw_items)
+    steps[1]["retry_count"] = catalog_retry_count
     steps[1]["detail"] = (
         catalog_warning
         if catalog_warning
         else (
             f"{len(raw_items)} annonce(s) chargée(s) sur {pages_read} page(s). "
             + ("Parcours complet." if catalog_complete else "Parcours partiel.")
+            + (" Une reprise réseau a réussi." if catalog_retry_count else "")
         )
     )
     steps.append(
@@ -5660,6 +5682,7 @@ async def execute_instruction(message: str) -> dict[str, Any]:
             ),
             "catalog_complete": catalog_complete,
             "catalog_warning": catalog_warning,
+            "catalog_retry_count": catalog_retry_count,
             "pages_read": pages_read,
             "next_offset": next_offset,
             "matched_count": len(results),
