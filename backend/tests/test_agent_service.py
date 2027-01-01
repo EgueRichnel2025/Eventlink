@@ -2827,6 +2827,90 @@ async def test_fetch_web_search_leads_stays_disabled_without_source_id(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("inspection_enabled", "expected_inspection_calls"),
+    [(False, 0), (True, 1)],
+)
+async def test_execute_instruction_respects_official_inspection_feature_gate(
+    monkeypatch, inspection_enabled: bool, expected_inspection_calls: int
+) -> None:
+    source_id = "01a29233-74a7-7608-9f93-3483853fa4d5"
+    monkeypatch.setattr(agent_service, "plan_with_gemini", lambda _message: _none())
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_WEB_SEARCH_SOURCE_ID", source_id)
+    monkeypatch.setattr(
+        settings,
+        "OPPORTUNITY_AGENT_OFFICIAL_PAGE_INSPECTION_ENABLED",
+        inspection_enabled,
+    )
+    lead = agent_service._web_search_result_item(
+        {
+            "title": "Fully funded AI research fellowship",
+            "url": "https://funding.example.test/ai-fellowship",
+        },
+        source_id=source_id,
+        provider_id="tavily-search-v1",
+        retrieved_at="2027-01-01T08:00:00Z",
+    )
+    assert lead is not None
+
+    async def fake_catalog(_client):
+        return [], True, 1, 0
+
+    async def fake_web_discovery(*_args, **_kwargs):
+        return [lead], None, True, {"general_web": 1}
+
+    async def fake_x_discovery(*_args, **_kwargs):
+        return [], None, False
+
+    inspection_calls: list[list[dict]] = []
+
+    async def fake_inspection(_client, candidates):
+        inspection_calls.append(candidates)
+        for candidate in candidates:
+            candidate["metadata"]["official_page_inspection_status"] = "INSPECTED"
+            candidate["metadata"]["official_page_url"] = candidate["publication_url"]
+            candidate["metadata"]["official_page_facts"] = []
+            candidate["metadata"]["official_page_field_statuses"] = []
+        return len(candidates), len(candidates)
+
+    class NoNetworkClient:
+        def __init__(self, **kwargs):
+            self.options = kwargs
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc_value, traceback):
+            return None
+
+    monkeypatch.setattr(agent_service.httpx, "AsyncClient", NoNetworkClient)
+    monkeypatch.setattr(agent_service, "_fetch_catalog", fake_catalog)
+    monkeypatch.setattr(
+        agent_service, "_fetch_multi_source_web_discovery", fake_web_discovery
+    )
+    monkeypatch.setattr(agent_service, "_fetch_x_recent_search_leads", fake_x_discovery)
+    monkeypatch.setattr(agent_service, "_inspect_official_page_leads", fake_inspection)
+
+    result = await agent_service.execute_instruction(
+        "Trouve des bourses en IA entièrement financées explicitement confirmées"
+    )
+
+    assert len(inspection_calls) == expected_inspection_calls
+    inspection_step = next(
+        (step for step in result["steps"] if step["id"] == "official_page_inspection"),
+        None,
+    )
+    if inspection_enabled:
+        assert inspection_step is not None
+        assert "official_page.inspect" in result["tools_used"]
+        assert result["results"][0]["source_verification_status"] == "OFFICIAL_PAGE_INSPECTED"
+    else:
+        assert inspection_step is None
+        assert "official_page.inspect" not in result["tools_used"]
+        assert result["results"][0]["source_verification_status"] == "WEB_LINK_ONLY"
+
+
+@pytest.mark.asyncio
 async def test_execute_instruction_merges_web_search_leads_as_unverified_potential_results(
     monkeypatch,
 ) -> None:
