@@ -668,7 +668,11 @@ copiés depuis le client.
 
 Cette fonctionnalité constitue une liste de suivi persistante et un consentement
 explicite à un futur suivi ; elle ne déclenche pas encore de vérification
-périodique. Les réponses indiquent `state: saved_waiting_for_monitoring` et
-`monitoring_available: false`. Aucun changement ni notification ne doit être
-annoncé avant qu'un ordonnanceur fiable, la collecte de nouveaux instantanés et
-la comparaison des preuves soient effectivement raccordés.
+périodique. Les fiches du catalogue Flutter proposent le bouton `Suivre` et
+rechargent la liste personnelle à l'ouverture de l'écran. L'utilisateur peut
+retirer un élément depuis le même bouton. L'interface affiche explicitement que
+les contrôles automatiques ne sont pas encore disponibles. Les réponses indiquent
+`state: saved_waiting_for_monitoring` et `monitoring_available: false`. Aucun
+changement ni notification ne doit être annoncé avant qu'un ordonnanceur fiable,
+la collecte de nouveaux instantanés et la comparaison des preuves soient
+effectivement raccordés.
