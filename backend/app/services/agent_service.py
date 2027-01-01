@@ -14,15 +14,15 @@ from uuid import UUID, uuid4
 import httpx
 
 from app.config.settings import settings
-from app.services.llm_provider import plan_with_gemini
-from app.services.reasoning_engine import build_reasoning_plan
 from app.services.adaptive_replanning import (
     TaskObservation,
     broaden_query_without_relaxing_hard_constraints,
     evaluate_observations,
 )
-from app.services.opportunity_agent_client import opportunity_agent_headers
+from app.services.llm_provider import plan_with_gemini
 from app.services.official_funding_evidence import is_compact_official_funding_value
+from app.services.opportunity_agent_client import opportunity_agent_headers
+from app.services.reasoning_engine import build_reasoning_plan
 
 logger = logging.getLogger(__name__)
 
@@ -1945,12 +1945,45 @@ def _result_item(
     )
 
     if is_web_search_lead and not official_page_inspected:
-        if metadata.get("official_page_inspection_status") == "REPORTING_NOT_APPROVED":
-            warnings.append(
-                "La page officielle a été consultée, mais l'AUF n'a pas autorisé le partage "
-                "des faits extraits dans la réponse Akin. Consulte la page officielle pour "
-                "voir les informations directement auprès de l'organisateur."
-            )
+        inspection_status = metadata.get("official_page_inspection_status")
+        inspection_notices = {
+            "REPORTING_NOT_APPROVED": (
+                "La page officielle a été consultée, mais l'organisateur n'a pas autorisé "
+                "le partage des faits extraits dans la réponse Akin. Consulte la page "
+                "officielle pour voir les informations directement auprès de l'organisateur."
+            ),
+            "SOURCE_PERMISSION_DENIED": (
+                "La gouvernance de la source n'autorise pas cette inspection. La piste "
+                "reste un lien à consulter directement auprès de l'organisateur."
+            ),
+            "PROVIDER_NOT_REGISTERED": (
+                "Le domaine de cette page n'est pas enregistré dans les sources officielles "
+                "autorisées ; Akin conserve uniquement le lien découvert."
+            ),
+            "RATE_LIMITED": (
+                "Le service d'inspection a atteint sa limite de requêtes. La page n'a pas "
+                "été vérifiée et le lien reste à consulter directement."
+            ),
+            "SERVICE_UNAVAILABLE": (
+                "Le service d'inspection est temporairement indisponible. La page n'a pas "
+                "été vérifiée ; consulte directement la source officielle."
+            ),
+            "SERVICE_AUTHENTICATION_FAILED": (
+                "L'inspection officielle n'a pas pu être authentifiée. Akin n'a pas pu "
+                "vérifier cette page et conserve uniquement le lien."
+            ),
+            "PAGE_REJECTED": (
+                "Le service officiel a refusé cette adresse de page. Akin ne présente "
+                "aucun fait extrait et conserve uniquement le lien découvert."
+            ),
+            "INVALID_RESPONSE": (
+                "La réponse du service d'inspection n'a pas respecté le contrat attendu. "
+                "Aucun fait officiel n'est retenu."
+            ),
+        }
+        notice = inspection_notices.get(inspection_status)
+        if notice:
+            warnings.append(notice)
         else:
             warnings.append(
                 "Piste Web non vérifiée : la page d'origine n'a pas été consultée par Akin. "
@@ -5062,6 +5095,25 @@ def _is_aware_iso_timestamp(value: Any) -> bool:
     return parsed.tzinfo is not None and parsed.utcoffset() is not None
 
 
+def _official_page_http_failure_status(status_code: int) -> str:
+    """Map upstream HTTP failures to stable, non-sensitive Akin states."""
+    if status_code == 401:
+        return "SERVICE_AUTHENTICATION_FAILED"
+    if status_code == 403:
+        return "SOURCE_PERMISSION_DENIED"
+    if status_code == 404:
+        return "PROVIDER_NOT_REGISTERED"
+    if status_code == 422:
+        return "PAGE_REJECTED"
+    if status_code == 429:
+        return "RATE_LIMITED"
+    if status_code in {408, 425, 500, 502, 503, 504}:
+        return "SERVICE_UNAVAILABLE"
+    if 400 <= status_code < 500:
+        return "INSPECTION_REJECTED"
+    return "INSPECTION_FAILED"
+
+
 def _official_page_url_key(value: Any) -> tuple[str, str, int | None, str, str] | None:
     """Build a strict HTTP page identity, excluding fragments not sent to servers."""
     if not isinstance(value, str) or not value.strip():
@@ -5115,20 +5167,23 @@ async def _inspect_official_page_leads(
                 json={"page_url": url},
                 headers=opportunity_agent_headers(),
             )
-            if response.status_code == 404:
-                metadata["official_page_inspection_status"] = "PROVIDER_NOT_REGISTERED"
+            if response.status_code >= 400:
+                metadata["official_page_inspection_status"] = (
+                    _official_page_http_failure_status(response.status_code)
+                )
                 continue
-            if response.status_code == 403:
-                metadata["official_page_inspection_status"] = "SOURCE_PERMISSION_DENIED"
-                continue
-            if response.status_code in {401, 503}:
-                metadata["official_page_inspection_status"] = "SERVICE_UNAVAILABLE"
-                continue
-            response.raise_for_status()
             payload = response.json()
-        except (httpx.RequestError, httpx.HTTPStatusError, ValueError):
-            metadata["official_page_inspection_status"] = "INSPECTION_FAILED"
-            logger.info("Akin official page inspection did not complete.")
+        except httpx.TimeoutException:
+            metadata["official_page_inspection_status"] = "SERVICE_UNAVAILABLE"
+            logger.info("Akin official page inspection timed out.")
+            continue
+        except httpx.RequestError:
+            metadata["official_page_inspection_status"] = "SERVICE_UNAVAILABLE"
+            logger.info("Akin official page inspection transport failed.")
+            continue
+        except ValueError:
+            metadata["official_page_inspection_status"] = "INVALID_RESPONSE"
+            logger.info("Akin official page inspection returned invalid JSON.")
             continue
 
         if not isinstance(payload, dict) or not isinstance(payload.get("fields"), list):
