@@ -22,6 +22,10 @@ from app.schemas.agent_schemas import (
     AgentMessageRequest,
 )
 from app.services.agent_service import execute_instruction
+from app.services.catalog_opportunity_history import (
+    build_catalog_opportunity_follow_up,
+    project_catalog_opportunity_for_history,
+)
 from app.services.official_page_history import (
     build_official_evidence_follow_up,
     project_official_page_evidence_for_history,
@@ -215,9 +219,10 @@ async def envoyer_message(
             )
 
     try:
-        execution = build_official_evidence_follow_up(
-            message, document.get("executions", [])
-        )
+        prior_executions = document.get("executions", [])
+        execution = build_official_evidence_follow_up(message, prior_executions)
+        if execution is None:
+            execution = build_catalog_opportunity_follow_up(message, prior_executions)
         if execution is None:
             execution = await execute_instruction(message)
     except RuntimeError as exc:
@@ -256,6 +261,10 @@ async def envoyer_message(
     official_page_evidence_retained = 0
     official_page_evidence: list[dict[str, Any]] = []
     seen_official_evidence: set[tuple[str, str, str]] = set()
+    catalog_opportunities_retained = 0
+    catalog_opportunity_memory: list[dict[str, Any]] = []
+    seen_catalog_opportunities: set[str] = set()
+    observed_at = stored_execution.get("completed_at")
     stored_results = stored_execution.get("results")
     if isinstance(stored_results, list):
         retained_results = []
@@ -282,13 +291,32 @@ async def envoyer_message(
                         official_page_evidence.append(evidence)
                 continue
             retained_results.append(result)
+            catalogue_snapshot = project_catalog_opportunity_for_history(
+                result, observed_at=observed_at
+            )
+            if catalogue_snapshot is not None:
+                source_item_id = catalogue_snapshot["source_item_id"]
+                if (
+                    source_item_id not in seen_catalog_opportunities
+                    and len(catalog_opportunity_memory) < 5
+                ):
+                    seen_catalog_opportunities.add(source_item_id)
+                    catalog_opportunity_memory.append(catalogue_snapshot)
         stored_execution["results"] = retained_results
+
+    if catalog_opportunity_memory:
+        catalog_opportunities_retained = len(catalog_opportunity_memory)
+        stored_execution["catalog_opportunity_memory"] = catalog_opportunity_memory
 
     if official_page_evidence:
         official_page_evidence_retained = len(official_page_evidence)
         stored_execution["official_page_evidence"] = official_page_evidence
 
-    if transient_results_not_retained or official_page_evidence_retained:
+    if (
+        transient_results_not_retained
+        or official_page_evidence_retained
+        or catalog_opportunities_retained
+    ):
         stored_summary = stored_execution.get("result_summary")
         if isinstance(stored_summary, dict):
             stored_execution["result_summary"] = {
@@ -301,6 +329,13 @@ async def envoyer_message(
                 **(
                     {"official_page_evidence_retained": official_page_evidence_retained}
                     if official_page_evidence_retained
+                    else {}
+                ),
+                **(
+                    {
+                        "catalog_opportunities_memory_retained": catalog_opportunities_retained
+                    }
+                    if catalog_opportunities_retained
                     else {}
                 ),
             }
