@@ -589,6 +589,18 @@ async def test_execute_instruction_marks_catalog_scan_partial_when_page_cap_is_r
     assert result["status"] == "partial"
     assert result["result_summary"]["catalog_complete"] is False
     assert "catalogue n’a été parcouru qu’en partie" in result["assistant_message"]
+    catalog_observation = next(
+        item
+        for item in result["execution_evaluation"]["observations"]
+        if item["task_id"] == "catalog_discovery"
+    )
+    assert catalog_observation["status"] == "partial"
+    catalog_decision = next(
+        item
+        for item in result["execution_evaluation"]["decisions"]
+        if item["task_id"] == "catalog_discovery"
+    )
+    assert catalog_decision["decision"] == "review_partial_result"
 
 
 async def _none():
