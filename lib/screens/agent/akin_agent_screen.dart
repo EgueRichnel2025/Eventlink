@@ -1133,6 +1133,9 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
   Widget _buildAssistantMessage(_AkinMessage message) {
     final results =
         message.response?.results ?? const <AgentOpportunityResult>[];
+    final officialEvidence =
+        message.response?.execution.officialPageEvidence ??
+        const <Map<String, dynamic>>[];
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1182,6 +1185,10 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
                   height: 1.7,
                 ),
               ),
+              if (officialEvidence.isNotEmpty) ...[
+                const SizedBox(height: AppSpacing.md),
+                ...officialEvidence.map(_buildOfficialPageEvidencePreview),
+              ],
               if (results.isNotEmpty) ...[
                 const SizedBox(height: AppSpacing.md),
                 ...results.take(3).map(_buildResultPreview),
@@ -1258,6 +1265,139 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  String _officialEvidenceFieldLabel(Object? fieldPath) => switch (fieldPath
+      ?.toString()) {
+    'funding.description' => 'Financement annoncé',
+    'eligibility.countries' => 'Pays admissibles',
+    'application.deadline' => 'Date limite',
+    'application.opening_date' => 'Ouverture des candidatures',
+    'application.url' => 'Lien de candidature',
+    'opportunity.organizer' => 'Organisateur',
+    'opportunity.location' => 'Lieu',
+    'opportunity.duration' => 'Durée',
+    'opportunity.study_level' => 'Niveau d’études',
+    'opportunity.program_start_date' => 'Début du programme',
+    'opportunity.program_end_date' => 'Fin du programme',
+    'opportunity.cohort_dates' || 'opportunity.dates' => 'Dates du programme',
+    'eligibility.age' => 'Conditions d’âge',
+    _ => fieldPath?.toString() ?? 'Information officielle',
+  };
+
+  String _officialEvidenceStatusLabel(Object? rawStatus) =>
+      switch (rawStatus?.toString().toUpperCase()) {
+        'CONFIRMED' => 'Confirmé sur la page',
+        'CONTRADICTORY' => 'Contradiction à vérifier',
+        'STALE' => 'Information possiblement périmée',
+        'MISSING' => 'Non précisé par la page',
+        _ => 'Mention non exploitable',
+      };
+
+  Widget _buildOfficialPageEvidencePreview(Map<String, dynamic> evidence) {
+    final rawFacts = evidence['facts'];
+    final facts = rawFacts is List
+        ? rawFacts.whereType<Map>().map(Map<String, dynamic>.from).toList()
+        : <Map<String, dynamic>>[];
+    final rawStatuses = evidence['field_statuses'];
+    final statuses = rawStatuses is List
+        ? rawStatuses.whereType<Map>().map(Map<String, dynamic>.from).toList()
+        : <Map<String, dynamic>>[];
+    final factPaths = facts
+        .map((fact) => fact['field_path']?.toString())
+        .toSet();
+    final pageUrl = evidence['page_url']?.toString() ?? '';
+    final host = Uri.tryParse(pageUrl)?.host ?? pageUrl;
+    final fetchedAt = evidence['fetched_at']?.toString() ?? '';
+    final displayDate = fetchedAt.replaceFirst('T', ' ').split('.').first;
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 9),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFFAF5),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFE9C4AA)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(
+                Icons.verified_outlined,
+                size: 16,
+                color: Color(0xFFB7653B),
+              ),
+              const SizedBox(width: 7),
+              const Expanded(
+                child: Text(
+                  'Preuves officielles conservées',
+                  style: TextStyle(
+                    color: Color(0xFF694633),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (host.isNotEmpty) ...[
+            const SizedBox(height: 5),
+            Text(
+              'Source : $host',
+              style: const TextStyle(color: Color(0xFF927F73), fontSize: 10),
+            ),
+          ],
+          if (displayDate.isNotEmpty) ...[
+            const SizedBox(height: 2),
+            Text(
+              'Consultée le $displayDate',
+              style: const TextStyle(color: Color(0xFF927F73), fontSize: 9),
+            ),
+          ],
+          for (final fact in facts) ...[
+            const SizedBox(height: 10),
+            Text(
+              _officialEvidenceFieldLabel(fact['field_path']),
+              style: const TextStyle(
+                color: Color(0xFF594A41),
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 3),
+            Text(
+              fact['value']?.toString() ?? '',
+              style: const TextStyle(
+                color: Color(0xFF493A32),
+                fontSize: 11,
+                height: 1.45,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              _officialEvidenceStatusLabel(fact['evidence_status']),
+              style: const TextStyle(color: Color(0xFF9A704F), fontSize: 9),
+            ),
+          ],
+          for (final field in statuses)
+            if (!factPaths.contains(field['field_path']?.toString())) ...[
+              const SizedBox(height: 7),
+              Text(
+                '${_officialEvidenceFieldLabel(field['field_path'])} : '
+                '${_officialEvidenceStatusLabel(field['evidence_status'])}.',
+                style: const TextStyle(
+                  color: Color(0xFF927F73),
+                  fontSize: 10,
+                  height: 1.4,
+                ),
+              ),
+            ],
+        ],
+      ),
     );
   }
 
