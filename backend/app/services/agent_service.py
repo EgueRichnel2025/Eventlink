@@ -1144,6 +1144,20 @@ def _matches_search_term(
     return normalized_term in searchable_tokens
 
 
+def _assess_web_discovery_relevance(
+    item: dict[str, Any], query_terms: list[str]
+) -> tuple[str, int]:
+    """Separate strong topic matches from weak synonym hits and irrelevant leads."""
+    if not query_terms:
+        return "UNASSESSED", 0
+    score = _score_item(item, query_terms)
+    if score >= 3:
+        return "RELEVANT", score
+    if score > 0:
+        return "WEAK", score
+    return "IRRELEVANT", score
+
+
 def _score_item(item: dict[str, Any], query_terms: list[str]) -> int:
     searchable = _normalise(
         _flatten(
@@ -4947,7 +4961,26 @@ async def _fetch_multi_source_web_discovery(
             warnings.append(f"{family}: {warning}")
             # A provider/auth/quota failure is global; do not spend more calls retrying it.
             break
-        for item in items:
+        relevance_assessments = [
+            _assess_web_discovery_relevance(
+                item, list(plan.get("query_terms") or []) if plan else []
+            )
+            for item in items
+        ]
+        has_strong_relevance = any(
+            quality == "RELEVANT" for quality, _score in relevance_assessments
+        )
+        if items and not has_strong_relevance and any(
+            quality in {"WEAK", "IRRELEVANT"}
+            for quality, _score in relevance_assessments
+        ):
+            # Keep weak leads for downstream conservative ranking, but use the
+            # remaining planned queries to search beyond this weak result set.
+            adaptive_query_enabled = True
+
+        for item, (relevance_quality, relevance_score) in zip(
+            items, relevance_assessments, strict=True
+        ):
             url = item["publication_url"].split("#", 1)[0].rstrip("/")
             title = str(item.get("title") or "")
             if url in seen_urls or any(
@@ -4960,6 +4993,8 @@ async def _fetch_multi_source_web_discovery(
             metadata = item["metadata"]
             metadata["_akin_discovery_family"] = family
             metadata["discovery_query"] = expanded_query
+            metadata["discovery_relevance"] = relevance_quality
+            metadata["discovery_relevance_score"] = relevance_score
             if query_adaptation:
                 metadata["discovery_query_original"] = detail["query"]
                 metadata["query_adaptation"] = query_adaptation

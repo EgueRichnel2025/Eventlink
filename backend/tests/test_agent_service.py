@@ -220,6 +220,15 @@ def test_multiword_ai_query_uses_complete_phrases_not_isolated_words() -> None:
     assert agent_service._score_item(super_intelligence, plan["query_terms"]) == 0
     assert agent_service._score_item(machine_learning, plan["query_terms"]) > 0
     assert agent_service._score_item(artificial_intelligence, plan["query_terms"]) > 0
+    assert agent_service._assess_web_discovery_relevance(
+        artificial_intelligence, plan["query_terms"]
+    ) == ("RELEVANT", 5)
+    assert agent_service._assess_web_discovery_relevance(
+        _item(title="Deep Learning Fellowship"), plan["query_terms"]
+    ) == ("WEAK", 2)
+    assert agent_service._assess_web_discovery_relevance(
+        super_intelligence, plan["query_terms"]
+    ) == ("IRRELEVANT", 0)
 
 
 def test_two_letter_ai_acronyms_require_exact_tokens() -> None:
@@ -1317,6 +1326,18 @@ async def test_multi_source_web_discovery_broadens_soft_terms_after_zero_results
             if url.endswith("/api/v1/search/plan"):
                 return FakeUpstreamResponse({"detail": "not configured"}, status_code=404)
             self.search_calls.append(json)
+            results = (
+                [
+                    {
+                        "title": "Deep Learning Fellowship",
+                        "url": "https://example.org/weak-fellowship",
+                        "content": "A fellowship opportunity for students.",
+                        "score": 0.92,
+                    }
+                ]
+                if len(self.search_calls) == 1
+                else []
+            )
             return FakeUpstreamResponse(
                 {
                     "source_id": source_id,
@@ -1325,7 +1346,7 @@ async def test_multi_source_web_discovery_broadens_soft_terms_after_zero_results
                     "retrieved_at": "2026-12-27T12:00:00Z",
                     "persisted": False,
                     "results_are_verified_opportunities": False,
-                    "results": [],
+                    "results": results,
                 }
             )
 
@@ -1342,7 +1363,9 @@ async def test_multi_source_web_discovery_broadens_soft_terms_after_zero_results
         client, "Bourses en machine learning pour étudiants béninois", plan=plan
     )
 
-    assert items == []
+    assert len(items) == 1
+    assert items[0]["metadata"]["discovery_relevance"] == "WEAK"
+    assert items[0]["metadata"]["discovery_relevance_score"] == 2
     assert warning is None
     assert attempted is True
     assert len(client.search_calls) == agent_service.MAX_WEB_DISCOVERY_QUERIES
