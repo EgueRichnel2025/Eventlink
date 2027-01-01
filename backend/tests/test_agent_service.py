@@ -1884,6 +1884,353 @@ async def test_official_page_inspection_promotes_only_governed_source_facts(
 
 
 @pytest.mark.asyncio
+async def test_official_inspection_http_contract_uses_real_httpx_serialization(
+    monkeypatch,
+) -> None:
+    source_id = "01a29233-74a7-7608-9f93-3483853fa4d5"
+    page_url = "https://funding.example.test/fellowship?cohort=2027"
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_SERVICE_TOKEN", "http-contract-token")
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_BASE_URL", "https://agent.contract.test")
+    lead = agent_service._web_search_result_item(
+        {"title": "Research fellowship", "url": page_url},
+        source_id=source_id,
+        provider_id="tavily-search-v1",
+        retrieved_at="2027-01-01T08:00:00Z",
+    )
+    assert lead is not None
+    payload = {
+        "provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+        "reporting_allowed": True,
+        "page_url": page_url,
+        "fetched_at": "2027-01-01T08:05:00Z",
+        "fields": [
+            {
+                "field_path": "funding.description",
+                "status": "explicit",
+                "reason": None,
+                "facts": [
+                    {
+                        "value": "USD 5,000 / month; stipend support stated",
+                        "source_url": page_url,
+                        "observed_at": "2027-01-01T08:05:00Z",
+                        "locator": "body_text",
+                    }
+                ],
+            },
+            {
+                "field_path": "application.requirements",
+                "status": "explicit",
+                "reason": None,
+                "facts": [
+                    {
+                        "value": "Passport; transcript; motivation letter",
+                        "source_url": page_url,
+                        "observed_at": "2027-01-01T08:05:00Z",
+                        "locator": "body_text",
+                    }
+                ],
+            },
+        ],
+    }
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json=payload, request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        attempted, inspected = await agent_service._inspect_official_page_leads(
+            client, [lead]
+        )
+
+    assert (attempted, inspected) == (1, 1)
+    assert len(requests) == 1
+    request = requests[0]
+    assert request.method == "POST"
+    assert str(request.url) == (
+        "https://agent.contract.test/api/v1/official-pages/inspect-for-akin"
+    )
+    assert request.headers["Authorization"] == "Bearer http-contract-token"
+    assert request.headers["Content-Type"].startswith("application/json")
+    assert request.read() == (
+        b'{"page_url": "https://funding.example.test/fellowship?cohort=2027"}'
+    )
+    assert lead["metadata"]["official_page_inspection_status"] == "INSPECTED"
+    assert lead["metadata"]["official_page_facts"][0]["field_path"] == "funding.description"
+    # Application material is intentionally not in the allowlist.
+    assert len(lead["metadata"]["official_page_facts"]) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("response_payload", "expected_status"),
+    [
+        (
+            {
+                "provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+                "reporting_allowed": True,
+                "page_url": "https://other.example.test/fellowship",
+                "fetched_at": "2027-01-01T08:05:00Z",
+                "fields": [],
+            },
+            "INVALID_RESPONSE",
+        ),
+        (
+            {
+                "provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+                "reporting_allowed": False,
+                "page_url": "https://funding.example.test/fellowship",
+                "fetched_at": "2027-01-01T08:05:00Z",
+                "fields": [
+                    {
+                        "field_path": "funding.description",
+                        "status": "explicit",
+                        "facts": [
+                            {
+                                "value": "USD 5,000 / month",
+                                "source_url": "https://funding.example.test/fellowship",
+                            }
+                        ],
+                    }
+                ],
+            },
+            "REPORTING_NOT_APPROVED",
+        ),
+    ],
+)
+async def test_official_inspection_http_contract_rejects_wrong_page_or_unapproved_reporting(
+    monkeypatch, response_payload: dict, expected_status: str
+) -> None:
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_SERVICE_TOKEN", "http-contract-token")
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_BASE_URL", "https://agent.contract.test")
+    page_url = "https://funding.example.test/fellowship"
+    lead = agent_service._web_search_result_item(
+        {"title": "Research fellowship", "url": page_url},
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2027-01-01T08:00:00Z",
+    )
+    assert lead is not None
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=response_payload, request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        attempted, inspected = await agent_service._inspect_official_page_leads(
+            client, [lead]
+        )
+
+    assert attempted == 1
+    assert inspected == 0
+    assert lead["metadata"]["official_page_inspection_status"] == expected_status
+    assert not lead["metadata"].get("official_page_facts")
+
+
+@pytest.mark.asyncio
+async def test_official_inspection_never_promotes_facts_from_a_missing_field_status(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_SERVICE_TOKEN", "http-contract-token")
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_BASE_URL", "https://agent.contract.test")
+    page_url = "https://funding.example.test/fellowship"
+    lead = agent_service._web_search_result_item(
+        {"title": "Research fellowship", "url": page_url},
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2027-01-01T08:00:00Z",
+    )
+    assert lead is not None
+    payload = {
+        "provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+        "reporting_allowed": True,
+        "page_url": page_url,
+        "fetched_at": "2027-01-01T08:05:00Z",
+        "fields": [
+            {
+                "field_path": "funding.description",
+                "status": "missing",
+                "reason": "No labelled funding facts were found.",
+                "facts": [
+                    {
+                        "value": "full funding stated",
+                        "source_url": page_url,
+                        "observed_at": "2027-01-01T08:05:00Z",
+                        "locator": "body_text",
+                    }
+                ],
+            }
+        ],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=payload, request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        attempted, inspected = await agent_service._inspect_official_page_leads(
+            client, [lead]
+        )
+
+    assert (attempted, inspected) == (1, 1)
+    assert lead["metadata"]["official_page_facts"] == []
+    assert lead["metadata"]["official_page_field_statuses"][0]["evidence_status"] == "MISSING"
+    assert agent_service._funding_evidence_status(
+        "NOT_SPECIFIED", lead["metadata"]
+    ) == "MISSING"
+
+
+@pytest.mark.asyncio
+async def test_official_inspection_discards_facts_without_valid_timestamp_or_locator(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_SERVICE_TOKEN", "http-contract-token")
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_BASE_URL", "https://agent.contract.test")
+    page_url = "https://funding.example.test/fellowship"
+    lead = agent_service._web_search_result_item(
+        {"title": "Research fellowship", "url": page_url},
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2027-01-01T08:00:00Z",
+    )
+    assert lead is not None
+    payload = {
+        "provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+        "reporting_allowed": True,
+        "page_url": page_url,
+        "fetched_at": "2027-01-01T08:05:00Z",
+        "fields": [
+            {
+                "field_path": "funding.description",
+                "status": "explicit",
+                "facts": [
+                    {
+                        "value": "USD 5,000 / month",
+                        "source_url": page_url,
+                        "observed_at": "not-a-timestamp",
+                        "locator": "body_text",
+                    },
+                    {
+                        "value": "stipend support stated",
+                        "source_url": page_url,
+                        "observed_at": "2027-01-01T08:05:00Z",
+                        "locator": "",
+                    },
+                ],
+            }
+        ],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=payload, request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        attempted, inspected = await agent_service._inspect_official_page_leads(
+            client, [lead]
+        )
+
+    assert (attempted, inspected) == (1, 1)
+    assert lead["metadata"]["official_page_facts"] == []
+    assert lead["metadata"]["official_page_field_statuses"][0]["evidence_status"] == "UNVERIFIED"
+    assert agent_service._funding_evidence_status(
+        "NOT_SPECIFIED", lead["metadata"]
+    ) == "UNVERIFIED"
+
+
+@pytest.mark.asyncio
+async def test_official_inspection_rejects_duplicate_or_unknown_field_statuses(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_SERVICE_TOKEN", "http-contract-token")
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_BASE_URL", "https://agent.contract.test")
+    page_url = "https://funding.example.test/fellowship"
+    lead = agent_service._web_search_result_item(
+        {"title": "Research fellowship", "url": page_url},
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2027-01-01T08:00:00Z",
+    )
+    assert lead is not None
+    fields = [
+        {
+            "field_path": "funding.description",
+            "status": "explicit",
+            "facts": [],
+        },
+        {
+            "field_path": "funding.description",
+            "status": "missing",
+            "facts": [],
+        },
+    ]
+    payload = {
+        "provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+        "reporting_allowed": True,
+        "page_url": page_url,
+        "fetched_at": "2027-01-01T08:05:00Z",
+        "fields": fields,
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=payload, request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        attempted, inspected = await agent_service._inspect_official_page_leads(
+            client, [lead]
+        )
+
+    assert (attempted, inspected) == (1, 0)
+    assert lead["metadata"]["official_page_inspection_status"] == "INVALID_RESPONSE"
+    assert not lead["metadata"].get("official_page_facts")
+
+
+@pytest.mark.asyncio
+async def test_official_inspection_http_contract_discards_cross_origin_fact_attribution(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_SERVICE_TOKEN", "http-contract-token")
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_BASE_URL", "https://agent.contract.test")
+    page_url = "https://funding.example.test/fellowship"
+    lead = agent_service._web_search_result_item(
+        {"title": "Research fellowship", "url": page_url},
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2027-01-01T08:00:00Z",
+    )
+    assert lead is not None
+    payload = {
+        "provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+        "reporting_allowed": True,
+        "page_url": page_url,
+        "fetched_at": "2027-01-01T08:05:00Z",
+        "fields": [
+            {
+                "field_path": "funding.description",
+                "status": "explicit",
+                "facts": [
+                    {
+                        "value": "USD 5,000 / month",
+                        "source_url": "https://attacker.example.test/fake",
+                        "observed_at": "2027-01-01T08:05:00Z",
+                        "locator": "body_text",
+                    }
+                ],
+            }
+        ],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=payload, request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        attempted, inspected = await agent_service._inspect_official_page_leads(
+            client, [lead]
+        )
+
+    assert (attempted, inspected) == (1, 1)
+    assert lead["metadata"]["official_page_facts"] == []
+    assert lead["metadata"]["official_page_field_statuses"][0]["evidence_status"] == "UNVERIFIED"
+
+
+@pytest.mark.asyncio
 async def test_official_funding_facts_are_exposed_without_inventing_funding_coverage() -> None:
     lead = agent_service._web_search_result_item(
         {
@@ -4831,6 +5178,7 @@ async def test_official_page_arbitration_preserves_catalogue_conflicts_and_stale
     assert lead is not None
     lead["metadata"]["close_date"] = "2027-04-30"
     payload = {
+        "provider_source_id": "01a29233-74a7-7608-9f93-3483853fa4d5",
         "reporting_allowed": True,
         "page_url": "https://example.test/appel",
         "fetched_at": "2027-01-01T08:00:00Z",
@@ -4928,6 +5276,7 @@ async def test_official_page_arbitration_marks_past_deadline_stale() -> None:
     )
     assert lead is not None
     payload = {
+        "provider_source_id": "01a29233-74a7-7608-9f93-3483853fa4d5",
         "reporting_allowed": True,
         "page_url": "https://example.test/ancien",
         "fetched_at": "2027-01-01T08:00:00Z",
