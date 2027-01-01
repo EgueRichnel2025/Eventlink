@@ -231,6 +231,7 @@ class OpportunityClassificationModel {
 /// Donnée d'opportunité publique synchronisée depuis le catalogue Grants.gov.
 class OpportunityModel {
   final String sourceItemId;
+  final String sourceId;
   final String externalId;
   final String? title;
   final String? agency;
@@ -244,6 +245,7 @@ class OpportunityModel {
 
   const OpportunityModel({
     required this.sourceItemId,
+    required this.sourceId,
     required this.externalId,
     required this.title,
     required this.agency,
@@ -286,6 +288,7 @@ class OpportunityModel {
 
     return OpportunityModel(
       sourceItemId: _stringValue(json['source_item_id']),
+      sourceId: _stringValue(json['source_id']),
       externalId: _optionalString(json['external_id']) ?? '',
       title: _optionalString(json['title']),
       agency: _optionalString(json['agency']),
@@ -372,6 +375,40 @@ class OpportunityCatalogPage {
       limit: json['limit'] is int ? json['limit'] as int : 20,
       offset: json['offset'] is int ? json['offset'] as int : 0,
       hasMore: json['has_more'] == true,
+    );
+  }
+}
+
+/// Demande de suivi persistante, sans prétendre qu'une veille automatique tourne.
+class OpportunityWatchModel {
+  final String id;
+  final String sourceItemId;
+  final String sourceId;
+  final String createdAt;
+  final String state;
+  final bool monitoringAvailable;
+
+  const OpportunityWatchModel({
+    required this.id,
+    required this.sourceItemId,
+    required this.sourceId,
+    required this.createdAt,
+    required this.state,
+    required this.monitoringAvailable,
+  });
+
+  factory OpportunityWatchModel.fromJson(Map<String, dynamic> json) {
+    return OpportunityWatchModel(
+      id: json['id'] is String ? json['id'] as String : '',
+      sourceItemId: json['source_item_id'] is String
+          ? json['source_item_id'] as String
+          : '',
+      sourceId: json['source_id'] is String ? json['source_id'] as String : '',
+      createdAt: json['created_at'] is String
+          ? json['created_at'] as String
+          : '',
+      state: json['state'] is String ? json['state'] as String : '',
+      monitoringAvailable: json['monitoring_available'] == true,
     );
   }
 }
