@@ -1631,6 +1631,45 @@ def test_official_inspection_budget_prioritizes_missing_benin_eligibility() -> N
     ]["official_page_inspection_priority"]
 
 
+def test_official_inspection_budget_prioritizes_missing_funding_evidence() -> None:
+    confirmed = {
+        "publication_url": "https://example.test/funding-confirmed",
+        "metadata": {
+            "_akin_web_search_lead": True,
+            "search_provider": "tavily-search-v1",
+            "official_page_field_statuses": [
+                {
+                    "field_path": "funding.description",
+                    "status": "EXPLICIT",
+                    "evidence_status": "CONFIRMED",
+                }
+            ],
+        },
+    }
+    unknown = {
+        "publication_url": "https://example.test/funding-unknown",
+        "metadata": {
+            "_akin_web_search_lead": True,
+            "search_provider": "tavily-search-v1",
+            "discovery_relevance": "RELEVANT",
+        },
+    }
+
+    selected = agent_service._select_official_page_inspection_candidates(
+        [
+            {"item": confirmed, "score": 100},
+            {"item": unknown, "score": 10},
+        ],
+        {"funding_preference": True},
+        limit=1,
+    )
+
+    assert selected == [unknown]
+    assert "funding_evidence_gap" in unknown["metadata"][
+        "official_page_inspection_reason"
+    ]
+
+
 def test_official_inspection_selection_skips_inspected_duplicates_and_other_sources() -> None:
     already_inspected = {
         "publication_url": "https://example.test/seen",
@@ -1840,6 +1879,83 @@ async def test_official_page_inspection_promotes_only_governed_source_facts(
     )
     assert not any(
         "page d'origine n'a pas été consultée" in warning
+        for warning in result["warnings"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_official_funding_facts_are_exposed_without_inventing_funding_coverage() -> None:
+    lead = agent_service._web_search_result_item(
+        {
+            "title": "Bourse de recherche en intelligence artificielle",
+            "url": "https://funding.example.test/fellowship",
+        },
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2026-12-31T12:00:00Z",
+    )
+    assert lead is not None
+    payload = {
+        "provider_source_id": "01a29233-74a7-7608-9f93-3483853fa4d5",
+        "reporting_allowed": True,
+        "page_url": "https://funding.example.test/fellowship",
+        "fetched_at": "2027-01-01T08:00:00Z",
+        "fields": [
+            {
+                "field_path": "funding.description",
+                "status": "explicit",
+                "facts": [
+                    {
+                        "value": "USD 5,000.50 / month; tuition support stated; stipend support stated",
+                        "source_url": "https://funding.example.test/fellowship",
+                        "observed_at": "2027-01-01T08:00:00Z",
+                        "locator": "body_text",
+                    }
+                ],
+            }
+        ],
+    }
+
+    class InspectionClient(FakeAsyncClient):
+        async def post(self, url: str, *, json: dict, headers: dict):
+            return FakeUpstreamResponse(payload)
+
+    attempted, inspected = await agent_service._inspect_official_page_leads(
+        InspectionClient(response=FakeUpstreamResponse({})), [lead]
+    )
+    assert (attempted, inspected) == (1, 1)
+    metadata = lead["metadata"]
+    assert metadata["official_page_inspection_status"] == "INSPECTED"
+    assert metadata["official_page_field_statuses"] == [
+        {
+            "field_path": "funding.description",
+            "status": "EXPLICIT",
+            "reason": "",
+            "evidence_status": "CONFIRMED",
+        }
+    ]
+    assert metadata["official_page_facts"][0]["value"] == (
+        "USD 5,000.50 / month; tuition support stated; stipend support stated"
+    )
+
+    result = agent_service._result_item(
+        {
+            "item": lead,
+            "score": 1,
+            "query_score": 1,
+            "category_match": True,
+            "related_category": False,
+            "reasons": [],
+        },
+        {"funding_preference": True},
+    )
+    # Official financial facts must not silently rewrite the catalogue coverage enum.
+    assert result["funding_coverage"] == "NOT_SPECIFIED"
+    assert result["funding_evidence_status"] == "CONFIRMED"
+    assert result["funding_evidence_source"] == "OFFICIAL_PAGE_FIELD_ASSESSMENT"
+    assert result["source_verification_status"] == "OFFICIAL_PAGE_INSPECTED"
+    assert any(
+        "couverture totale des frais n'est pas établie" in warning
         for warning in result["warnings"]
     )
 
@@ -4997,3 +5113,44 @@ def test_conflicting_official_funding_evidence_blocks_strict_full_funding_filter
         "require_explicit_full_funding": True,
     }
     assert item not in agent_service._filter_catalog([item], plan)
+
+
+def test_inspected_page_without_compact_funding_fact_keeps_funding_unverified() -> None:
+    item = agent_service._web_search_result_item(
+        {"title": "Bourse de recherche", "url": "https://example.test/bourse"},
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2026-12-31T12:00:00Z",
+    )
+    assert item is not None
+    item["metadata"].update(
+        {
+            "official_page_inspection_status": "INSPECTED",
+            "official_page_field_statuses": [
+                {
+                    "field_path": "funding.description",
+                    "status": "EXPLICIT",
+                    "reason": "",
+                    "evidence_status": "UNVERIFIED",
+                }
+            ],
+            "official_page_facts": [],
+        }
+    )
+    result = agent_service._result_item(
+        {
+            "item": item,
+            "score": 1,
+            "query_score": 1,
+            "category_match": True,
+            "related_category": False,
+            "reasons": [],
+        },
+        {"funding_preference": True},
+    )
+
+    assert result["funding_coverage"] == "NOT_SPECIFIED"
+    assert result["funding_evidence_status"] == "UNVERIFIED"
+    assert any(
+        "aucun fait financier compact" in warning for warning in result["warnings"]
+    )
