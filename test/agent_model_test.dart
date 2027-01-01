@@ -126,6 +126,27 @@ void main() {
     });
   });
 
+  test('decodes the official-evidence conversation memory marker', () {
+    final execution = AgentExecution.fromJson({
+      'id': 'memory-run',
+      'status': 'completed',
+      'intent': 'REFERENCE_PRIOR_OFFICIAL_EVIDENCE',
+      'planning_mode': 'conversation_evidence_memory',
+      'steps': [],
+      'tools_used': ['conversation.official_page_evidence'],
+      'result_count': 0,
+      'result_summary': {
+        'conversation_memory_used': true,
+        'official_evidence_sources_reused': 1,
+        'new_search_performed': false,
+      },
+    });
+
+    expect(execution.planningMode, 'conversation_evidence_memory');
+    expect(execution.resultSummary['conversation_memory_used'], isTrue);
+    expect(execution.resultSummary['new_search_performed'], isFalse);
+  });
+
   group('AgentOpportunityResult', () {
     test(
       'identifies unverified Web discovery leads and preserves attribution',

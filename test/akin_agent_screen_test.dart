@@ -10,6 +10,7 @@ class _FakeAgentService extends AgentService {
 
   int sentCount = 0;
   Object? sendError;
+  AgentTurnResponse? sendResponse;
   List<AgentConversationSummary> savedConversations = [];
   final Map<String, AgentConversationDetail> savedDetails = {};
 
@@ -29,6 +30,7 @@ class _FakeAgentService extends AgentService {
   }) async {
     sentCount++;
     if (sendError != null) throw sendError!;
+    if (sendResponse != null) return sendResponse!;
     return AgentTurnResponse(
       conversationId: 'conversation-test',
       userMessage: message,
@@ -148,6 +150,57 @@ void main() {
       );
     },
   );
+
+  testWidgets('Akin labels answers reused from conversation evidence', (
+    tester,
+  ) async {
+    _setDesktopViewport(tester);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final service = _FakeAgentService()
+      ..sendResponse = const AgentTurnResponse(
+        conversationId: 'conversation-test',
+        userMessage: 'Et le logement ?',
+        assistantMessage: 'La page indiquait une aide au logement.',
+        animationState: 'speaking',
+        execution: AgentExecution(
+          id: 'memory-run',
+          status: 'completed',
+          intent: 'REFERENCE_PRIOR_OFFICIAL_EVIDENCE',
+          planningMode: 'conversation_evidence_memory',
+          steps: [],
+          toolsUsed: ['conversation.official_page_evidence'],
+          resultCount: 0,
+        ),
+        results: [],
+        resultSummary: {
+          'conversation_memory_used': true,
+          'new_search_performed': false,
+        },
+      );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AkinAgentScreen(previewMode: true, agentService: service),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await tester.enterText(find.byType(TextField), 'Et le logement ?');
+    await tester.tap(find.byTooltip('Envoyer'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+
+    expect(
+      find.text('Mémoire de la conversation · sans nouvelle recherche'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('La page indiquait une aide au logement.'),
+      findsOneWidget,
+    );
+  });
 
   testWidgets('Akin restores a response already saved by the backend', (
     tester,

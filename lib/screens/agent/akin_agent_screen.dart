@@ -1136,6 +1136,8 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
     final officialEvidence =
         message.response?.execution.officialPageEvidence ??
         const <Map<String, dynamic>>[];
+    final usedConversationMemory =
+        message.response?.resultSummary['conversation_memory_used'] == true;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1177,6 +1179,39 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
                   ],
                 ),
               ),
+              if (usedConversationMemory)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFF5E9),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: const Color(0xFFEBD2B7)),
+                    ),
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.history_rounded,
+                            size: 12,
+                            color: Color(0xFF9A6847),
+                          ),
+                          SizedBox(width: 5),
+                          Text(
+                            'Mémoire de la conversation · sans nouvelle recherche',
+                            style: TextStyle(
+                              color: Color(0xFF8A5D40),
+                              fontSize: 9,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
               Text(
                 message.content,
                 style: const TextStyle(
