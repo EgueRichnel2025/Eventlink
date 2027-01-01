@@ -214,10 +214,11 @@ def project_official_page_evidence_for_history(
 
 
 __all__ = [
+    "build_official_evidence_change_history",
     "build_official_evidence_follow_up",
     "collect_official_evidence_from_history",
-    "project_official_page_evidence_for_history",
     "official_page_urls_match",
+    "project_official_page_evidence_for_history",
 ]
 
 
@@ -226,6 +227,11 @@ _FOLLOW_UP_CUES = re.compile(
 )
 _NEW_SEARCH_CUES = re.compile(
     r"\b(?:trouve|chercher|cherche|recherche|liste|autres|nouvelle|nouveau|similaires|opportunites|annonces)\b"
+)
+_CHANGE_HISTORY_CUES = re.compile(
+    r"\b(?:historique|evolution|evolue|changement|changements|change|modifie|modification|"
+    r"depuis le dernier controle|entre les controles|entre les verifications|"
+    r"qu'est ce qui a change|qu'est-ce qui a change|compare les versions)\b"
 )
 _FIELD_LABELS = {
     "opportunity.organizer": "Organisme",
@@ -379,6 +385,137 @@ def collect_official_evidence_from_history(
             if len(collected) >= limit:
                 return collected
     return collected
+
+
+def build_official_evidence_change_history(
+    message: str, executions: object
+) -> dict[str, object] | None:
+    """Describe differences between saved checks of the same official HTTPS page."""
+    normalized = _normalised_text(message)
+    if not _CHANGE_HISTORY_CUES.search(normalized) or _NEW_SEARCH_CUES.search(
+        normalized
+    ):
+        return None
+
+    records = collect_official_evidence_from_history(executions, limit=30)
+    grouped: dict[
+        tuple[str, tuple[str, str, int | None, str, str]], list[dict[str, object]]
+    ] = {}
+    for record in records:
+        page_key = _page_identity(record.get("page_url"))
+        provider_id = record.get("provider_source_id")
+        if page_key is None or not isinstance(provider_id, str):
+            continue
+        grouped.setdefault((provider_id, page_key), []).append(record)
+
+    comparisons: list[tuple[dict[str, object], dict[str, object], list[str]]] = []
+    for snapshots in grouped.values():
+        if len(snapshots) < 2:
+            continue
+        ordered = sorted(
+            snapshots,
+            key=lambda item: datetime.fromisoformat(str(item["fetched_at"])).astimezone(
+                UTC
+            ),
+        )
+        previous, latest = ordered[-2], ordered[-1]
+
+        def indexed(snapshot: dict[str, object]) -> dict[str, tuple[str, str]]:
+            values: dict[str, tuple[str, str]] = {}
+            for fact in snapshot.get("facts", []):
+                if isinstance(fact, dict) and isinstance(fact.get("field_path"), str):
+                    values[fact["field_path"]] = (
+                        "EXPLICIT",
+                        str(fact.get("value", "")),
+                    )
+            for field in snapshot.get("field_statuses", []):
+                if isinstance(field, dict) and isinstance(field.get("field_path"), str):
+                    values.setdefault(
+                        field["field_path"], (str(field.get("status", "")), "")
+                    )
+            return values
+
+        old_values, new_values = indexed(previous), indexed(latest)
+        changes: list[str] = []
+        for field_path in sorted(set(old_values) | set(new_values)):
+            old, new = old_values.get(field_path), new_values.get(field_path)
+            label = _FIELD_LABELS.get(field_path, field_path)
+            if old is None and new is not None:
+                changes.append(
+                    f"- {label} : observation disponible au dernier contrôle ({new[0].lower()})."
+                )
+            elif new is None and old is not None:
+                changes.append(
+                    f"- {label} : champ non retrouvé dans le dernier instantané ; cela ne prouve pas sa suppression sur la page."
+                )
+            elif old is not None and new is not None and old != new:
+                if old[0] == "EXPLICIT" and new[0] == "MISSING":
+                    changes.append(
+                        f"- {label} : valeur précédemment observée « {old[1]} » ; champ non retrouvé dans le dernier instantané, sans preuve de suppression sur la page."
+                    )
+                elif old[0] == new[0] == "EXPLICIT":
+                    changes.append(
+                        f"- {label} : valeur observée précédemment « {old[1]} » ; dernière valeur observée « {new[1]} »."
+                    )
+                else:
+                    changes.append(
+                        f"- {label} : statut observé passé de {old[0]} à {new[0]}."
+                    )
+        if changes:
+            comparisons.append((previous, latest, changes))
+
+    if not comparisons:
+        return None
+
+    lines = [
+        "Historique des contrôles officiels conservés dans cette conversation.",
+        "Cette comparaison porte sur deux instantanés de la même page et du même fournisseur. Elle ne relit pas la page en direct : une différence entre instantanés décrit les observations conservées, pas nécessairement une modification certaine du site.",
+    ]
+    for index, (previous, latest, changes) in enumerate(comparisons, start=1):
+        previous_date = (
+            datetime.fromisoformat(str(previous["fetched_at"])).date().isoformat()
+        )
+        latest_date = (
+            datetime.fromisoformat(str(latest["fetched_at"])).date().isoformat()
+        )
+        lines.extend(
+            [
+                f"\nPage {index} : {latest['page_url']}",
+                f"Contrôle précédent : {previous_date}.",
+                f"Dernier contrôle : {latest_date}.",
+                *changes,
+            ]
+        )
+    now = datetime.now(UTC).isoformat()
+    return {
+        "id": str(uuid4()),
+        "status": "completed",
+        "intent": "REVIEW_OFFICIAL_EVIDENCE_HISTORY",
+        "planning_mode": "conversation_official_evidence_change_history",
+        "planner_prompt_version": "akin-official-evidence-change-history-v1",
+        "started_at": now,
+        "completed_at": now,
+        "steps": [
+            {
+                "id": "conversation_official_evidence_change_history",
+                "title": "Comparer les contrôles officiels conservés",
+                "detail": f"{len(comparisons)} page(s) disposent d'au moins deux instantanés comparables.",
+                "tool": "conversation.official_page_evidence_history",
+                "status": "completed",
+                "evidence_count": sum(len(item[2]) for item in comparisons),
+            }
+        ],
+        "tools_used": ["conversation.official_page_evidence_history"],
+        "result_count": 0,
+        "assistant_message": "\n".join(lines),
+        "results": [],
+        "result_summary": {
+            "conversation_memory_used": True,
+            "official_evidence_pages_compared": len(comparisons),
+            "new_search_performed": False,
+        },
+        "animation_state": "speaking",
+    }
 
 
 def build_official_evidence_follow_up(
