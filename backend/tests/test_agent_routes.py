@@ -312,3 +312,86 @@ def test_agent_persists_only_governed_official_facts_from_transient_web_leads(
     assert "STORAGE_DENIED_TRANSIENT_TITLE_MUST_NOT_BE_STORED" not in stored_text
     assert "OTHER_SOURCE_PRIVATE_CONTEXT_MUST_NOT_BE_STORED" not in stored_text
     assert "Raw reason must not be stored" not in stored_text
+
+
+def test_agent_answers_official_evidence_follow_up_without_running_search(
+    monkeypatch,
+) -> None:
+    mongo = AsyncMongoMockClient()
+    db = mongo["eventlink_agent_evidence_memory_route_test"]
+    execution = _execution()
+    execution["results"] = [
+        {
+            "source_item_id": "web-search:source-1:tavily-search-v1:memory",
+            "title": "TRANSIENT_TITLE_MUST_NOT_ENTER_MEMORY_REPLY",
+            "publication_url": "https://search.example.test/redirect",
+            "official_page_inspection_status": "INSPECTED",
+            "official_page_storage_allowed": True,
+            "official_page_reporting_allowed": True,
+            "official_page_provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+            "official_page_url": "https://provider.example.test/program",
+            "official_page_fetched_at": "2027-01-01T08:05:00Z",
+            "official_page_field_statuses": [
+                {
+                    "field_path": "funding.description",
+                    "status": "EXPLICIT",
+                    "evidence_status": "CONFIRMED",
+                }
+            ],
+            "official_page_facts": [
+                {
+                    "field_path": "funding.description",
+                    "status": "EXPLICIT",
+                    "value": "USD 5,000 / month; accommodation support stated",
+                    "source_url": "https://provider.example.test/program",
+                    "observed_at": "2027-01-01T08:05:00Z",
+                    "locator": "Official funding section",
+                    "evidence_status": "CONFIRMED",
+                }
+            ],
+        }
+    ]
+    calls = 0
+
+    async def fake_execute(_message: str) -> dict:
+        nonlocal calls
+        calls += 1
+        return execution
+
+    monkeypatch.setattr(agent_routes, "execute_instruction", fake_execute)
+
+    with TestClient(_app(user_id="user-a", db=db)) as client:
+        first = client.post("/agent/messages", json={"message": "Trouve une bourse"})
+        assert first.status_code == 200
+        conversation_id = first.json()["conversation_id"]
+
+        async def unexpected_search(_message: str) -> dict:
+            raise AssertionError(
+                "Akin should answer from saved evidence without searching"
+            )
+
+        monkeypatch.setattr(agent_routes, "execute_instruction", unexpected_search)
+        follow_up = client.post(
+            "/agent/messages",
+            json={
+                "conversation_id": conversation_id,
+                "message": "Et pour l'hébergement ?",
+            },
+        )
+        assert follow_up.status_code == 200
+        body = follow_up.json()
+        assert body["execution"]["intent"] == "REFERENCE_PRIOR_OFFICIAL_EVIDENCE"
+        assert body["result_summary"]["new_search_performed"] is False
+        assert "accommodation support stated" in body["assistant_message"]
+        assert (
+            "TRANSIENT_TITLE_MUST_NOT_ENTER_MEMORY_REPLY"
+            not in body["assistant_message"]
+        )
+
+        history = client.get(f"/agent/conversations/{conversation_id}")
+        assert history.status_code == 200
+        executions = history.json()["executions"]
+        assert len(executions) == 2
+        assert executions[1]["intent"] == "REFERENCE_PRIOR_OFFICIAL_EVIDENCE"
+
+    assert calls == 1
