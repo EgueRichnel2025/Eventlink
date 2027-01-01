@@ -453,3 +453,30 @@ faux, aucune requête d'inspection n'est exécutée et les pistes restent
 la tâche `official_page.inspect` est ajoutée au plan puis exécutée sur les
 candidats Web retenus. Ces tests utilisent un client HTTP sans réseau et des
 services simulés ; ils ne dépendent d'aucun fournisseur ni jeton de production.
+
+### Conservation des preuves officielles dans l'historique Akin
+
+Les résultats provenant de la recherche Web restent transitoires : leur titre,
+leur URL de découverte, leur extrait et leurs signaux de classement ne sont pas
+copiés dans l'historique durable. Une exception étroite permet désormais de
+conserver un instantané autonome des seuls faits extraits d'une page officielle,
+à condition que l'inspection ait abouti et que le contrat amont confirme à la
+fois `storage_allowed=true` (permission `STORE_CONTENT`) et
+`reporting_allowed=true` (permission `REDISTRIBUTE_CONTENT`). Une page consultée
+sans autorisation de redistribution, ou sans autorisation de conservation, ne
+produit aucun instantané stocké.
+
+L'instantané conserve uniquement l'identifiant de la source officielle, l'URL
+et la date de consultation, les statuts de champs autorisés sans leurs raisons
+textuelles, et les faits structurés attribués à la même page avec leur date,
+localisateur et état de preuve. Les descriptions brutes, extraits, titres Web,
+conflits comprenant les valeurs d'autres sources et métadonnées de classement
+sont exclus. Le nombre de pages conservées est limité au plafond d'inspection
+Akin (trois par exécution) et les URL identiques sont dédupliquées.
+
+Au rechargement d'une conversation, Flutter décode `official_page_evidence`
+comme une section distincte des résultats d'opportunités. Akin restitue les
+faits avec leur attribution et distingue les éléments confirmés,
+contradictoires, périmés, absents ou non exploitables. Cela préserve la mémoire
+des preuves officielles sans transformer une piste Web temporaire en fiche
+catalogue persistante.
