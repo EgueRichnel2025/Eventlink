@@ -52,6 +52,23 @@ l'environnement du processus) :
   `OPPORTUNITY_WATCH_MONITOR_ENABLED` restent désactivés jusqu'à la validation
   de l'API Agent, de l'allowlist et de la base réellement ciblée.
 
+### Vérification ponctuelle d'un tunnel Cloudflare gratuit
+
+Un Quick Tunnel `cloudflared tunnel --url http://127.0.0.1:<port>` permet de
+valider temporairement l'accessibilité HTTPS depuis l'extérieur, sans domaine ni
+ressource Cloudflare précréée. Son URL est aléatoire et change à chaque lancement.
+Cloudflare ne garantit pas sa disponibilité : il est réservé aux essais, pas à
+une intégration de production.
+
+Avant tout essai, démarrer une instance de l'image Agent qui contient les routes
+attendues, écouter uniquement sur `127.0.0.1`, puis vérifier depuis l'URL HTTPS
+que `/health/ready` répond `200` et que les routes catalogue/inspection répondent
+`401` sans jeton. Ne jamais désactiver l'authentification pour faire passer le
+test. Arrêter ensuite `cloudflared` et supprimer le conteneur d'essai.
+
+Un Quick Tunnel ne doit pas être enregistré dans Render comme URL de production :
+il disparaît à l'arrêt du processus et n'offre aucune garantie d'uptime.
+
 **Limite actuelle :** ce worker local peut joindre l'Agent local, mais l'API
 EventLink hébergée sur Render ne peut pas joindre `127.0.0.1` sur le PC. Le
 parcours complet de création/validation d'un suivi depuis l'application publiée
