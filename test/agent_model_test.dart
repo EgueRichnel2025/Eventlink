@@ -491,6 +491,31 @@ void main() {
             'steps': [],
             'tools_used': ['opportunity_catalog.list'],
             'result_count': 1,
+            'official_page_evidence': [
+              {
+                'provider_source_id': '01a2b801-67ad-7476-8a49-deb5da6da4ac',
+                'page_url': 'https://provider.example.test/fellowship',
+                'fetched_at': '2027-01-01T08:05:00Z',
+                'field_statuses': [
+                  {
+                    'field_path': 'funding.description',
+                    'status': 'EXPLICIT',
+                    'evidence_status': 'CONFIRMED',
+                  },
+                ],
+                'facts': [
+                  {
+                    'field_path': 'funding.description',
+                    'status': 'EXPLICIT',
+                    'value': 'USD 5,000 / month; stipend support stated',
+                    'source_url': 'https://provider.example.test/fellowship',
+                    'observed_at': '2027-01-01T08:05:00Z',
+                    'locator': 'body_text',
+                    'evidence_status': 'CONFIRMED',
+                  },
+                ],
+              },
+            ],
             'results': [
               {
                 'title': 'Bourse de recherche internationale',
@@ -516,6 +541,15 @@ void main() {
       expect(
         detail.latestResults.single.title,
         'Bourse de recherche internationale',
+      );
+      expect(detail.executions.single.officialPageEvidence, hasLength(1));
+      expect(
+        detail
+            .executions
+            .single
+            .officialPageEvidence
+            .single['facts'][0]['value'],
+        'USD 5,000 / month; stipend support stated',
       );
       expect(detail.id, '0123456789abcdef01234567');
     });
