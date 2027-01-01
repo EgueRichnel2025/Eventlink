@@ -349,3 +349,13 @@ def test_international_follow_up_includes_source_geography():
 
     assert response is not None
     assert "Worldwide; remote participation" in response["assistant_message"]
+
+
+def test_benefit_projection_does_not_turn_negated_source_text_into_a_benefit():
+    response = build_catalog_opportunity_follow_up(
+        "Et le logement ?",
+        _history(_result(funding_benefits=["No accommodation support is provided"])),
+    )
+
+    assert response is not None
+    assert "Aucun avantage relatif au logement" in response["assistant_message"]

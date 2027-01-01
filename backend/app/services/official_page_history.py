@@ -386,6 +386,7 @@ def build_official_evidence_follow_up(
     lines = [
         "J’ai retrouvé les preuves officielles conservées dans cette conversation. Elles décrivent la page au moment du contrôle et ne garantissent pas que l’information soit toujours à jour."
     ]
+    topic_answered = False
     for index, record in enumerate(records, start=1):
         fetched = datetime.fromisoformat(str(record["fetched_at"]))
         age_days = (datetime.now(UTC) - fetched.astimezone(UTC)).days
@@ -411,6 +412,7 @@ def build_official_evidence_follow_up(
         else:
             selected = facts[:6]
         if selected:
+            topic_answered = True
             for fact in selected[:6]:
                 note = (
                     " (information signalée comme ancienne)"
@@ -431,14 +433,18 @@ def build_official_evidence_follow_up(
                 s["field_path"] in relevant_paths and s["status"] == "CONFLICTING"
                 for s in statuses
             )
-            detail = (
-                "la page contrôlée ne précisait pas cet élément"
-                if missing
-                else "les informations relevées étaient contradictoires"
-                if conflicting
-                else "je n’ai pas de preuve conservée permettant de le confirmer"
-            )
-            lines.append(f"- {topic.capitalize()} : {detail}.")
+            if missing or conflicting:
+                topic_answered = True
+                detail = (
+                    "la page contrôlée ne précisait pas cet élément"
+                    if missing
+                    else "les informations relevées étaient contradictoires"
+                )
+                lines.append(f"- {topic.capitalize()} : {detail}.")
+            else:
+                lines.append(
+                    f"- Aucune observation officielle conservée ne répond à « {topic} » pour cette page."
+                )
         else:
             lines.append(
                 "- Aucun fait explicite n’a été conservé pour les champs contrôlés."
@@ -446,6 +452,8 @@ def build_official_evidence_follow_up(
                 else ""
             )
         lines.append(f"Source officielle : {record['page_url']}")
+    if topic is not None and not topic_answered:
+        return None
     now = datetime.now(UTC).isoformat()
     return {
         "id": str(uuid4()),

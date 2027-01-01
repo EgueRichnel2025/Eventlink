@@ -82,15 +82,45 @@ _LIST_FIELDS = {
     "applicant_types": 10,
     "course_languages": 8,
 }
-_BENEFIT_TERMS = {
-    "Tuition support": ("tuition", "school fee", "frais de scolarite"),
-    "Accommodation": ("accommodation", "housing", "hebergement", "logement"),
-    "Travel support": ("travel", "flight", "transport", "voyage", "deplacement"),
-    "Insurance": ("insurance", "assurance"),
-    "Stipend": ("stipend", "allowance", "bourse mensuelle", "allocation"),
-    "Meals": ("meal", "food", "repas", "restauration"),
-    "Research costs": ("research cost", "research expenses", "frais de recherche"),
-    "Relocation": ("relocation", "installation"),
+_BENEFIT_ALIASES = {
+    "Tuition support": (
+        "tuition",
+        "tuition support",
+        "school fee",
+        "frais de scolarite",
+    ),
+    "Accommodation": (
+        "accommodation",
+        "accommodation support",
+        "housing",
+        "housing support",
+        "hebergement",
+        "logement",
+    ),
+    "Travel support": (
+        "travel",
+        "travel support",
+        "flight",
+        "transport",
+        "voyage",
+        "deplacement",
+    ),
+    "Insurance": ("insurance", "insurance support", "assurance"),
+    "Stipend": (
+        "stipend",
+        "stipend support",
+        "allowance",
+        "bourse mensuelle",
+        "allocation",
+    ),
+    "Meals": ("meal", "meals", "food", "repas", "restauration"),
+    "Research costs": (
+        "research cost",
+        "research costs",
+        "research expenses",
+        "frais de recherche",
+    ),
+    "Relocation": ("relocation", "relocation support", "installation"),
 }
 _BENEFIT_DISPLAY_LABELS = {
     "Tuition support": "Frais de scolarité",
@@ -247,8 +277,8 @@ def project_catalog_opportunity_for_history(
             if text is None:
                 continue
             normalized = _normalise(text)
-            for label, terms in _BENEFIT_TERMS.items():
-                if any(term in normalized for term in terms) and label not in benefits:
+            for label, aliases in _BENEFIT_ALIASES.items():
+                if normalized in aliases and label not in benefits:
                     benefits.append(label)
         if benefits:
             snapshot["funding_benefits"] = benefits[:10]

@@ -174,3 +174,21 @@ def test_malformed_stored_field_paths_are_discarded_safely():
         collect_official_evidence_from_history([{"official_page_evidence": [snapshot]}])
         == []
     )
+
+
+def test_official_memory_yields_to_catalogue_when_topic_has_no_official_observation():
+    snapshot = _snapshot(
+        facts=[],
+        field_statuses=[
+            {
+                "field_path": "application.deadline",
+                "status": "MISSING",
+                "evidence_status": "MISSING",
+            }
+        ],
+    )
+    response = build_official_evidence_follow_up(
+        "Et pour le logement ?", [{"official_page_evidence": [snapshot]}]
+    )
+
+    assert response is None
