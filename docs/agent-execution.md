@@ -407,3 +407,12 @@ par le contrat sont conservés. Une phrase, même courte, qui aurait été renvo
 par erreur dans ce champ est écartée ; le statut de preuve devient alors
 `UNVERIFIED` si aucune autre valeur exploitable n'est présente. Cette vérification
 locale protège l'historique et l'interface contre une régression du service amont.
+
+### Présentation des mentions non vérifiées dans la fiche Akin
+
+La fiche distingue maintenant un champ `MISSING` (aucune information explicite
+n'a été trouvée) d'un champ `UNVERIFIED` (une mention a été relevée, mais elle
+n'a pas produit de fait compact et publiable). Lorsqu'une page officielle a été
+consultée sans fait exploitable, Akin n'affirme plus qu'aucun champ n'était
+indiqué si des mentions non vérifiées existent. Les champs véritablement absents
+restent affichés séparément dans la section des informations non précisées.
