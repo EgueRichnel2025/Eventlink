@@ -557,3 +557,36 @@ sur toute mémoire et déclenche le parcours normal. Les réponses de mémoire p
 l'intention `REFERENCE_PRIOR_CATALOG_OPPORTUNITY`, le mode
 `conversation_catalog_memory`, `conversation_memory_used=true`,
 `catalog_opportunities_reused` et `new_search_performed=false`.
+
+### Comparaison de plusieurs fiches mémorisées
+
+Akin peut répondre aux demandes explicites de comparaison des fiches catalogue
+déjà conservées dans le fil, par exemple « Compare ces deux opportunités » ou
+« Fais une comparaison des opportunités que tu m'as trouvées ». La comparaison
+utilise au plus cinq identifiants catalogue uniques, en retenant les instantanés
+les plus récents. Une seule fiche ne suffit pas : Akin indique qu'une deuxième
+fiche est nécessaire au lieu de produire une comparaison artificielle.
+
+La restitution compare séparément les échéances et le statut observé, l'admissibilité
+au Bénin, l'éligibilité internationale, la classification du financement et son
+niveau de preuve, les montants publiés, les avantages normalisés, le public
+étudiant, le lieu et la zone géographique, les domaines, les niveaux d'études et
+les liens de candidature. Chaque ligne cite le titre concerné ; chaque fiche
+présente sa date d'examen et son URL source. Les observations anciennes et les
+publications déjà signalées comme anciennes sont marquées.
+
+Les champs absents sont explicitement marqués comme non enregistrés. L'absence
+d'un avantage ne devient pas une preuve que l'organisateur ne le fournit pas ;
+une admissibilité non précisée ne devient pas une exclusion. Les contradictions
+et les états de preuve restent distincts. Les montants d'aide ne sont pas
+assimilés à un financement intégral. La comparaison ne calcule pas de score
+composite et ne désigne pas de gagnant automatique : elle expose les différences
+sans inventer de pondération des critères ni supposer les priorités du candidat.
+
+Cette réponse porte l'intention `COMPARE_PRIOR_CATALOG_OPPORTUNITIES`, le mode
+`conversation_catalog_comparison`, le nombre de fiches comparées, le nombre de
+critères et `new_search_performed=false`. La demande est résolue uniquement à
+partir de la mémoire de la conversation autorisée à l'utilisateur authentifié.
+Une instruction explicite de rechercher de nouvelles opportunités conserve la
+priorité sur la comparaison mémorisée. L'interface affiche un badge distinct
+« Comparaison depuis la mémoire · sans nouvelle recherche ».
