@@ -1947,6 +1947,11 @@ def _result_item(
     if is_web_search_lead and not official_page_inspected:
         inspection_status = metadata.get("official_page_inspection_status")
         inspection_notices = {
+            "PAGE_REDIRECTED": (
+                "La page officielle a répondu par une redirection. Akin ne suit pas "
+                "automatiquement ce changement d'adresse ; consulte le lien et vérifie "
+                "la destination auprès de l'organisateur."
+            ),
             "REPORTING_NOT_APPROVED": (
                 "La page officielle a été consultée, mais l'organisateur n'a pas autorisé "
                 "le partage des faits extraits dans la réponse Akin. Consulte la page "
@@ -5097,6 +5102,8 @@ def _is_aware_iso_timestamp(value: Any) -> bool:
 
 def _official_page_http_failure_status(status_code: int) -> str:
     """Map upstream HTTP failures to stable, non-sensitive Akin states."""
+    if 300 <= status_code < 400:
+        return "PAGE_REDIRECTED"
     if status_code == 401:
         return "SERVICE_AUTHENTICATION_FAILED"
     if status_code == 403:
@@ -5167,7 +5174,7 @@ async def _inspect_official_page_leads(
                 json={"page_url": url},
                 headers=opportunity_agent_headers(),
             )
-            if response.status_code >= 400:
+            if response.status_code >= 300:
                 metadata["official_page_inspection_status"] = (
                     _official_page_http_failure_status(response.status_code)
                 )
