@@ -1119,6 +1119,163 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
     );
   }
 
+  Widget _buildOfficialEvidenceHistoryTimeline(Map<String, dynamic> entry) {
+    final rawChanges = entry['changes'];
+    final changes = rawChanges is List
+        ? rawChanges
+              .whereType<Map>()
+              .map((item) => Map<String, dynamic>.from(item))
+              .toList()
+        : <Map<String, dynamic>>[];
+    String dateLabel(dynamic raw) {
+      final parsed = DateTime.tryParse(raw?.toString() ?? '')?.toLocal();
+      if (parsed == null) return 'Date inconnue';
+      return '${parsed.day.toString().padLeft(2, '0')}/${parsed.month.toString().padLeft(2, '0')}/${parsed.year}';
+    }
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFFAF5),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFEBD8C8)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.timeline_rounded,
+                size: 17,
+                color: Color(0xFFB7653B),
+              ),
+              const SizedBox(width: 7),
+              const Expanded(
+                child: Text(
+                  'Évolution des observations',
+                  style: TextStyle(
+                    color: Color(0xFF624A3C),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              Text(
+                '${changes.length} changement(s)',
+                style: const TextStyle(
+                  color: Color(0xFF9A887D),
+                  fontSize: 9,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          Text(
+            entry['page_url']?.toString() ?? 'Page officielle',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Color(0xFF9A6847), fontSize: 9),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              const Icon(
+                Icons.history_rounded,
+                size: 12,
+                color: Color(0xFF9A887D),
+              ),
+              const SizedBox(width: 5),
+              Expanded(
+                child: Text(
+                  'Avant · ${dateLabel(entry['previous_at'])}',
+                  style: const TextStyle(color: Color(0xFF806F64), fontSize: 9),
+                ),
+              ),
+              const Icon(
+                Icons.arrow_forward_rounded,
+                size: 13,
+                color: Color(0xFFB7653B),
+              ),
+              const SizedBox(width: 5),
+              Expanded(
+                child: Text(
+                  'Après · ${dateLabel(entry['latest_at'])}',
+                  textAlign: TextAlign.end,
+                  style: const TextStyle(color: Color(0xFF806F64), fontSize: 9),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 9),
+          ...changes.map((change) {
+            final kind = change['kind']?.toString();
+            final color = kind == 'changed'
+                ? const Color(0xFFB7653B)
+                : kind == 'not_observed'
+                ? const Color(0xFF9A887D)
+                : const Color(0xFF56866A);
+            final label = change['field']?.toString() ?? 'Information';
+            final previous = change['previous']?.toString() ?? '';
+            final latest = change['latest']?.toString() ?? '';
+            return Padding(
+              padding: const EdgeInsets.only(top: 7),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 6,
+                    height: 6,
+                    margin: const EdgeInsets.only(top: 4),
+                    decoration: BoxDecoration(
+                      color: color,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          label,
+                          style: const TextStyle(
+                            color: Color(0xFF594A41),
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Text(
+                          '$previous  →  $latest',
+                          style: const TextStyle(
+                            color: Color(0xFF806F64),
+                            fontSize: 9,
+                            height: 1.5,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+          const SizedBox(height: 7),
+          const Text(
+            'Comparaison des instantanés conservés, pas une vérification en direct.',
+            style: TextStyle(
+              color: Color(0xFF9A887D),
+              fontSize: 8,
+              height: 1.4,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _copyAssistantMessage(_AkinMessage message) async {
     await Clipboard.setData(ClipboardData(text: message.content));
     if (!mounted) return;
@@ -1230,6 +1387,17 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
                   height: 1.7,
                 ),
               ),
+              if (message
+                      .response
+                      ?.resultSummary['official_evidence_history_timeline']
+                  case final List timeline when timeline.isNotEmpty) ...[
+                const SizedBox(height: AppSpacing.md),
+                ...timeline.whereType<Map>().map(
+                  (entry) => _buildOfficialEvidenceHistoryTimeline(
+                    Map<String, dynamic>.from(entry),
+                  ),
+                ),
+              ],
               if (officialEvidence.isNotEmpty) ...[
                 const SizedBox(height: AppSpacing.md),
                 ...officialEvidence.map(_buildOfficialPageEvidencePreview),
