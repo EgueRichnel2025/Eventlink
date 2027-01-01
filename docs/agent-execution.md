@@ -225,3 +225,26 @@ reste le repli. Les tâches analytiques sont pour l'instant des étapes de plani
 et de synthèse dans le graphe ; elles ne prétendent pas constituer des outils
 indépendants ni effectuer des vérifications supplémentaires au-delà des preuves
 réellement présentes dans les résultats.
+
+## Évaluation et replanification fondées sur l'exécution — v1
+
+Le module `app/services/adaptive_replanning.py` transforme les statuts réellement
+renvoyés par l'orchestrateur en observations structurées : succès, résultat partiel,
+échec, tâche ignorée ou preuves insuffisantes. Chaque observation conserve
+l'identifiant de tâche et le détail issu de la trace. Les tâches analytiques qui
+n'ont pas encore de routine d'exécution indépendante sont explicitement marquées
+comme ignorées, et non comme réussies.
+
+`execution_evaluation` est ajouté à la réponse d'exécution. Il expose les observations,
+les décisions proposées et un résumé. Une tâche partielle ou insuffisamment étayée
+requiert une revue ; un échec peut devenir un candidat de reprise seulement si la
+politique l'autorise et si le budget (au maximum une reprise) n'est pas épuisé.
+Cette décision reste consultative : aucune reprise n'est lancée automatiquement,
+aucun outil supplémentaire n'est invoqué et aucune action externe n'est autorisée.
+Les tâches ignorées ne sont jamais assimilées à des échecs ou à des résultats négatifs.
+
+Cette livraison ajoute donc une boucle d'évaluation explicite, mais pas encore une
+reprise dynamique effective du parcours réseau. L'orchestrateur devra, dans une
+étape ultérieure, consommer les décisions candidates en appliquant à nouveau les
+capacités activées, les dépendances, le budget, la provenance et les limites de
+sécurité avant toute nouvelle exécution.
