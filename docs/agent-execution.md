@@ -621,3 +621,27 @@ Cette réponse utilise l'intention `COMPARE_CATALOG_AND_OFFICIAL_EVIDENCE`, le m
 `official_evidence_catalogue_links`, `independent_official_evidence_sources` et
 `new_search_performed=false`. Elle reste soumise à l'isolation de l'historique par
 `user_id` et l'interface affiche le badge de comparaison depuis la mémoire.
+
+### Historique des contrôles de pages officielles
+
+Akin peut restituer les différences entre plusieurs contrôles officiels déjà
+conservés dans la même conversation, à la demande de l'utilisateur (par exemple
+« Qu'est-ce qui a changé depuis le dernier contrôle ? » ou « Montre l'historique
+des changements »). La comparaison exige au moins deux instantanés du même
+fournisseur et de la même page HTTPS exacte ; les contrôles sont ordonnés par
+leur date réelle, et seuls les deux plus récents sont comparés pour chaque page.
+
+Les valeurs explicitement observées sont comparées champ par champ. Une valeur
+qui diffère est présentée avec les deux observations et leurs dates. Si un champ
+précédemment observé n'apparaît plus dans le dernier instantané, Akin précise
+qu'il n'a pas été retrouvé et que cela ne prouve pas sa suppression sur la page.
+Un statut `MISSING` ou `CONFLICTING` reste un statut d'observation, pas une
+conclusion sur une modification du site. Les pages ou fournisseurs différents
+ne sont jamais rapprochés.
+
+Cette fonctionnalité réutilise uniquement la mémoire autorisée de la conversation,
+ne déclenche aucune recherche ni inspection en direct et porte l'intention
+`REVIEW_OFFICIAL_EVIDENCE_HISTORY`, le mode
+`conversation_official_evidence_change_history` et
+`new_search_performed=false`. Une demande explicite de nouvelles opportunités
+conserve la priorité sur l'historique mémorisé.
