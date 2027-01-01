@@ -154,7 +154,8 @@ void main() {
   testWidgets('Akin labels answers reused from conversation evidence', (
     tester,
   ) async {
-    _setDesktopViewport(tester);
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
@@ -377,6 +378,84 @@ void main() {
       );
       expect(find.textContaining('Non précisé par la page'), findsOneWidget);
       expect(find.text('TRANSIENT_WEB_TITLE_MUST_NOT_BE_STORED'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'Akin restores the conversation-memory marker after reopening a thread',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const conversationId = '0123456789abcdef01234567';
+      final service = _FakeAgentService()
+        ..savedConversations = const [
+          AgentConversationSummary(
+            id: conversationId,
+            title: 'Et pour le logement ?',
+            messageCount: 2,
+          ),
+        ]
+        ..savedDetails[conversationId] = const AgentConversationDetail(
+          id: conversationId,
+          title: 'Et pour le logement ?',
+          messageCount: 2,
+          messages: [
+            AgentChatMessage(
+              id: 'user-1',
+              role: 'user',
+              content: 'Et pour le logement ?',
+            ),
+            AgentChatMessage(
+              id: 'assistant-1',
+              role: 'assistant',
+              content: 'La preuve conservée indique une aide au logement.',
+              executionId: 'memory-run',
+            ),
+          ],
+          executions: [
+            AgentExecution(
+              id: 'memory-run',
+              status: 'completed',
+              intent: 'REFERENCE_PRIOR_OFFICIAL_EVIDENCE',
+              planningMode: 'conversation_evidence_memory',
+              steps: [],
+              toolsUsed: ['conversation.official_page_evidence'],
+              resultCount: 0,
+              resultSummary: {
+                'conversation_memory_used': true,
+                'new_search_performed': false,
+              },
+            ),
+          ],
+          latestResults: [],
+        );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AkinAgentScreen(previewMode: false, agentService: service),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byTooltip('Ouvrir l’historique'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.tap(find.text('Et pour le logement ?'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(
+        find.text('Mémoire de la conversation · sans nouvelle recherche'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('La preuve conservée indique une aide au logement.'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
     },
   );
 

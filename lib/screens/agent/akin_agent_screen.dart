@@ -1190,15 +1190,15 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
                     ),
                     child: const Padding(
                       padding: EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
+                      child: Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 5,
                         children: [
                           Icon(
                             Icons.history_rounded,
                             size: 12,
                             color: Color(0xFF9A6847),
                           ),
-                          SizedBox(width: 5),
                           Text(
                             'Mémoire de la conversation · sans nouvelle recherche',
                             style: TextStyle(
