@@ -359,3 +359,28 @@ def test_benefit_projection_does_not_turn_negated_source_text_into_a_benefit():
 
     assert response is not None
     assert "Aucun avantage relatif au logement" in response["assistant_message"]
+
+
+def test_partial_award_range_formats_missing_bound_without_crashing():
+    response = build_catalog_opportunity_follow_up(
+        "Et pour le financement ?",
+        _history(_result(award_floor=2500, award_ceiling=None)),
+    )
+
+    assert response is not None
+    assert (
+        "Fourchette de montant : 2,500 – non précisé" in response["assistant_message"]
+    )
+
+
+def test_salary_decimals_are_preserved_in_follow_up():
+    response = build_catalog_opportunity_follow_up(
+        "Et pour le salaire ?",
+        _history(_result(salary_min=32000.5, salary_max=48000.75)),
+    )
+
+    assert response is not None
+    assert (
+        "Rémunération enregistrée : 32,000.5 – 48,000.75 USD / year"
+        in response["assistant_message"]
+    )

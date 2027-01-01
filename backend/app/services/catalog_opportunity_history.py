@@ -448,6 +448,13 @@ def build_catalog_opportunity_follow_up(
         if isinstance(value, str) and value in labels:
             add(lines, label, labels[value])
 
+    def format_amount(value: object) -> str:
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            return "non précisé"
+        if isinstance(value, float) and not value.is_integer():
+            return f"{value:,.2f}".rstrip("0").rstrip(".")
+        return f"{value:,.0f}"
+
     lines = [
         "J’ai retrouvé une ou plusieurs fiches du catalogue déjà examinées dans cette conversation. Les éléments ci-dessous sont un instantané à la date indiquée, pas une nouvelle vérification."
     ]
@@ -484,17 +491,7 @@ def build_catalog_opportunity_follow_up(
         elif topic == "rémunération":
             minimum = record.get("salary_min")
             maximum = record.get("salary_max")
-            low = (
-                f"{minimum:,.0f}"
-                if isinstance(minimum, (int, float))
-                else "non précisé"
-            )
-            high = (
-                f"{maximum:,.0f}"
-                if isinstance(maximum, (int, float))
-                else "non précisé"
-            )
-            amount = f"{low} – {high}"
+            amount = f"{format_amount(minimum)} – {format_amount(maximum)}"
             currency = record.get("salary_currency")
             period = record.get("salary_period")
             if currency:
@@ -551,7 +548,7 @@ def build_catalog_opportunity_follow_up(
                 add(
                     lines,
                     "Fourchette de montant",
-                    f"{record.get('award_floor', 'non précisé'):,} – {record.get('award_ceiling', 'non précisé'):,}",
+                    f"{format_amount(record.get('award_floor'))} – {format_amount(record.get('award_ceiling'))}",
                 )
             add_mapped(
                 lines,
@@ -654,27 +651,6 @@ def build_catalog_opportunity_follow_up(
             lines.append(
                 "- La durée exacte n’était pas enregistrée comme un champ distinct."
             )
-        else:
-            add(
-                lines,
-                "Organisme",
-                record.get("agency")
-                or record.get("employer")
-                or record.get("provider"),
-            )
-            add(lines, "Statut enregistré", record.get("application_status_label"))
-            add_mapped(
-                lines,
-                "Éligibilité internationale",
-                record.get("international_individual_eligibility"),
-                _ELIGIBILITY_LABELS,
-            )
-            add(
-                lines,
-                "Admissibilité au Bénin",
-                record.get("benin_specific_eligibility"),
-            )
-            add(lines, "Financement", record.get("funding_coverage"))
         if len(lines) == before:
             lines.append(
                 "- Aucun détail correspondant à cette question n’était conservé dans la fiche."
