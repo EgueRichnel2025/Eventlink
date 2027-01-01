@@ -151,11 +151,11 @@ def evaluate_observations(
             "failed_tasks": failures,
             "skipped_tasks": sum(item.status == "skipped" for item in items),
             "retry_candidates": sum(d.decision == "retry_candidate" for d in decisions),
-            "automatic_retries_executed": 0,
+            "automatic_retries_executed": sum(item.retry_count for item in items),
         },
         "constraints": {
             "advisory_only": True,
-            "automatic_retries_executed": False,
+            "automatic_retries_executed": any(item.retry_count > 0 for item in items),
             "maximum_retry_budget": max_retries,
             "unobserved_is_not_failure": True,
             "insufficient_evidence_is_not_success": True,
