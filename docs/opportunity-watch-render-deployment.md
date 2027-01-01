@@ -20,6 +20,49 @@ Constats relevés dans les environnements disponibles :
   Render.
 - Le worker EventLink est uniquement présent sur la branche de fonctionnalité.
   Le service Render existant déploie `main`.
+- Le service Render `eventlink-api` est actuellement sur le plan `free`.
+
+## Variante gratuite : exécuter le worker sur le PC
+
+Pour éviter un Background Worker payant, le processus de surveillance peut être
+lancé sur le PC de développement avec le mode ponctuel :
+
+```bash
+cd /home/richnel/Recuperation/EventLink/backend
+python -m app.workers.opportunity_watch_runner --once
+```
+
+Un cron ou un timer systemd peut lancer cette commande toutes les six heures.
+Le PC doit rester allumé et connecté au réseau pendant chaque cycle. Le mode
+`--once` ferme proprement MongoDB après un seul cycle ; le mode permanent
+existant reste disponible sans cet argument.
+
+Configuration locale requise (dans un fichier `.env` ignoré par Git ou dans
+l'environnement du processus) :
+
+- `MONGODB_URI` et `MONGODB_DB_NAME` doivent viser **la même base MongoDB que
+  l'API EventLink de production** si l'objectif est de surveiller les suivis des
+  utilisateurs de l'application publiée. Le MongoDB local par défaut ne contient
+  pas les suivis de production.
+- `OPPORTUNITY_AGENT_BASE_URL=http://127.0.0.1:8100` si l'API Agent locale tourne
+  sur ce port sur le même PC.
+- `OPPORTUNITY_AGENT_SERVICE_TOKEN` doit correspondre au secret configuré côté
+  Agent. Ne jamais afficher, envoyer dans le chat ou committer ce secret.
+- Les deux flags `OPPORTUNITY_AGENT_OFFICIAL_PAGE_INSPECTION_ENABLED` et
+  `OPPORTUNITY_WATCH_MONITOR_ENABLED` restent désactivés jusqu'à la validation
+  de l'API Agent, de l'allowlist et de la base réellement ciblée.
+
+**Limite actuelle :** ce worker local peut joindre l'Agent local, mais l'API
+EventLink hébergée sur Render ne peut pas joindre `127.0.0.1` sur le PC. Le
+parcours complet de création/validation d'un suivi depuis l'application publiée
+nécessite donc encore une URL HTTPS sécurisée vers l'Agent (par exemple un
+tunnel privé) ou un hébergement gratuit vérifié de l'API Agent. Ne jamais
+configurer `localhost` comme URL Agent dans Render. Aucun tunnel, service ou
+déploiement n'est créé par cette procédure.
+
+Cette variante évite le coût d'un worker permanent, mais dépend de la
+disponibilité du PC et ne constitue pas à elle seule une activation de la
+surveillance en production.
 
 ## Architecture cible
 

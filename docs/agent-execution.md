@@ -690,7 +690,9 @@ pas de collecte périodique : `monitoring_available` reste à `false`.
 ### Worker de surveillance des opportunités
 
 Un processus dédié peut exécuter `python -m app.workers.opportunity_watch_runner`
-à partir de `backend/`. Il doit être déployé comme worker de fond distinct de
+à partir de `backend/`. Ajouter `--once` pour exécuter un seul cycle puis
+fermer proprement le processus (cron/systemd).
+Il doit être déployé comme worker de fond distinct de
 l'API, avec une seule instance. Son activation exige explicitement
 `OPPORTUNITY_WATCH_MONITOR_ENABLED=true`,
 `OPPORTUNITY_AGENT_OFFICIAL_PAGE_INSPECTION_ENABLED=true` et le jeton
