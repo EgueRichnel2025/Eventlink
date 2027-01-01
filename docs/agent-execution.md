@@ -480,3 +480,32 @@ faits avec leur attribution et distingue les éléments confirmés,
 contradictoires, périmés, absents ou non exploitables. Cela préserve la mémoire
 des preuves officielles sans transformer une piste Web temporaire en fiche
 catalogue persistante.
+
+### Réutilisation des preuves officielles dans les questions de suivi
+
+Lorsqu'un message de suivi fait clairement référence à un élément précédent (par
+exemple « Et pour le logement ? » ou « Et la bourse ? »), l'API peut rechercher
+les instantanés `official_page_evidence` déjà conservés dans les exécutions de la
+même conversation. La lecture est effectuée uniquement après la recherche de la
+conversation avec le couple `_id` / `user_id` de l'utilisateur authentifié ; aucun
+historique d'un autre utilisateur n'est accessible à ce mécanisme.
+
+Cette mémoire ne lit jamais les titres, extraits ou pistes de recherche Web
+transitoires. Elle revalide la structure de chaque instantané, l'UUID fournisseur,
+l'URL HTTPS, l'horodatage, les champs autorisés et l'attribution de chaque fait à
+la page conservée. Trois instantanés officiels au maximum sont réutilisés. La
+réponse cite l'URL et la date du contrôle, signale les contrôles de plus de trente
+jours et ne présente pas une ancienne observation comme une information actuelle.
+Un champ marqué `MISSING` est présenté comme non précisé par la page contrôlée ;
+si aucune preuve n'a été conservée pour le sujet demandé, Akin le dit sans
+inventer de réponse.
+
+Le raccourci est volontairement limité aux formulations de suivi. Une nouvelle
+demande de recherche continue vers le moteur normal et n'est pas satisfaite avec
+la mémoire précédente. La réponse dédiée utilise l'intention
+`REFERENCE_PRIOR_OFFICIAL_EVIDENCE`, le mode
+`conversation_evidence_memory` et les indicateurs `conversation_memory_used=true`
+et `new_search_performed=false`. Flutter affiche un repère visible indiquant que
+la réponse provient de la mémoire de la conversation et qu'aucune nouvelle
+recherche n'a été lancée. Cette mémoire est un mécanisme de restitution, pas une
+validation de fraîcheur ni une autorisation de republication supplémentaire.
