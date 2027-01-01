@@ -397,3 +397,13 @@ Les tests de contrat utilisent un `httpx.AsyncClient` réel avec
 la sérialisation et le transport HTTPX. Des cas séparés couvrent les pages
 substituées, la redistribution refusée, les faits attribués à un autre hôte, les
 horodatages/localisateurs absents, les champs dupliqués et les statuts inconnus.
+
+### Seconde barrière pour les faits de financement
+
+Même après validation du contrat amont, EventLink applique une seconde allowlist
+au champ `funding.description`. Seuls les montants structurés (devise, montant,
+périodicité optionnelle) et les sept indicateurs financiers normalisés acceptés
+par le contrat sont conservés. Une phrase, même courte, qui aurait été renvoyée
+par erreur dans ce champ est écartée ; le statut de preuve devient alors
+`UNVERIFIED` si aucune autre valeur exploitable n'est présente. Cette vérification
+locale protège l'historique et l'interface contre une régression du service amont.
