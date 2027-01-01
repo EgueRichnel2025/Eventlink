@@ -432,3 +432,9 @@ L'inspection reste bornée à trois pages distinctes par exécution Akin. Les UR
 dupliquées ne consomment pas de tentative supplémentaire. Les tests HTTPX
 contrôlent les statuts `401`, `408`, `422`, `429`, `500`, `502`, `503`, `504`,
 les délais de lecture et le plafond des trois requêtes distinctes.
+
+Les réponses HTTP de redirection (`3xx`) ne sont jamais suivies par le client
+Akin. Elles donnent l'état `PAGE_REDIRECTED` : l'adresse de destination doit être
+vérifiée et enregistrée séparément avant une nouvelle inspection. Une réponse
+`200` dont le corps n'est pas un JSON valide reste `INVALID_RESPONSE` et ne peut
+pas être présentée comme une page officielle vérifiée.
