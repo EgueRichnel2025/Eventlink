@@ -1,4 +1,5 @@
 from app.services.catalog_opportunity_history import (
+    build_catalog_opportunity_comparison,
     build_catalog_opportunity_follow_up,
     collect_catalog_opportunities_from_history,
     project_catalog_opportunity_for_history,
@@ -384,3 +385,181 @@ def test_salary_decimals_are_preserved_in_follow_up():
         "Rémunération enregistrée : 32,000.5 – 48,000.75 USD / year"
         in response["assistant_message"]
     )
+
+
+def test_comparison_builds_a_structured_criterion_by_criterion_summary():
+    first = _result()
+    second = _result(
+        source_item_id="catalog:opportunity-456",
+        title="Climate Research Grant",
+        publication_url="https://funding.example.test/climate",
+        close_date="30 April 2027",
+        benin_specific_eligibility="EXPLICITLY_ALLOWED",
+        benin_eligibility_evidence_status="CONFIRMED",
+        international_individual_eligibility="CONFLICTING_SIGNALS",
+        international_eligibility_evidence_status="CONTRADICTORY",
+        funding_coverage="PARTIAL_FUNDING_EXPLICIT",
+        funding_benefits=["Tuition support"],
+        student_target_eligibility="NOT_STATED",
+        audience_segments=["RESEARCHERS"],
+        location="Dakar, Senegal",
+        professional_fields=["Climate Science"],
+        application_url=None,
+    )
+
+    response = build_catalog_opportunity_comparison(
+        "Compare ces deux opportunités", _history(first, second)
+    )
+
+    assert response is not None
+    assert response["intent"] == "COMPARE_PRIOR_CATALOG_OPPORTUNITIES"
+    assert response["planning_mode"] == "conversation_catalog_comparison"
+    assert response["result_summary"]["catalog_opportunities_compared"] == 2
+    assert response["result_summary"]["comparison_criteria_count"] >= 8
+    assert response["result_summary"]["new_search_performed"] is False
+    message = response["assistant_message"]
+    assert "AI Research Fellowship" in message
+    assert "Climate Research Grant" in message
+    assert "15 March 2027" in message
+    assert "30 April 2027" in message
+    assert "Admissibilité explicitement permise" in message
+    assert "Indices contradictoires à vérifier" in message
+    assert "Prise en charge partielle explicitement annoncée" in message
+    assert "Hébergement" in message
+    assert "Frais de scolarité" in message
+    assert "Source : https://funding.example.test/climate" in message
+    assert "ne désigne pas automatiquement une meilleure option" in message
+
+
+def test_comparison_does_not_claim_missing_values_are_negative_facts():
+    first = _result(
+        source_item_id="catalog:first",
+        title="First programme",
+        funding_benefits=[],
+        benin_specific_eligibility="NOT_STATED",
+        close_date=None,
+        application_url=None,
+    )
+    second = _result(
+        source_item_id="catalog:second",
+        title="Second programme",
+        publication_url="https://funding.example.test/second",
+        funding_benefits=["Accommodation"],
+    )
+
+    response = build_catalog_opportunity_comparison(
+        "Fais un tableau comparatif de ces fiches", _history(first, second)
+    )
+
+    assert response is not None
+    message = response["assistant_message"]
+    assert "Non précisée dans les informations examinées" in message
+    assert "Aucun avantage normalisé enregistré dans cette fiche" in message
+    assert "elles ne prouvent ni admissibilité ni inéligibilité" in message
+    assert "aucun logement fourni" not in message.lower()
+
+
+def test_comparison_marks_old_observations_and_keeps_source_dates():
+    first = project_catalog_opportunity_for_history(
+        _result(), observed_at="2026-10-01T08:00:00Z"
+    )
+    second = project_catalog_opportunity_for_history(
+        _result(
+            source_item_id="catalog:recent",
+            title="Recent programme",
+            publication_url="https://funding.example.test/recent",
+        ),
+        observed_at=OBSERVED_AT,
+    )
+    response = build_catalog_opportunity_comparison(
+        "Compare ces deux fiches", [{"catalog_opportunity_memory": [first, second]}]
+    )
+
+    assert response is not None
+    assert "observation ancienne" in response["assistant_message"]
+    assert "examinée le 2026-10-01" in response["assistant_message"]
+    assert "examinée le 2027-01-01" in response["assistant_message"]
+
+
+def test_comparison_requires_a_real_comparison_reference_and_wont_intercept_new_search():
+    history = _history(_result(), _result(source_item_id="catalog:second"))
+    assert (
+        build_catalog_opportunity_comparison("Compare Python et Java", history) is None
+    )
+    assert (
+        build_catalog_opportunity_comparison(
+            "Trouve d'autres bourses et compare-les", history
+        )
+        is None
+    )
+    assert (
+        build_catalog_opportunity_comparison("Explique-moi les critères", history)
+        is None
+    )
+
+
+def test_comparison_with_only_one_saved_record_explains_what_is_missing():
+    response = build_catalog_opportunity_comparison(
+        "Compare ces opportunités", _history(_result())
+    )
+
+    assert response is not None
+    assert response["result_summary"]["catalog_opportunities_compared"] == 0
+    assert response["result_summary"]["catalog_opportunities_available"] == 1
+    assert "au moins une deuxième fiche" in response["assistant_message"]
+    assert response["result_summary"]["new_search_performed"] is False
+
+
+def test_comparison_caps_the_number_of_saved_records_at_five():
+    records = [
+        _result(
+            source_item_id=f"catalog:{index}",
+            title=f"Programme {index}",
+            publication_url=f"https://funding.example.test/{index}",
+        )
+        for index in range(7)
+    ]
+    response = build_catalog_opportunity_comparison(
+        "Compare les bourses de cette conversation", _history(*records)
+    )
+
+    assert response is not None
+    assert response["result_summary"]["catalog_opportunities_compared"] == 5
+    assert "Programme 6" in response["assistant_message"]
+    assert "Programme 2" in response["assistant_message"]
+    assert "Programme 1" not in response["assistant_message"]
+    assert "Programme 0" not in response["assistant_message"]
+
+
+def test_comparison_exposes_financing_evidence_strength_separately():
+    response = build_catalog_opportunity_comparison(
+        "Compare ces deux bourses",
+        _history(
+            _result(),
+            _result(
+                source_item_id="catalog:uncertain",
+                title="Uncertain Award",
+                funding_evidence_status="UNVERIFIED",
+            ),
+        ),
+    )
+
+    assert response is not None
+    assert "Niveau de preuve du financement" in response["assistant_message"]
+    assert "confirmé" in response["assistant_message"]
+    assert "non vérifié" in response["assistant_message"]
+
+
+def test_comparison_recognizes_natural_table_request_for_saved_opportunities():
+    response = build_catalog_opportunity_comparison(
+        "Fais une comparaison des opportunités que tu m'as trouvées",
+        _history(
+            _result(),
+            _result(
+                source_item_id="catalog:comparison-second", title="Second fellowship"
+            ),
+        ),
+    )
+
+    assert response is not None
+    assert response["result_summary"]["catalog_opportunities_compared"] == 2
