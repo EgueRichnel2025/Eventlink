@@ -314,3 +314,16 @@ conservés dans les métadonnées internes pour audit. Cette politique ne modifi
 les règles de permission, la liste blanche des champs publiables, le traitement des
 valeurs contradictoires ni le statut non vérifié des pistes qui n'ont pas été
 inspectées avec succès.
+
+### Arbitrage des preuves officielles et du catalogue
+
+L'inspection officielle conserve séparément le statut fourni par l'inspecteur et
+un `evidence_status` normalisé : `CONFIRMED`, `MISSING`, `CONTRADICTORY`,
+`STALE` ou `UNVERIFIED`. Une valeur officielle n'écrase pas une valeur catalogue
+existante lorsqu'elles diffèrent : les deux valeurs et l'URL officielle sont
+exposées dans `official_page_source_conflicts`, et le champ reste contradictoire.
+Les dates limites officielles déjà passées sont conservées comme preuves
+`STALE`, mais ne sont pas promues en date limite active. Un champ absent reste
+`MISSING` ; il ne devient jamais une preuve négative ou positive. Les faits
+restent limités à la liste des champs autorisés et à la permission de restitution
+retournée par le service d'inspection.
