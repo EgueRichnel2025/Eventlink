@@ -387,6 +387,78 @@ void main() {
     expect(find.text('Ce que le titre annonce (à confirmer)'), findsNothing);
   });
 
+  testWidgets(
+    'Akin distinguishes unverified official mentions from missing fields',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 1200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const result = AgentOpportunityResult(
+        title: 'Bourse de recherche en intelligence artificielle',
+        sourceItemId: 'web-search:tavily:funding-unverified',
+        audienceSegments: [],
+        evidence: [],
+        applicantTypes: [],
+        publicationUrl: 'https://example.org/fellowship',
+        matchLevel: 'POTENTIAL',
+        officialPageInspectionStatus: 'INSPECTED',
+        officialPageUrl: 'https://example.org/fellowship',
+        officialPageFieldStatuses: [
+          {
+            'field_path': 'funding.description',
+            'status': 'EXPLICIT',
+            'reason': '',
+            'evidence_status': 'UNVERIFIED',
+          },
+          {
+            'field_path': 'eligibility.countries',
+            'status': 'MISSING',
+            'reason': 'No country list was found.',
+            'evidence_status': 'MISSING',
+          },
+        ],
+      );
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: OpportunityListScreen(
+            navigationArgs: OpportunityListNavigationArgs(
+              initialQuery: 'Trouve une bourse de recherche.',
+              akinResults: [result],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(result.title));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Page officielle consultée'), findsOneWidget);
+      expect(
+        find.textContaining(
+          'certaines mentions ne contiennent pas de fait structuré',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Informations non précisées par la page'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Pays ou nationalités admissibles'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining(
+          'aucun des champs recherchés n’y était explicitement indiqué',
+        ),
+        findsNothing,
+      );
+    },
+  );
+
   testWidgets('Akin displays regional source family and closed status', (
     tester,
   ) async {
