@@ -788,3 +788,152 @@ def test_official_page_memory_keeps_priority_when_it_answers_the_requested_topic
     assert "provider.example.test/program" in body["assistant_message"]
     assert "catalog.example.test/program" not in body["assistant_message"]
     assert "TRANSIENT_WEB_TITLE_MUST_NOT_BE_USED" not in body["assistant_message"]
+
+
+def test_agent_compares_saved_catalogue_opportunities_without_running_search(
+    monkeypatch,
+) -> None:
+    mongo = AsyncMongoMockClient()
+    db = mongo["eventlink_agent_catalogue_comparison_route_test"]
+    execution = _execution()
+    execution["results"] = [
+        {
+            "source_item_id": "catalog:ai-fellowship",
+            "source_verification_status": "CATALOG_SOURCE_CLASSIFICATION",
+            "title": "AI Research Fellowship",
+            "publication_url": "https://funding.example.test/ai-fellowship",
+            "application_url": "https://funding.example.test/ai-apply",
+            "close_date": "15 March 2027",
+            "application_status": "OPEN_UNTIL_DATE",
+            "funding_coverage": "AWARD_AMOUNT_PUBLISHED",
+            "funding_benefits": ["Accommodation"],
+            "benin_specific_eligibility": "NOT_STATED",
+            "benin_eligibility_evidence_status": "MISSING",
+            "student_target_eligibility": "EXPLICITLY_CONFIRMED",
+            "audience_segments": ["STUDENTS"],
+            "professional_fields": ["Artificial Intelligence"],
+        },
+        {
+            "source_item_id": "catalog:climate-grant",
+            "source_verification_status": "CATALOG_SOURCE_CLASSIFICATION",
+            "title": "Climate Research Grant",
+            "publication_url": "https://funding.example.test/climate-grant",
+            "application_url": "https://funding.example.test/climate-apply",
+            "close_date": "30 April 2027",
+            "application_status": "OPEN_UNTIL_DATE",
+            "funding_coverage": "PARTIAL_FUNDING_EXPLICIT",
+            "funding_benefits": ["Travel support"],
+            "benin_specific_eligibility": "EXPLICITLY_ALLOWED",
+            "benin_eligibility_evidence_status": "CONFIRMED",
+            "student_target_eligibility": "NOT_STATED",
+            "audience_segments": ["RESEARCHERS"],
+            "professional_fields": ["Climate Science"],
+        },
+    ]
+    execution["result_count"] = 2
+    execution["result_summary"] = {"catalog_count": 2}
+    calls = 0
+
+    async def fake_execute(_message: str) -> dict:
+        nonlocal calls
+        calls += 1
+        return execution
+
+    monkeypatch.setattr(agent_routes, "execute_instruction", fake_execute)
+
+    with TestClient(_app(user_id="user-a", db=db)) as client:
+        first = client.post(
+            "/agent/messages", json={"message": "Trouve deux opportunités"}
+        )
+        assert first.status_code == 200
+        conversation_id = first.json()["conversation_id"]
+        detail = client.get(f"/agent/conversations/{conversation_id}")
+        assert detail.status_code == 200
+        assert len(detail.json()["executions"][0]["catalog_opportunity_memory"]) == 2
+
+        async def unexpected_search(_message: str) -> dict:
+            raise AssertionError(
+                "A saved catalogue comparison must not run a new search"
+            )
+
+        monkeypatch.setattr(agent_routes, "execute_instruction", unexpected_search)
+        comparison = client.post(
+            "/agent/messages",
+            json={
+                "conversation_id": conversation_id,
+                "message": "Compare ces deux opportunités",
+            },
+        )
+        assert comparison.status_code == 200
+        body = comparison.json()
+        assert body["execution"]["intent"] == "COMPARE_PRIOR_CATALOG_OPPORTUNITIES"
+        assert body["execution"]["planning_mode"] == "conversation_catalog_comparison"
+        assert body["result_summary"]["new_search_performed"] is False
+        assert body["result_summary"]["catalog_opportunities_compared"] == 2
+        assert "AI Research Fellowship" in body["assistant_message"]
+        assert "Climate Research Grant" in body["assistant_message"]
+        assert "funding.example.test/ai-fellowship" in body["assistant_message"]
+        assert "funding.example.test/climate-grant" in body["assistant_message"]
+        assert calls == 1
+
+        monkeypatch.setattr(agent_routes, "execute_instruction", fake_execute)
+        new_discovery = client.post(
+            "/agent/messages",
+            json={
+                "conversation_id": conversation_id,
+                "message": "Trouve d'autres bourses similaires",
+            },
+        )
+        assert new_discovery.status_code == 200
+        assert new_discovery.json()["execution"]["intent"] == "BROWSE_OPPORTUNITIES"
+        assert calls == 2
+
+        restored = client.get(f"/agent/conversations/{conversation_id}")
+        assert restored.status_code == 200
+        executions = restored.json()["executions"]
+        assert len(executions) == 3
+        assert executions[1]["intent"] == "COMPARE_PRIOR_CATALOG_OPPORTUNITIES"
+        assert executions[-1]["intent"] == "BROWSE_OPPORTUNITIES"
+
+
+def test_catalogue_comparison_cannot_read_another_users_conversation(
+    monkeypatch,
+) -> None:
+    mongo = AsyncMongoMockClient()
+    db = mongo["eventlink_agent_catalogue_comparison_owner_test"]
+    execution = _execution()
+    execution["results"] = [
+        {
+            "source_item_id": f"catalog:private-{index}",
+            "source_verification_status": "CATALOG_SOURCE_CLASSIFICATION",
+            "title": f"Private opportunity {index}",
+            "publication_url": f"https://private.example.test/{index}",
+        }
+        for index in range(2)
+    ]
+    calls = 0
+
+    async def fake_execute(_message: str) -> dict:
+        nonlocal calls
+        calls += 1
+        return execution
+
+    monkeypatch.setattr(agent_routes, "execute_instruction", fake_execute)
+
+    with TestClient(_app(user_id="user-a", db=db)) as owner:
+        created = owner.post("/agent/messages", json={"message": "Trouve deux bourses"})
+        assert created.status_code == 200
+        conversation_id = created.json()["conversation_id"]
+
+    with TestClient(_app(user_id="user-b", db=db)) as other_user:
+        response = other_user.post(
+            "/agent/messages",
+            json={
+                "conversation_id": conversation_id,
+                "message": "Compare ces opportunités",
+            },
+        )
+
+    assert response.status_code == 404
+    assert "Private opportunity" not in response.text
+    assert calls == 1
