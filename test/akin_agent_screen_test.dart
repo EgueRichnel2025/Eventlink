@@ -302,6 +302,81 @@ void main() {
     },
   );
 
+  testWidgets('Akin renders an official evidence history timeline', (
+    tester,
+  ) async {
+    _setDesktopViewport(tester);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final service = _FakeAgentService()
+      ..sendResponse = const AgentTurnResponse(
+        conversationId: 'conversation-history',
+        userMessage: 'Montre les changements',
+        assistantMessage: 'Voici les différences observées.',
+        animationState: 'speaking',
+        execution: AgentExecution(
+          id: 'official-history-run',
+          status: 'completed',
+          intent: 'REVIEW_OFFICIAL_EVIDENCE_HISTORY',
+          planningMode: 'conversation_official_evidence_change_history',
+          steps: [],
+          toolsUsed: ['conversation.official_page_evidence_history'],
+          resultCount: 0,
+        ),
+        results: [],
+        resultSummary: {
+          'conversation_memory_used': true,
+          'official_evidence_pages_compared': 1,
+          'new_search_performed': false,
+          'official_evidence_history_timeline': [
+            {
+              'page_url': 'https://provider.example.test/fellowship',
+              'previous_at': '2026-12-01T08:00:00Z',
+              'latest_at': '2027-01-01T08:00:00Z',
+              'changes': [
+                {
+                  'field': 'Montant de la bourse',
+                  'kind': 'changed',
+                  'previous': 'USD 5,000',
+                  'latest': 'USD 6,000',
+                },
+                {
+                  'field': 'Hébergement',
+                  'kind': 'not_observed',
+                  'previous': 'Inclus',
+                  'latest': 'Non retrouvé',
+                },
+              ],
+            },
+          ],
+        },
+      );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AkinAgentScreen(previewMode: true, agentService: service),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.enterText(find.byType(TextField), 'Montre les changements');
+    await tester.tap(find.byTooltip('Envoyer'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.text('Évolution des observations'), findsOneWidget);
+    expect(find.text('Montant de la bourse'), findsOneWidget);
+    expect(find.text('USD 5,000  →  USD 6,000'), findsOneWidget);
+    expect(find.textContaining('Non retrouvé'), findsOneWidget);
+    expect(
+      find.text(
+        'Comparaison des instantanés conservés, pas une vérification en direct.',
+      ),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Akin restores a response already saved by the backend', (
     tester,
   ) async {
