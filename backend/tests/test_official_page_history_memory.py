@@ -98,3 +98,21 @@ def test_unrelated_message_does_not_trigger_evidence_memory():
     )
 
     assert response is None
+
+
+def test_mid_sentence_conjunction_does_not_trigger_conversation_memory():
+    response = build_official_evidence_follow_up(
+        "Je veux une bourse et je suis étudiant",
+        [{"official_page_evidence": [_snapshot()]}],
+    )
+
+    assert response is None
+
+
+def test_follow_up_can_explicitly_refer_to_the_previous_scholarship():
+    response = build_official_evidence_follow_up(
+        "Et la bourse ?", [{"official_page_evidence": [_snapshot()]}]
+    )
+
+    assert response is not None
+    assert "Financement et avantages" in response["assistant_message"]

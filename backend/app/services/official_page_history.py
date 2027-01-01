@@ -191,10 +191,10 @@ __all__ = [
 
 
 _FOLLOW_UP_CUES = re.compile(
-    r"\b(?:et|alors|pour cette|pour celui|pour celle|dans ce cas|qu'en est il|qu'en est-il|rappelle|tu as dit|tu avais trouve|cette bourse|ce programme|cette offre|cet appel|celle ci|celui ci|la meme|l'offre|cette opportunite)\b"
+    r"^\s*(?:et|alors)\b|\b(?:pour cette|pour celui|pour celle|dans ce cas|qu'en est il|qu'en est-il|rappelle|rappeler|tu as dit|tu avais trouve|cette bourse|ce programme|cette offre|cet appel|celle ci|celui ci|la meme|l'offre|cette opportunite)\b"
 )
 _NEW_SEARCH_CUES = re.compile(
-    r"\b(?:trouve|chercher|cherche|recherche|liste|autres|nouvelle|nouveau|similaires|opportunites|annonces|bourses|stages)\b"
+    r"\b(?:trouve|chercher|cherche|recherche|liste|autres|nouvelle|nouveau|similaires|opportunites|annonces)\b"
 )
 _FIELD_LABELS = {
     "opportunity.organizer": "Organisme",
