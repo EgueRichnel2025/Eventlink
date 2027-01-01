@@ -123,6 +123,12 @@ class Settings:
         "OPPORTUNITY_AGENT_OFFICIAL_PAGE_INSPECTION_ENABLED",
         "false",
     ).strip().lower() in {"1", "true", "yes", "on"}
+    OPPORTUNITY_WATCH_MONITOR_ENABLED: bool = os.getenv(
+        "OPPORTUNITY_WATCH_MONITOR_ENABLED", "false"
+    ).strip().lower() in {"1", "true", "yes", "on"}
+    OPPORTUNITY_WATCH_MONITOR_INTERVAL_SECONDS: int = int(
+        os.getenv("OPPORTUNITY_WATCH_MONITOR_INTERVAL_SECONDS", "21600")
+    )
 
     # Akin reasoning provider (disabled by default; no key or paid API required)
     AKIN_LLM_PROVIDER: str = os.getenv("AKIN_LLM_PROVIDER", "none").strip().lower()

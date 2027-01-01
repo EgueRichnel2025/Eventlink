@@ -685,3 +685,24 @@ approuvé et qu'il possède une URL HTTPS exploitable. Le titre et l'URL canoniq
 sont enregistrés côté serveur dans le document de suivi ; le client ne peut pas
 fournir ni remplacer ces informations. Cette résolution ne déclenche toujours
 pas de collecte périodique : `monitoring_available` reste à `false`.
+
+
+### Worker de surveillance des opportunités
+
+Un processus dédié peut exécuter `python -m app.workers.opportunity_watch_runner`
+à partir de `backend/`. Il doit être déployé comme worker de fond distinct de
+l'API, avec une seule instance. Son activation exige explicitement
+`OPPORTUNITY_WATCH_MONITOR_ENABLED=true`,
+`OPPORTUNITY_AGENT_OFFICIAL_PAGE_INSPECTION_ENABLED=true` et le jeton
+`OPPORTUNITY_AGENT_SERVICE_TOKEN`. L'intervalle est configurable via
+`OPPORTUNITY_WATCH_MONITOR_INTERVAL_SECONDS` (6 heures par défaut, minimum
+5 minutes).
+
+Le worker utilise uniquement l'endpoint d'inspection officielle gouverné de
+l'Opportunity Agent. Il conserve un premier instantané comme référence, puis
+compare les valeurs factuelles positives entre instantanés de la même page et du
+même fournisseur. Une absence de fait dans un nouvel instantané n'est jamais
+interprétée comme une suppression. Les notifications in-app sont dédupliquées
+par empreinte de transition ; FCM reste optionnel. Le worker n'est pas activé par
+défaut et doit être déployé/configuré avant d'annoncer la surveillance comme
+active aux utilisateurs.
