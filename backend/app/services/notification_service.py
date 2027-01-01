@@ -8,7 +8,7 @@ tout est loggé, mais l'API continue de fonctionner normalement.
 """
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorDatabase
@@ -26,7 +26,9 @@ def init_firebase() -> None:
     global _firebase_app, _firebase_available
 
     if not settings.FIREBASE_CREDENTIALS_PATH:
-        logger.warning("FIREBASE_CREDENTIALS_PATH non défini — notifications FCM désactivées.")
+        logger.warning(
+            "FIREBASE_CREDENTIALS_PATH non défini — notifications FCM désactivées."
+        )
         return
 
     try:
@@ -38,12 +40,46 @@ def init_firebase() -> None:
         _firebase_available = True
         logger.info("Firebase initialisé — notifications FCM activées.")
     except Exception as exc:  # noqa: BLE001 - on ne veut jamais crasher au démarrage
-        logger.warning("Impossible d'initialiser Firebase (%s) — notifications désactivées.", exc)
+        logger.warning(
+            "Impossible d'initialiser Firebase (%s) — notifications désactivées.", exc
+        )
         _firebase_available = False
 
 
-async def enregistrer_token(db: AsyncIOMotorDatabase, user_id: ObjectId, fcm_token: str) -> None:
+async def enregistrer_token(
+    db: AsyncIOMotorDatabase, user_id: ObjectId, fcm_token: str
+) -> None:
     await db.users.update_one({"_id": user_id}, {"$set": {"fcm_token": fcm_token}})
+
+
+async def notifier_utilisateur(
+    db: AsyncIOMotorDatabase,
+    user_id: ObjectId,
+    *,
+    titre: str,
+    corps: str,
+    data: dict | None = None,
+    notification_key: str,
+) -> None:
+    """Persist one idempotent personal notification and send FCM only on first insert."""
+    result = await db.notifications.update_one(
+        {"notification_key": notification_key},
+        {
+            "$setOnInsert": {
+                "notification_key": notification_key,
+                "user_id": user_id,
+                "type": "opportunity_update",
+                "titre": titre,
+                "corps": corps,
+                "data": data or {},
+                "lu": False,
+                "created_at": datetime.now(UTC),
+            }
+        },
+        upsert=True,
+    )
+    if result.upserted_id is not None and _firebase_available:
+        await _envoyer_push(db, user_id, titre, corps, data or {})
 
 
 async def notifier_membres_groupe(
@@ -60,8 +96,10 @@ async def notifier_membres_groupe(
     Persiste toujours la notification en base (pour l'écran Notifications
     in-app), et tente en plus l'envoi FCM si disponible.
     """
-    memberships = await db.group_members.find({"group_id": group_id}).to_list(length=None)
-    now = datetime.now(timezone.utc)
+    memberships = await db.group_members.find({"group_id": group_id}).to_list(
+        length=None
+    )
+    now = datetime.now(UTC)
 
     for m in memberships:
         if m["user_id"] == exclure_user_id:
@@ -83,7 +121,9 @@ async def notifier_membres_groupe(
             await _envoyer_push(db, m["user_id"], titre, corps, data or {})
 
 
-async def _envoyer_push(db: AsyncIOMotorDatabase, user_id: ObjectId, titre: str, corps: str, data: dict) -> None:
+async def _envoyer_push(
+    db: AsyncIOMotorDatabase, user_id: ObjectId, titre: str, corps: str, data: dict
+) -> None:
     user = await db.users.find_one({"_id": user_id})
     token = user.get("fcm_token") if user else None
     if not token:
@@ -100,6 +140,7 @@ async def _envoyer_push(db: AsyncIOMotorDatabase, user_id: ObjectId, titre: str,
         messaging.send(message)
     except Exception as exc:  # noqa: BLE001 - un échec d'envoi ne doit jamais casser la requête
         logger.warning("Échec d'envoi FCM pour %s: %s", user_id, exc)
+
 
 async def notifier_mentions_commentaire(
     db: AsyncIOMotorDatabase,
@@ -134,21 +175,18 @@ async def notifier_mentions_commentaire(
             utilisateurs_a_notifier.add(user_id)
 
     if mention_all:
-        memberships = await db.group_members.find(
-            {"group_id": group_id}
-        ).to_list(length=None)
-
-        utilisateurs_a_notifier.update(
-            membre["user_id"]
-            for membre in memberships
+        memberships = await db.group_members.find({"group_id": group_id}).to_list(
+            length=None
         )
+
+        utilisateurs_a_notifier.update(membre["user_id"] for membre in memberships)
 
     utilisateurs_a_notifier.discard(auteur_id)
 
     if not utilisateurs_a_notifier:
         return
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     for user_id in utilisateurs_a_notifier:
         if mention_all:
@@ -204,9 +242,7 @@ async def notifier_suppression_evenement(
 
     titre = "Votre événement a été supprimé"
     corps = (
-        f"{supprimeur_nom}, {role_label}, "
-        f"a supprimé votre événement. "
-        f"Raison : {raison}"
+        f"{supprimeur_nom}, {role_label}, a supprimé votre événement. Raison : {raison}"
     )
 
     data = {
@@ -225,7 +261,7 @@ async def notifier_suppression_evenement(
             "corps": corps,
             "data": data,
             "lu": False,
-            "created_at": datetime.now(timezone.utc),
+            "created_at": datetime.now(UTC),
         }
     )
 

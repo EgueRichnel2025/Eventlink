@@ -127,6 +127,8 @@ async def _ensure_indexes(
         ]
     )
 
+    await db.notifications.create_index("notification_key", unique=True, sparse=True)
+
     await db.refresh_tokens.create_index(
         "token_hash",
         unique=True,
@@ -144,3 +146,4 @@ async def _ensure_indexes(
         unique=True,
     )
     await db.opportunity_watches.create_index([("user_id", 1), ("created_at", -1)])
+    await db.opportunity_watches.create_index([("state", 1), ("next_check_at", 1)])
