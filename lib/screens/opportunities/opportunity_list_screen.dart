@@ -796,9 +796,15 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
             ),
             if (_savedWatches.containsKey(opportunity.sourceItemId)) ...[
               const SizedBox(height: AppSpacing.xs),
-              const Text(
-                'Enregistrée · contrôles automatiques non disponibles pour le moment',
-                style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
+              Text(
+                _savedWatches[opportunity.sourceItemId]?.monitoringAvailable ==
+                        true
+                    ? 'Surveillance active · les changements vérifiés seront signalés'
+                    : 'Enregistrée · activation de la surveillance en attente',
+                style: const TextStyle(
+                  fontSize: 11,
+                  color: AppColors.textSecondary,
+                ),
               ),
             ],
           ],

@@ -74,6 +74,16 @@ void main() {
 
     expect(watch.sourceItemId, 'catalog-item-1');
     expect(watch.monitoringAvailable, isFalse);
+
+    final active = OpportunityWatchModel.fromJson({
+      'id': 'watch-2',
+      'source_item_id': 'catalog-item-1',
+      'source_id': 'grants-gov',
+      'created_at': '2027-01-01T00:00:00+00:00',
+      'state': 'monitoring_active',
+      'monitoring_available': true,
+    });
+    expect(active.monitoringAvailable, isTrue);
   });
 
   testWidgets(
@@ -97,7 +107,7 @@ void main() {
       expect(service.watches, hasLength(1));
       expect(find.text('Suivi activé'), findsOneWidget);
       expect(
-        find.textContaining('contrôles automatiques non disponibles'),
+        find.textContaining('activation de la surveillance en attente'),
         findsOneWidget,
       );
 
