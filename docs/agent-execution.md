@@ -179,3 +179,26 @@ python3 backend/scripts/configure_akin_gemini.py
 ```
 
 Le script demande une confirmation, saisit la clé sans l'afficher et la stocke dans `~/.config/eventlink/gemini-api.key` avec les permissions `600`. La configuration est conservée dans `~/.config/eventlink/backend.env`, également protégée. Le backend refuse de charger une clé depuis un fichier dont les permissions sont trop ouvertes. Ne jamais coller la clé dans le chat, dans Flutter ou dans un fichier suivi par Git. Redémarrer ensuite l'API avec `bash backend/scripts/run_local_api.sh`. Le fichier `backend/.env` sur le disque externe ne contient plus de secrets.
+
+## Moteur de raisonnement — première étape (v1)
+
+Le module `backend/app/services/reasoning_engine.py` introduit un premier graphe de
+tâches borné (`akin-reasoning-plan-v1`). Il construit un plan explicite à partir de
+l'intention et des catégories déjà validées, ainsi que des capacités réellement
+activées dans la configuration : catalogue, recherche Web, recherche X, catalogue
+edX et inspection de pages officielles.
+
+Chaque tâche possède un identifiant, un objectif, un outil éventuel et ses
+dépendances. Le graphe est ordonné topologiquement ; un cycle ou une dépendance
+inconnue est rejeté. Les outils sont issus d'une liste blanche en lecture seule.
+Le plan est renvoyé dans `reasoning_plan` avec la trace d'exécution et sert désormais
+à sélectionner les outils optionnels réellement invoqués. Le modèle ne peut ni
+ajouter un outil, ni appeler directement un outil, ni contourner les contrôles
+métier ou les règles de provenance.
+
+Cette première livraison ne prétend pas encore faire du raisonnement autonome :
+la génération du graphe est déterministe et le parcours de recherche reste limité
+aux capacités actuellement implémentées. Les prochaines étapes sont la proposition
+de plans multi-objectifs par le LLM avec validation stricte, puis la réévaluation
+et la replanification à partir des résultats intermédiaires. Toute action externe
+avec effet de bord restera exclue de l'autonomie et soumise à confirmation explicite.
