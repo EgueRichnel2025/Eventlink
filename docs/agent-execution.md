@@ -239,9 +239,13 @@ comme ignorées, et non comme réussies.
 les décisions proposées et un résumé. Une tâche partielle ou insuffisamment étayée
 requiert une revue ; un échec peut devenir un candidat de reprise seulement si la
 politique l'autorise et si le budget (au maximum une reprise) n'est pas épuisé.
-Cette décision reste consultative : aucune reprise n'est lancée automatiquement,
-aucun outil supplémentaire n'est invoqué et aucune action externe n'est autorisée.
-Les tâches ignorées ne sont jamais assimilées à des échecs ou à des résultats négatifs.
+Cette décision reste consultative : le module d'évaluation ne lance jamais lui-même
+de reprise et n'invoque aucun outil. À part, l'orchestrateur autorise une seule reprise
+du GET idempotent du catalogue lorsqu'une erreur de transport (connexion ou délai)
+est détectée ; il ne réessaie pas après un refus d'accès, une erreur de configuration
+ou une réponse HTTP métier. Le nombre réel de reprises est exposé dans l'observation
+et dans `automatic_retries_executed`. Aucune action externe n'est autorisée. Les tâches
+ignorées ne sont jamais assimilées à des échecs ou à des résultats négatifs.
 
 Cette livraison ajoute donc une boucle d'évaluation explicite, mais pas encore une
 reprise dynamique effective du parcours réseau. L'orchestrateur devra, dans une
@@ -258,8 +262,9 @@ continue uniquement avec les fournisseurs secondaires déjà activés et autoris
 expose `catalog_warning` et indique que le catalogue n'a pas répondu. Les pistes
 secondaires gardent leur statut de liens non vérifiés et leurs règles de provenance.
 Une indisponibilité du catalogue est observée comme un échec, tandis qu'un parcours
-paginé incomplet reste un résultat partiel. Aucun fournisseur désactivé n'est activé
-pour compenser une panne.
+paginé incomplet reste un résultat partiel. Une seule reprise du GET catalogue est
+autorisée pour les erreurs réseau transitoires ; si elle échoue, le repli secondaire
+continue. Aucun fournisseur désactivé n'est activé pour compenser une panne.
 
 Lorsque le catalogue échoue mais qu'une source secondaire autorisée renvoie réellement
 des éléments, l'évaluation marque la tâche principale `continue_with_fallback`.
