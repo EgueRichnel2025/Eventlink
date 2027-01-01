@@ -215,6 +215,118 @@ void main() {
     expect(find.byTooltip('Nouvelle conversation'), findsOneWidget);
   });
 
+  testWidgets(
+    'Akin restores governed official evidence from conversation history',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const conversationId = '0123456789abcdef01234567';
+      final service = _FakeAgentService()
+        ..savedConversations = const [
+          AgentConversationSummary(
+            id: conversationId,
+            title: 'Trouve une bourse de recherche',
+            messageCount: 2,
+          ),
+        ]
+        ..savedDetails[conversationId] = const AgentConversationDetail(
+          id: conversationId,
+          title: 'Trouve une bourse de recherche',
+          messageCount: 2,
+          messages: [
+            AgentChatMessage(
+              id: 'user-1',
+              role: 'user',
+              content: 'Trouve une bourse de recherche',
+            ),
+            AgentChatMessage(
+              id: 'assistant-1',
+              role: 'assistant',
+              content: 'J’ai trouvé une page officielle à consulter.',
+              executionId: 'run-1',
+            ),
+          ],
+          executions: [
+            AgentExecution(
+              id: 'run-1',
+              status: 'completed',
+              intent: 'FIND_BY_CATEGORY',
+              steps: [],
+              toolsUsed: ['official_page.inspect'],
+              resultCount: 1,
+              officialPageEvidence: [
+                {
+                  'provider_source_id': '01a2b801-67ad-7476-8a49-deb5da6da4ac',
+                  'page_url': 'https://provider.example.test/fellowship',
+                  'fetched_at': '2027-01-01T08:05:00Z',
+                  'field_statuses': [
+                    {
+                      'field_path': 'eligibility.countries',
+                      'status': 'MISSING',
+                      'evidence_status': 'MISSING',
+                    },
+                  ],
+                  'facts': [
+                    {
+                      'field_path': 'funding.description',
+                      'status': 'EXPLICIT',
+                      'value': 'USD 5,000 / month; stipend support stated',
+                      'source_url': 'https://provider.example.test/fellowship',
+                      'observed_at': '2027-01-01T08:05:00Z',
+                      'locator': 'body_text',
+                      'evidence_status': 'CONFIRMED',
+                    },
+                    {
+                      'field_path': 'application.deadline',
+                      'status': 'EXPLICIT',
+                      'value': '15 March 2027',
+                      'source_url': 'https://provider.example.test/fellowship',
+                      'observed_at': '2027-01-01T08:05:00Z',
+                      'locator': 'body_text',
+                      'evidence_status': 'CONTRADICTORY',
+                    },
+                  ],
+                },
+              ],
+            ),
+          ],
+          latestResults: [],
+        );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AkinAgentScreen(previewMode: false, agentService: service),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.byTooltip('Ouvrir l’historique'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text('Trouve une bourse de recherche'), findsOneWidget);
+
+      await tester.tap(find.text('Trouve une bourse de recherche'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Preuves officielles conservées'), findsOneWidget);
+      expect(find.textContaining('provider.example.test'), findsOneWidget);
+      expect(find.text('Financement annoncé'), findsOneWidget);
+      expect(find.text('Date limite'), findsOneWidget);
+      expect(find.text('Contradiction à vérifier'), findsOneWidget);
+      expect(
+        find.text('USD 5,000 / month; stipend support stated'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Non précisé par la page'), findsOneWidget);
+      expect(find.text('TRANSIENT_WEB_TITLE_MUST_NOT_BE_STORED'), findsNothing);
+    },
+  );
+
   testWidgets('sending a message does not depend on audio playback', (
     tester,
   ) async {
