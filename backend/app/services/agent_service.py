@@ -5380,6 +5380,7 @@ async def execute_instruction(message: str) -> dict[str, Any]:
             ]
             web_search_warning = " ".join(dict.fromkeys(warnings)) or None
             if web_search_step is not None:
+                web_search_step["evidence_count"] = len(web_search_items)
                 web_search_step["status"] = "warning" if web_search_warning else "completed"
                 web_search_step["detail"] = (
                     f"{len(web_search_items)} piste(s) reçue(s), non vérifiées."
@@ -5425,6 +5426,7 @@ async def execute_instruction(message: str) -> dict[str, Any]:
     steps[1]["status"] = (
         "warning" if catalog_warning or not catalog_complete else "completed"
     )
+    steps[1]["evidence_count"] = len(raw_items)
     steps[1]["detail"] = (
         catalog_warning
         if catalog_warning
