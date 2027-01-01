@@ -1326,11 +1326,7 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
         children: [
           const Row(
             children: [
-              Icon(
-                Icons.verified_outlined,
-                size: 16,
-                color: Color(0xFFB7653B),
-              ),
+              Icon(Icons.verified_outlined, size: 16, color: Color(0xFFB7653B)),
               const SizedBox(width: 7),
               const Expanded(
                 child: Text(
