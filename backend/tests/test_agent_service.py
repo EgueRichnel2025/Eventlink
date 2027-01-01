@@ -4698,3 +4698,101 @@ async def test_transient_catalog_transport_failure_is_retried_once(monkeypatch) 
     )
     assert catalog_observation["status"] == "success"
     assert catalog_observation["retry_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_official_page_arbitration_preserves_catalogue_conflicts_and_stale_deadlines() -> None:
+    lead = agent_service._web_search_result_item(
+        {"title": "Appel à projets", "url": "https://example.test/appel"},
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2026-12-31T12:00:00Z",
+    )
+    assert lead is not None
+    lead["metadata"]["close_date"] = "2027-04-30"
+    payload = {
+        "reporting_allowed": True,
+        "page_url": "https://example.test/appel",
+        "fetched_at": "2027-01-01T08:00:00Z",
+        "fields": [
+            {
+                "field_path": "application.deadline",
+                "status": "explicit",
+                "facts": [{
+                    "value": "2027-03-31",
+                    "source_url": "https://example.test/appel",
+                    "observed_at": "2027-01-01T08:00:00Z",
+                    "locator": "body_text",
+                }],
+            }
+        ],
+    }
+
+    class InspectionClient(FakeAsyncClient):
+        async def post(self, url: str, *, json: dict, headers: dict):
+            return FakeUpstreamResponse(payload)
+
+    await agent_service._inspect_official_page_leads(
+        InspectionClient(response=FakeUpstreamResponse({})), [lead]
+    )
+    metadata = lead["metadata"]
+    assert metadata["close_date"] == "2027-04-30"
+    assert metadata["official_page_facts"][0]["evidence_status"] == "CONTRADICTORY"
+    assert metadata["official_page_field_statuses"][0]["evidence_status"] == "CONTRADICTORY"
+    assert metadata["official_page_source_conflicts"] == [{
+        "field_path": "application.deadline",
+        "existing_record_value": "2027-04-30",
+        "official_value": "2027-03-31",
+        "existing_record_source_url": "https://example.test/appel",
+        "official_source_url": "https://example.test/appel",
+    }]
+    plan = agent_service.plan_instruction("Trouve cet appel à projets.")
+    result = agent_service._result_item(
+        agent_service._rank_catalog([lead], plan)[0], plan
+    )
+    assert any("sources ne donnent pas la même date limite" in warning for warning in result["warnings"])
+
+
+@pytest.mark.asyncio
+async def test_official_page_arbitration_marks_past_deadline_stale() -> None:
+    lead = agent_service._web_search_result_item(
+        {"title": "Ancien appel", "url": "https://example.test/ancien"},
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2026-12-31T12:00:00Z",
+    )
+    assert lead is not None
+    payload = {
+        "reporting_allowed": True,
+        "page_url": "https://example.test/ancien",
+        "fetched_at": "2027-01-01T08:00:00Z",
+        "fields": [
+            {
+                "field_path": "application.deadline",
+                "status": "explicit",
+                "facts": [{
+                    "value": "2026-12-31",
+                    "source_url": "https://example.test/ancien",
+                    "observed_at": "2027-01-01T08:00:00Z",
+                    "locator": "body_text",
+                }],
+            }
+        ],
+    }
+
+    class InspectionClient(FakeAsyncClient):
+        async def post(self, url: str, *, json: dict, headers: dict):
+            return FakeUpstreamResponse(payload)
+
+    await agent_service._inspect_official_page_leads(
+        InspectionClient(response=FakeUpstreamResponse({})), [lead]
+    )
+    metadata = lead["metadata"]
+    assert metadata.get("close_date") is None
+    assert metadata["official_page_facts"][0]["evidence_status"] == "STALE"
+    assert metadata["official_page_field_statuses"][0]["evidence_status"] == "STALE"
+    plan = agent_service.plan_instruction("Trouve cet ancien appel.")
+    result = agent_service._result_item(
+        agent_service._rank_catalog([lead], plan)[0], plan
+    )
+    assert any("date limite déjà passée" in warning for warning in result["warnings"])
