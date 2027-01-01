@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import shutil
 import subprocess
+from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
+import edge_tts
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import Response
-import edge_tts
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.database.mongodb import get_database
@@ -22,6 +22,9 @@ from app.schemas.agent_schemas import (
     AgentMessageRequest,
 )
 from app.services.agent_service import execute_instruction
+from app.services.official_page_history import (
+    project_official_page_evidence_for_history,
+)
 from app.utils.dependencies import get_current_user_id
 
 router = APIRouter(prefix="/agent", tags=["Agent IA Akin"])
@@ -245,6 +248,9 @@ async def envoyer_message(
     # into the durable conversation history. Catalog records remain governed by
     # their own storage/display approvals.
     transient_results_not_retained = 0
+    official_page_evidence_retained = 0
+    official_page_evidence: list[dict[str, Any]] = []
+    seen_official_evidence: set[tuple[str, str, str]] = set()
     stored_results = stored_execution.get("results")
     if isinstance(stored_results, list):
         retained_results = []
@@ -252,18 +258,46 @@ async def envoyer_message(
             source_item_id = (
                 result.get("source_item_id") if isinstance(result, dict) else None
             )
-            if isinstance(source_item_id, str) and source_item_id.startswith("web-search:"):
+            if isinstance(source_item_id, str) and source_item_id.startswith(
+                "web-search:"
+            ):
                 transient_results_not_retained += 1
+                evidence = project_official_page_evidence_for_history(result)
+                if evidence is not None:
+                    identity = (
+                        evidence["provider_source_id"],
+                        evidence["page_url"],
+                        evidence["fetched_at"],
+                    )
+                    if (
+                        identity not in seen_official_evidence
+                        and len(official_page_evidence) < 3
+                    ):
+                        seen_official_evidence.add(identity)
+                        official_page_evidence.append(evidence)
                 continue
             retained_results.append(result)
         stored_execution["results"] = retained_results
 
-    if transient_results_not_retained:
+    if official_page_evidence:
+        official_page_evidence_retained = len(official_page_evidence)
+        stored_execution["official_page_evidence"] = official_page_evidence
+
+    if transient_results_not_retained or official_page_evidence_retained:
         stored_summary = stored_execution.get("result_summary")
         if isinstance(stored_summary, dict):
             stored_execution["result_summary"] = {
                 **stored_summary,
-                "transient_results_not_retained": transient_results_not_retained,
+                **(
+                    {"transient_results_not_retained": transient_results_not_retained}
+                    if transient_results_not_retained
+                    else {}
+                ),
+                **(
+                    {"official_page_evidence_retained": official_page_evidence_retained}
+                    if official_page_evidence_retained
+                    else {}
+                ),
             }
 
     await collection.update_one(
@@ -291,7 +325,8 @@ async def envoyer_message(
         "execution": {
             key: value
             for key, value in execution.items()
-            if key not in {"assistant_message", "animation_state", "results", "result_summary"}
+            if key
+            not in {"assistant_message", "animation_state", "results", "result_summary"}
         },
         "results": execution["results"],
         "result_summary": execution["result_summary"],
@@ -325,7 +360,10 @@ async def generer_voix_akin(
                 audio_chunks.append(chunk["data"])
 
         audio = b"".join(audio_chunks)
-        if not audio or not (audio.startswith(b"ID3") or (len(audio) > 1 and audio[0] == 0xFF and audio[1] & 0xE0 == 0xE0)):
+        if not audio or not (
+            audio.startswith(b"ID3")
+            or (len(audio) > 1 and audio[0] == 0xFF and audio[1] & 0xE0 == 0xE0)
+        ):
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail="Le moteur vocal n'a pas renvoyé un fichier audio valide.",
