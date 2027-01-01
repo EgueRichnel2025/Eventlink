@@ -238,8 +238,69 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Voici la comparaison des deux fiches.'), findsOneWidget);
+
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'Akin labels catalogue and official-evidence comparisons as conversation memory',
+    (tester) async {
+      _setDesktopViewport(tester);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final service = _FakeAgentService()
+        ..sendResponse = const AgentTurnResponse(
+          conversationId: 'conversation-test',
+          userMessage: 'Compare la fiche aux preuves officielles',
+          assistantMessage:
+              'Voici le rapprochement des fiches et des preuves officielles.',
+          animationState: 'speaking',
+          execution: AgentExecution(
+            id: 'catalog-official-comparison-run',
+            status: 'completed',
+            intent: 'COMPARE_CATALOG_AND_OFFICIAL_EVIDENCE',
+            planningMode: 'conversation_catalog_official_evidence_comparison',
+            steps: [],
+            toolsUsed: ['conversation.catalog_and_official_page_memory'],
+            resultCount: 0,
+          ),
+          results: [],
+          resultSummary: {
+            'conversation_memory_used': true,
+            'catalog_opportunities_compared': 1,
+            'official_evidence_sources_reused': 1,
+            'official_evidence_catalogue_links': 1,
+            'new_search_performed': false,
+          },
+        );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AkinAgentScreen(previewMode: true, agentService: service),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.enterText(
+        find.byType(TextField),
+        'Compare la fiche aux preuves officielles',
+      );
+      await tester.tap(find.byTooltip('Envoyer'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+
+      expect(
+        find.text('Comparaison depuis la mémoire · sans nouvelle recherche'),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          'Voici le rapprochement des fiches et des preuves officielles.',
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('Akin restores a response already saved by the backend', (
     tester,

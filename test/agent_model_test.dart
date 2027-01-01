@@ -170,6 +170,33 @@ void main() {
     expect(execution.resultSummary['new_search_performed'], isFalse);
   });
 
+  test('decodes the catalogue and official-evidence comparison marker', () {
+    final execution = AgentExecution.fromJson({
+      'id': 'catalog-official-comparison-run',
+      'status': 'completed',
+      'intent': 'COMPARE_CATALOG_AND_OFFICIAL_EVIDENCE',
+      'planning_mode': 'conversation_catalog_official_evidence_comparison',
+      'steps': [],
+      'tools_used': ['conversation.catalog_and_official_page_memory'],
+      'result_count': 0,
+      'result_summary': {
+        'conversation_memory_used': true,
+        'catalog_opportunities_compared': 2,
+        'official_evidence_sources_reused': 1,
+        'official_evidence_catalogue_links': 1,
+        'new_search_performed': false,
+      },
+    });
+
+    expect(
+      execution.planningMode,
+      'conversation_catalog_official_evidence_comparison',
+    );
+    expect(execution.intent, 'COMPARE_CATALOG_AND_OFFICIAL_EVIDENCE');
+    expect(execution.resultSummary['official_evidence_catalogue_links'], 1);
+    expect(execution.resultSummary['new_search_performed'], isFalse);
+  });
+
   test('decodes the official-evidence conversation memory marker', () {
     final execution = AgentExecution.fromJson({
       'id': 'memory-run',
