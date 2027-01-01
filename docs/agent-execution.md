@@ -295,3 +295,22 @@ contraintes strictes sont conservées lors de l'élargissement des termes souple
 Chaque piste conserve son numéro d'itération et la raison de sélection afin de rendre
 le parcours auditable. Les signaux de pertinence orientent l'ordre des recherches,
 mais ne constituent jamais une preuve d'éligibilité ni une vérification officielle.
+
+### Allocation adaptative du budget de vérification officielle — v1
+
+Le budget d'inspection des pages officielles reste plafonné à trois pages par
+exécution. Au lieu de prendre mécaniquement les trois premières pistes classées,
+Akin sélectionne désormais les pistes Web Tavily selon leur pertinence thématique
+et les informations officielles encore manquantes. Une demande liée au Bénin
+augmente la priorité des pistes dont l'éligibilité géographique n'a pas encore été
+établie ; une demande de financement peut favoriser la recherche d'une date limite
+absente. Les correspondances fortes passent avant les pistes faibles, tandis que
+les pistes sans pertinence thématique sont dépriorisées.
+
+La sélection ignore les pages déjà inspectées, les autres fournisseurs et les URL
+dupliquées. Le score de classement initial ne sert que de signal secondaire borné,
+afin qu'il ne masque pas les lacunes de preuve. La priorité et ses motifs sont
+conservés dans les métadonnées internes pour audit. Cette politique ne modifie pas
+les règles de permission, la liste blanche des champs publiables, le traitement des
+valeurs contradictoires ni le statut non vérifié des pistes qui n'ont pas été
+inspectées avec succès.
