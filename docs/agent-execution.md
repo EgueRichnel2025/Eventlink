@@ -645,3 +645,13 @@ ne déclenche aucune recherche ni inspection en direct et porte l'intention
 `conversation_official_evidence_change_history` et
 `new_search_performed=false`. Une demande explicite de nouvelles opportunités
 conserve la priorité sur l'historique mémorisé.
+
+### Chronologie visuelle des changements officiels
+
+Les réponses `REVIEW_OFFICIAL_EVIDENCE_HISTORY` exposent également une structure
+`official_evidence_history_timeline` dans leur résumé : URL de la page, dates des
+deux contrôles et changements par champ (`changed`, `not_observed`, `added` ou
+`status`). L'interface Flutter Akin rend ces données sous forme de chronologie
+visuelle, avec les valeurs précédentes et récentes et une distinction visuelle
+entre une valeur modifiée et un champ non retrouvé. Le panneau rappelle que la
+comparaison concerne les instantanés conservés et non une vérification en direct.
