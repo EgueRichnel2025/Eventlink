@@ -287,6 +287,10 @@ def test_official_evidence_history_reports_changed_values_without_claiming_live_
     assert "USD 5,000 / month" in result["assistant_message"]
     assert "USD 6,000 / month" in result["assistant_message"]
     assert "pas nécessairement une modification certaine" in result["assistant_message"]
+    timeline = result["result_summary"]["official_evidence_history_timeline"]
+    assert timeline[0]["changes"][0]["kind"] == "changed"
+    assert timeline[0]["changes"][0]["previous"] == "USD 5,000 / month"
+    assert timeline[0]["changes"][0]["latest"] == "USD 6,000 / month"
 
 
 def test_official_evidence_history_does_not_call_a_missing_field_removed() -> None:
