@@ -655,3 +655,20 @@ deux contrôles et changements par champ (`changed`, `not_observed`, `added` ou
 visuelle, avec les valeurs précédentes et récentes et une distinction visuelle
 entre une valeur modifiée et un champ non retrouvé. Le panneau rappelle que la
 comparaison concerne les instantanés conservés et non une vérification en direct.
+
+### Suivi explicite des opportunités enregistrées
+
+L'API EventLink expose `POST /opportunities/watchlist`, `GET /opportunities/watchlist`
+et `DELETE /opportunities/watchlist/{watch_id}` pour qu'un utilisateur connecté
+puisse enregistrer, consulter et retirer ses demandes de suivi. La persistance
+est isolée par `user_id` et l'identité source (`source_item_id`) est unique par
+utilisateur. Seuls les identifiants stables du catalogue sont acceptés : le titre,
+les dates et les autres faits sont à relire depuis leur source et ne sont pas
+copiés depuis le client.
+
+Cette fonctionnalité constitue une liste de suivi persistante et un consentement
+explicite à un futur suivi ; elle ne déclenche pas encore de vérification
+périodique. Les réponses indiquent `state: saved_waiting_for_monitoring` et
+`monitoring_available: false`. Aucun changement ni notification ne doit être
+annoncé avant qu'un ordonnanceur fiable, la collecte de nouveaux instantanés et
+la comparaison des preuves soient effectivement raccordés.
