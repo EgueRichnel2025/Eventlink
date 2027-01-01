@@ -416,3 +416,19 @@ n'a pas produit de fait compact et publiable). Lorsqu'une page officielle a ét�
 consultée sans fait exploitable, Akin n'affirme plus qu'aucun champ n'était
 indiqué si des mentions non vérifiées existent. Les champs véritablement absents
 restent affichés séparément dans la section des informations non précisées.
+
+
+### Reprise et limites de l'inspection officielle
+
+Les erreurs du service d'inspection sont normalisées sans jamais promouvoir la
+piste Web en source vérifiée. Une erreur d'authentification du service, un refus
+d'adresse, une limite de débit (`429`) et une indisponibilité temporaire
+(`408`, `425`, `5xx`, délai dépassé ou erreur réseau) produisent des états
+distincts et des avertissements adaptés. Une réponse JSON invalide est marquée
+`INVALID_RESPONSE`. Les états restent `WEB_LINK_ONLY` et aucun fait officiel
+n'est ajouté dans ces situations.
+
+L'inspection reste bornée à trois pages distinctes par exécution Akin. Les URL
+dupliquées ne consomment pas de tentative supplémentaire. Les tests HTTPX
+contrôlent les statuts `401`, `408`, `422`, `429`, `500`, `502`, `503`, `504`,
+les délais de lecture et le plafond des trois requêtes distinctes.
