@@ -358,3 +358,22 @@ pas non plus une preuve explicite déjà fournie par la classification du
 catalogue. Cette capacité nécessitera une évolution
 coordonnée et autorisée du contrat d'inspection amont avant toute promotion de
 faits financiers officiels.
+
+
+### Faits financiers compacts issus des pages officielles
+
+L'inspection officielle autorisée peut maintenant renvoyer `funding.description`
+uniquement sous forme de signaux financiers compacts (montant et devise explicites,
+périodicité, financement total/partiel explicitement nommé ou avantages financiers
+reconnus tels que frais de scolarité, allocation, voyage, hébergement ou assurance).
+Le contrat amont retire les phrases et citations de la source ; les valeurs non
+reconnues ne sont pas restituées. Sans permission `REDISTRIBUTE_CONTENT`, aucun
+fait financier n'est transmis.
+
+Akin conserve ces observations dans `official_page_facts` et indique leur niveau
+de preuve dans `funding_evidence_status`. Elles ne remplacent jamais
+`funding_coverage` : un montant, une allocation ou la mention de frais de scolarité
+ne suffit pas à affirmer que tous les coûts sont couverts. Une demande de
+financement intégral continue d'exiger la classification explicite
+`FULLY_FUNDED_EXPLICIT`. Lorsqu'une page ne fournit aucun fait compact, Akin garde
+le financement comme non vérifié et affiche un avertissement explicite.
