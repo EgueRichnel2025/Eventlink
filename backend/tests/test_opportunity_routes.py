@@ -95,6 +95,7 @@ def test_opportunity_proxy_validates_and_forwards_catalog_pagination(monkeypatch
                     "student_relevance_score": 45,
                     "international_individual_eligibility": "NOT_STATED",
                     "international_organization_eligibility": "NOT_STATED",
+                    "eligibility_notice": "Éligibilité à confirmer auprès de la source officielle.",
                     "foreign_components_allowed": None,
                     "funding_coverage": "AWARD_AMOUNT_PUBLISHED",
                     "confidence": "HIGH",
@@ -137,6 +138,7 @@ def test_opportunity_proxy_validates_and_forwards_catalog_pagination(monkeypatch
     assert body["items"][0]["metadata"]["applicant_types"] == ["Individuals"]
     assert body["items"][0]["classification"]["student_relevance_score"] == 45
     assert body["items"][0]["classification"]["international_individual_eligibility"] == "NOT_STATED"
+    assert body["items"][0]["classification"]["eligibility_notice"] == "Éligibilité à confirmer auprès de la source officielle."
     assert body["has_more"] is True
     assert clients[0].calls[0]["params"] == {
         "limit": 10,

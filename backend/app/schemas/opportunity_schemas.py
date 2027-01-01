@@ -27,6 +27,7 @@ class OpportunityClassificationPublic(BaseModel):
     student_relevance_score: int | None = Field(default=None, ge=0, le=100)
     international_individual_eligibility: str
     international_organization_eligibility: str
+    eligibility_notice: str | None = Field(default=None, max_length=1000)
     foreign_components_allowed: bool | None = None
     funding_coverage: str
     confidence: str
