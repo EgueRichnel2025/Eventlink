@@ -5234,6 +5234,7 @@ async def test_official_benin_country_list_does_not_override_existing_restrictio
         "Applicants from Benin are not eligible to apply."
     )
     payload = {
+        "provider_source_id": "01a29233-74a7-7608-9f93-3483853fa4d5",
         "reporting_allowed": True,
         "page_url": "https://example.test/eligibility",
         "fetched_at": "2027-01-01T08:00:00Z",
