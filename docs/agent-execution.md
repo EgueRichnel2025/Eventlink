@@ -438,3 +438,8 @@ Akin. Elles donnent l'état `PAGE_REDIRECTED` : l'adresse de destination doit ê
 vérifiée et enregistrée séparément avant une nouvelle inspection. Une réponse
 `200` dont le corps n'est pas un JSON valide reste `INVALID_RESPONSE` et ne peut
 pas être présentée comme une page officielle vérifiée.
+
+Les autres réponses client `4xx` sont affichées comme demande d'inspection
+rejetée (`INSPECTION_REJECTED`) avec un avertissement dédié. Cette distinction
+évite d'affirmer à tort que la page a été inspectée ou que les faits ont été
+extraits lorsque le service a seulement refusé la requête.
