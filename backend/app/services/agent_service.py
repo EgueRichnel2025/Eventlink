@@ -15,6 +15,7 @@ import httpx
 
 from app.config.settings import settings
 from app.services.llm_provider import plan_with_gemini
+from app.services.reasoning_engine import build_reasoning_plan
 from app.services.opportunity_agent_client import opportunity_agent_headers
 
 logger = logging.getLogger(__name__)
@@ -5148,6 +5149,20 @@ async def execute_instruction(message: str) -> dict[str, Any]:
             if "TRAINING" not in categories:
                 categories.append("TRAINING")
             plan["categories"] = categories
+    reasoning_plan = build_reasoning_plan(
+        intent=plan["intent"],
+        categories=plan.get("categories") or [],
+        web_search_enabled=bool(settings.OPPORTUNITY_AGENT_WEB_SEARCH_SOURCE_ID),
+        x_search_enabled=bool(
+            settings.OPPORTUNITY_AGENT_X_SEARCH_ENABLED
+            and settings.OPPORTUNITY_AGENT_X_SEARCH_SOURCE_ID
+        ),
+        edx_discovery_enabled=bool(settings.OPPORTUNITY_AGENT_EDX_DISCOVERY_ENABLED),
+        official_inspection_enabled=bool(
+            settings.OPPORTUNITY_AGENT_OFFICIAL_PAGE_INSPECTION_ENABLED
+        ),
+    )
+    selected_tools = set(reasoning_plan["tools_selected"])
     steps = [
         {
             "id": "understand",
@@ -5190,14 +5205,8 @@ async def execute_instruction(message: str) -> dict[str, Any]:
 
     try:
         request_timeout = settings.OPPORTUNITY_AGENT_TIMEOUT_SECONDS
-        x_search_enabled = bool(
-            settings.OPPORTUNITY_AGENT_X_SEARCH_ENABLED
-            and settings.OPPORTUNITY_AGENT_X_SEARCH_SOURCE_ID
-        )
-        edx_discovery_enabled = bool(
-            settings.OPPORTUNITY_AGENT_EDX_DISCOVERY_ENABLED
-            and "TRAINING" in set(plan.get("categories") or [])
-        )
+        x_search_enabled = "x_recent_search.search" in selected_tools
+        edx_discovery_enabled = "edx.course_catalog.discover" in selected_tools
         if settings.OPPORTUNITY_AGENT_WEB_SEARCH_SOURCE_ID or x_search_enabled:
             # Search providers need headroom for governance preflight and normalization.
             request_timeout = max(request_timeout, 15.0)
@@ -5211,15 +5220,9 @@ async def execute_instruction(message: str) -> dict[str, Any]:
             raw_items, catalog_complete, pages_read, next_offset = await _fetch_catalog(
                 client
             )
-            web_search_source_configured = bool(
-                settings.OPPORTUNITY_AGENT_WEB_SEARCH_SOURCE_ID
-            )
-            x_search_source_configured = bool(
-                settings.OPPORTUNITY_AGENT_X_SEARCH_ENABLED
-                and settings.OPPORTUNITY_AGENT_X_SEARCH_SOURCE_ID
-            )
             search_step_configured = (
-                web_search_source_configured or x_search_source_configured
+                "web_search.search" in selected_tools
+                or "x_recent_search.search" in selected_tools
             )
             web_search_step: dict[str, Any] | None = None
             if search_step_configured:
@@ -5239,19 +5242,31 @@ async def execute_instruction(message: str) -> dict[str, Any]:
                 web_search_warning,
                 web_search_attempted,
                 web_search_family_counts,
-            ) = await _fetch_multi_source_web_discovery(client, message, plan=plan)
+            ) = (
+                await _fetch_multi_source_web_discovery(client, message, plan=plan)
+                if "web_search.search" in selected_tools
+                else ([], None, False, {})
+            )
 
             (
                 x_search_items,
                 x_search_warning,
                 x_search_attempted,
-            ) = await _fetch_x_recent_search_leads(client, message)
+            ) = (
+                await _fetch_x_recent_search_leads(client, message)
+                if x_search_enabled
+                else ([], None, False)
+            )
             (
                 edx_items,
                 edx_warning,
                 edx_discovery_attempted,
                 edx_discovery_truncated,
-            ) = await _fetch_edx_courses_on_demand(client, plan)
+            ) = (
+                await _fetch_edx_courses_on_demand(client, plan)
+                if edx_discovery_enabled
+                else ([], None, False, False)
+            )
             if edx_items:
                 known_catalog_ids = {
                     str(
@@ -5311,7 +5326,7 @@ async def execute_instruction(message: str) -> dict[str, Any]:
                 if _metadata(candidate["item"]).get("_akin_web_search_lead") is True
             ]
             inspection_attempted, official_pages_inspected = (0, 0)
-            if settings.OPPORTUNITY_AGENT_OFFICIAL_PAGE_INSPECTION_ENABLED:
+            if "official_page.inspect" in selected_tools:
                 (
                     inspection_attempted,
                     official_pages_inspected,
@@ -5496,6 +5511,7 @@ async def execute_instruction(message: str) -> dict[str, Any]:
         "started_at": started.isoformat(),
         "completed_at": completed.isoformat(),
         "steps": steps,
+        "reasoning_plan": reasoning_plan,
         "tools_used": [
             "opportunity_catalog.list",
             *(["edx.course_catalog.discover"] if edx_discovery_attempted else []),
