@@ -151,7 +151,7 @@ void main() {
     },
   );
 
-  testWidgets('Akin labels answers reused from conversation evidence', (
+  testWidgets('Akin labels answers reused from catalogue memory', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(390, 844);
@@ -163,20 +163,21 @@ void main() {
       ..sendResponse = const AgentTurnResponse(
         conversationId: 'conversation-test',
         userMessage: 'Et le logement ?',
-        assistantMessage: 'La page indiquait une aide au logement.',
+        assistantMessage: 'La fiche conservée indique une aide au logement.',
         animationState: 'speaking',
         execution: AgentExecution(
           id: 'memory-run',
           status: 'completed',
-          intent: 'REFERENCE_PRIOR_OFFICIAL_EVIDENCE',
-          planningMode: 'conversation_evidence_memory',
+          intent: 'REFERENCE_PRIOR_CATALOG_OPPORTUNITY',
+          planningMode: 'conversation_catalog_memory',
           steps: [],
-          toolsUsed: ['conversation.official_page_evidence'],
+          toolsUsed: ['conversation.catalog_opportunity_memory'],
           resultCount: 0,
         ),
         results: [],
         resultSummary: {
           'conversation_memory_used': true,
+          'catalog_opportunities_reused': 1,
           'new_search_performed': false,
         },
       );
@@ -198,7 +199,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.text('La page indiquait une aide au logement.'),
+      find.text('La fiche conservée indique une aide au logement.'),
       findsOneWidget,
     );
   });
@@ -411,7 +412,8 @@ void main() {
             AgentChatMessage(
               id: 'assistant-1',
               role: 'assistant',
-              content: 'La preuve conservée indique une aide au logement.',
+              content:
+                  'La fiche catalogue conservée indique une aide au logement.',
               executionId: 'memory-run',
             ),
           ],
@@ -419,13 +421,14 @@ void main() {
             AgentExecution(
               id: 'memory-run',
               status: 'completed',
-              intent: 'REFERENCE_PRIOR_OFFICIAL_EVIDENCE',
-              planningMode: 'conversation_evidence_memory',
+              intent: 'REFERENCE_PRIOR_CATALOG_OPPORTUNITY',
+              planningMode: 'conversation_catalog_memory',
               steps: [],
-              toolsUsed: ['conversation.official_page_evidence'],
+              toolsUsed: ['conversation.catalog_opportunity_memory'],
               resultCount: 0,
               resultSummary: {
                 'conversation_memory_used': true,
+                'catalog_opportunities_reused': 1,
                 'new_search_performed': false,
               },
             ),
@@ -452,7 +455,7 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.text('La preuve conservée indique une aide au logement.'),
+        find.text('La fiche catalogue conservée indique une aide au logement.'),
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);

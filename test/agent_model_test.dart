@@ -126,6 +126,27 @@ void main() {
     });
   });
 
+  test('decodes the catalogue-opportunity conversation memory marker', () {
+    final execution = AgentExecution.fromJson({
+      'id': 'catalog-memory-run',
+      'status': 'completed',
+      'intent': 'REFERENCE_PRIOR_CATALOG_OPPORTUNITY',
+      'planning_mode': 'conversation_catalog_memory',
+      'steps': [],
+      'tools_used': ['conversation.catalog_opportunity_memory'],
+      'result_count': 0,
+      'result_summary': {
+        'conversation_memory_used': true,
+        'catalog_opportunities_reused': 2,
+        'new_search_performed': false,
+      },
+    });
+
+    expect(execution.planningMode, 'conversation_catalog_memory');
+    expect(execution.resultSummary['catalog_opportunities_reused'], 2);
+    expect(execution.resultSummary['new_search_performed'], isFalse);
+  });
+
   test('decodes the official-evidence conversation memory marker', () {
     final execution = AgentExecution.fromJson({
       'id': 'memory-run',
