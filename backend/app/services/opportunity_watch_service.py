@@ -58,14 +58,16 @@ async def save_watch(
     await db.opportunity_watches.update_one(
         identity,
         {
-            "$setOnInsert": {
-                **identity,
+            "$set": {
                 "source_id": source_id,
                 "publication_url": publication_url,
                 "title": title,
+            },
+            "$setOnInsert": {
+                **identity,
                 "created_at": now,
                 "state": NOT_SCHEDULED_STATE,
-            }
+            },
         },
         upsert=True,
     )

@@ -41,7 +41,11 @@ class FakeCollection:
             None,
         )
         if existing is None:
-            self.documents.append({"_id": ObjectId(), **update["$setOnInsert"]})
+            self.documents.append(
+                {"_id": ObjectId(), **update["$setOnInsert"], **update.get("$set", {})}
+            )
+        else:
+            existing.update(update.get("$set", {}))
 
     async def find_one(self, identity):
         return next(
@@ -103,6 +107,17 @@ def test_save_watch_is_idempotent_and_does_not_claim_monitoring():
         stored = db.opportunity_watches.documents[0]
         assert stored["publication_url"] == "https://provider.example/opportunity/123"
         assert stored["title"] == "Research grant"
+        await save_watch(
+            db,
+            user_id="user-a",
+            source_item_id="item-123",
+            source_id="provider-1",
+            publication_url="https://provider.example/opportunity/123?updated=1",
+            title="Research grant revised",
+        )
+        assert len(db.opportunity_watches.documents) == 1
+        assert stored["publication_url"].endswith("?updated=1")
+        assert stored["title"] == "Research grant revised"
 
     asyncio.run(run())
 

@@ -169,6 +169,7 @@ class OpportunityWatchMonitor:
                             "$set": {
                                 "last_check_status": "inspection_failed",
                                 "last_check_error": type(error).__name__,
+                                "last_checked_at": checked_at,
                                 "next_check_at": checked_at
                                 + timedelta(
                                     seconds=settings.OPPORTUNITY_WATCH_MONITOR_INTERVAL_SECONDS
