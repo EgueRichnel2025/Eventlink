@@ -5161,6 +5161,13 @@ async def execute_instruction(message: str) -> dict[str, Any]:
         official_inspection_enabled=bool(
             settings.OPPORTUNITY_AGENT_OFFICIAL_PAGE_INSPECTION_ENABLED
         ),
+        model_task_ids=plan.get("reasoning_task_ids"),
+        compare_requested=bool(plan.get("compare")),
+        explicit_eligibility_requested=bool(
+            plan.get("require_explicit_international_eligibility")
+            or plan.get("require_explicit_student_target")
+        ),
+        full_funding_requested=bool(plan.get("require_explicit_full_funding")),
     )
     selected_tools = set(reasoning_plan["tools_selected"])
     steps = [

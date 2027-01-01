@@ -413,7 +413,7 @@ async def test_execute_instruction_returns_trace_and_source_backed_results(
 
     assert result["status"] == "completed"
     assert result["intent"] == "FIND_BY_CATEGORY"
-    assert result["reasoning_plan"]["version"] == "akin-reasoning-plan-v1"
+    assert result["reasoning_plan"]["version"] == "akin-reasoning-plan-v2"
     assert result["reasoning_plan"]["mode"] == "deterministic_task_graph"
     assert result["reasoning_plan"]["tools_selected"] == [
         "opportunity_catalog.list",
