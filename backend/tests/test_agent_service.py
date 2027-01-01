@@ -5,7 +5,6 @@ from datetime import date
 
 import httpx
 import pytest
-
 from app.config.settings import settings
 from app.services import agent_service
 
@@ -1884,6 +1883,141 @@ async def test_official_page_inspection_promotes_only_governed_source_facts(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status_code", "expected_status", "warning_fragment"),
+    [
+        (401, "SERVICE_AUTHENTICATION_FAILED", "n'a pas pu être authentifiée"),
+        (408, "SERVICE_UNAVAILABLE", "temporairement indisponible"),
+        (422, "PAGE_REJECTED", "a refusé cette adresse"),
+        (429, "RATE_LIMITED", "limite de requêtes"),
+        (500, "SERVICE_UNAVAILABLE", "temporairement indisponible"),
+        (502, "SERVICE_UNAVAILABLE", "temporairement indisponible"),
+        (503, "SERVICE_UNAVAILABLE", "temporairement indisponible"),
+        (504, "SERVICE_UNAVAILABLE", "temporairement indisponible"),
+    ],
+)
+async def test_official_inspection_maps_http_failures_to_safe_user_states(
+    monkeypatch, status_code: int, expected_status: str, warning_fragment: str
+) -> None:
+    monkeypatch.setattr(
+        settings, "OPPORTUNITY_AGENT_SERVICE_TOKEN", "http-contract-token"
+    )
+    monkeypatch.setattr(
+        settings, "OPPORTUNITY_AGENT_BASE_URL", "https://agent.contract.test"
+    )
+    page_url = f"https://funding.example.test/status/{status_code}"
+    lead = agent_service._web_search_result_item(
+        {"title": "Research fellowship", "url": page_url},
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2027-01-01T08:00:00Z",
+    )
+    assert lead is not None
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            status_code, json={"detail": "upstream failure"}, request=request
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        attempted, inspected = await agent_service._inspect_official_page_leads(
+            client, [lead]
+        )
+
+    assert (attempted, inspected) == (1, 0)
+    assert lead["metadata"]["official_page_inspection_status"] == expected_status
+    result = agent_service._result_item(
+        agent_service._rank_catalog(
+            [lead], agent_service.plan_instruction("Trouve ce fellowship.")
+        )[0],
+        agent_service.plan_instruction("Trouve ce fellowship."),
+    )
+    assert any(warning_fragment in warning for warning in result["warnings"])
+    assert result["source_verification_status"] == "WEB_LINK_ONLY"
+
+
+@pytest.mark.asyncio
+async def test_official_inspection_transport_timeout_is_treated_as_temporary_unavailability(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        settings, "OPPORTUNITY_AGENT_SERVICE_TOKEN", "http-contract-token"
+    )
+    monkeypatch.setattr(
+        settings, "OPPORTUNITY_AGENT_BASE_URL", "https://agent.contract.test"
+    )
+    page_url = "https://funding.example.test/timeout"
+    lead = agent_service._web_search_result_item(
+        {"title": "Research fellowship", "url": page_url},
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2027-01-01T08:00:00Z",
+    )
+    assert lead is not None
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("simulated local timeout", request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        attempted, inspected = await agent_service._inspect_official_page_leads(
+            client, [lead]
+        )
+
+    assert (attempted, inspected) == (1, 0)
+    assert lead["metadata"]["official_page_inspection_status"] == "SERVICE_UNAVAILABLE"
+
+
+@pytest.mark.asyncio
+async def test_official_inspection_never_exceeds_three_distinct_page_requests(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        settings, "OPPORTUNITY_AGENT_SERVICE_TOKEN", "http-contract-token"
+    )
+    monkeypatch.setattr(
+        settings, "OPPORTUNITY_AGENT_BASE_URL", "https://agent.contract.test"
+    )
+    provider_source_id = "01a2b801-67ad-7476-8a49-deb5da6da4ac"
+    leads = []
+    for index in range(4):
+        lead = agent_service._web_search_result_item(
+            {
+                "title": f"Research fellowship {index}",
+                "url": f"https://funding.example.test/fellowship/{index}",
+            },
+            source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+            provider_id="tavily-search-v1",
+            retrieved_at="2027-01-01T08:00:00Z",
+        )
+        assert lead is not None
+        leads.append(lead)
+    leads.insert(1, leads[0])  # Duplicate URLs must not consume an extra request.
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        page_url = request.read().decode().split('"page_url": "', 1)[1].split('"', 1)[0]
+        calls.append(page_url)
+        payload = {
+            "provider_source_id": provider_source_id,
+            "reporting_allowed": True,
+            "page_url": page_url,
+            "fetched_at": "2027-01-01T08:05:00Z",
+            "fields": [],
+        }
+        return httpx.Response(200, json=payload, request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        attempted, inspected = await agent_service._inspect_official_page_leads(
+            client, leads
+        )
+
+    assert (attempted, inspected) == (3, 3)
+    assert len(calls) == 3
+    assert len(set(calls)) == 3
+    assert leads[-1]["metadata"].get("official_page_inspection_status") is None
+
+
+@pytest.mark.asyncio
 async def test_official_inspection_http_contract_uses_real_httpx_serialization(
     monkeypatch,
 ) -> None:
@@ -2506,7 +2640,7 @@ async def test_official_page_inspection_withholds_facts_without_redistribution_p
     )
     assert result["source_verification_status"] == "WEB_LINK_ONLY"
     assert any(
-        "l'AUF n'a pas autorisé le partage" in warning for warning in result["warnings"]
+        "l'organisateur n'a pas autorisé" in warning for warning in result["warnings"]
     )
 
 
@@ -2545,7 +2679,7 @@ async def test_official_page_inspection_permission_denial_keeps_link_unverified(
     )
     assert result["source_verification_status"] == "WEB_LINK_ONLY"
     assert any(
-        "page d'origine n'a pas été consultée" in warning
+        "La gouvernance de la source n'autorise pas" in warning
         for warning in result["warnings"]
     )
 
