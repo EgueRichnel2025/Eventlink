@@ -231,6 +231,46 @@ def test_multiword_ai_query_uses_complete_phrases_not_isolated_words() -> None:
     ) == ("IRRELEVANT", 0)
 
 
+def test_adaptive_source_family_selection_prioritizes_relevant_uncovered_sources() -> None:
+    remaining = [
+        {"family": "african_opportunity_aggregators", "query": "aggregators"},
+        {"family": "benin_west_africa_opportunity_portals", "query": "regional"},
+        {"family": "international_organizations_humanitarian", "query": "international"},
+        {"family": "universities_scholarships_research_training", "query": "academic"},
+    ]
+    plan = {
+        "categories": ["SCHOLARSHIP", "TRAINING"],
+        "benin_preference": True,
+        "require_benin_specific_eligibility": True,
+    }
+
+    selected = agent_service._prioritize_uncovered_web_families(
+        remaining, plan=plan, attempted_families={"universities_scholarships_research_training"}
+    )
+
+    assert selected[0]["family"] == "benin_west_africa_opportunity_portals"
+    assert all(
+        item["family"] != "universities_scholarships_research_training"
+        for item in selected
+    )
+    assert {item["family"] for item in selected} == {
+        "african_opportunity_aggregators",
+        "benin_west_africa_opportunity_portals",
+        "international_organizations_humanitarian",
+    }
+
+
+def test_adaptive_source_family_selection_is_stable_without_intent() -> None:
+    remaining = [
+        {"family": "african_opportunity_aggregators", "query": "first"},
+        {"family": "universities_scholarships_research_training", "query": "second"},
+    ]
+    selected = agent_service._prioritize_uncovered_web_families(
+        remaining, plan=None, attempted_families=set()
+    )
+    assert [item["query"] for item in selected] == ["first", "second"]
+
+
 def test_two_letter_ai_acronyms_require_exact_tokens() -> None:
     assert agent_service._score_item(_item(title="Training Opportunity"), ["ai"]) == 0
     assert agent_service._score_item(_item(title="AI Research Opportunity"), ["ai"]) > 0
@@ -1494,29 +1534,31 @@ async def test_multi_source_web_discovery_uses_agent_plan_and_merges_urls(
     assert len(client.plan_calls) == 1
     assert len(client.search_calls) == agent_service.MAX_WEB_DISCOVERY_QUERIES
     assert len(items) == 4
-    assert family_counts == {
-        "general_web": 1,
-        "benin_west_africa_opportunity_portals": 1,
-        "international_organizations_humanitarian": 1,
-        "universities_scholarships_research_training": 1,
-    }
+    assert sum(family_counts.values()) == len(items)
+    assert "general_web" in family_counts
+    assert set(family_counts).issubset(
+        {
+            "general_web",
+            "african_opportunity_aggregators",
+            "benin_west_africa_opportunity_portals",
+            "international_organizations_humanitarian",
+            "universities_scholarships_research_training",
+        }
+    )
     assert all(item["metadata"]["_akin_web_search_lead"] for item in items)
     assert all(
         item["metadata"]["search_plan_version"] == "search-plan-v1" for item in items
     )
     assert all(item["metadata"].get("_akin_discovery_family") for item in items)
-    aggregator_query = client.search_calls[1]["json"]["query"]
-    assert "site:opportunitiesforafricans.com" in aggregator_query
-    assert "site:jobrapide.org" in aggregator_query
-    benin_query = client.search_calls[2]["json"]["query"]
-    assert "site:postulo.bj" in benin_query
-    assert "site:auf.org" in benin_query
-    international_query = client.search_calls[3]["json"]["query"]
-    assert "site:jobs.fao.org" in international_query
-    assert "site:unfccc.int" in international_query
-    academic_query = client.search_calls[4]["json"]["query"]
-    assert "site:euraxess.ec.europa.eu" in academic_query
-    assert "site:erasmus-plus.ec.europa.eu" in academic_query
+    search_queries = [call["json"]["query"] for call in client.search_calls]
+    assert any("site:opportunitiesforafricans.com" in value for value in search_queries)
+    assert any("site:jobrapide.org" in value for value in search_queries)
+    assert any("site:postulo.bj" in value for value in search_queries)
+    assert any("site:auf.org" in value for value in search_queries)
+    assert any("site:jobs.fao.org" in value for value in search_queries)
+    assert any("site:unfccc.int" in value for value in search_queries)
+    assert any("site:euraxess.ec.europa.eu" in value for value in search_queries)
+    assert any("site:erasmus-plus.ec.europa.eu" in value for value in search_queries)
     assert all(len(call["json"]["query"]) <= 500 for call in client.search_calls)
 
 
