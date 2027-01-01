@@ -164,10 +164,16 @@ class AgentOpportunityResult {
   final String? studentRelevance;
   final int? studentRelevanceScore;
   final String? internationalEligibility;
+  final String? internationalEligibilityEvidenceStatus;
   final String? beninSpecificEligibility;
+  final String? beninEligibilityEvidenceStatus;
   final String? individualApplicationEligibility;
+  final String? individualApplicationEvidenceStatus;
   final String? studentTargetEligibility;
+  final String? studentTargetEvidenceStatus;
   final String? fundingCoverage;
+  final String? fundingEvidenceStatus;
+  final String? fundingEvidenceSource;
   final String? awardAmountText;
   final String? awardFloor;
   final String? awardCeiling;
@@ -243,10 +249,16 @@ class AgentOpportunityResult {
     this.studentRelevance,
     this.studentRelevanceScore,
     this.internationalEligibility,
+    this.internationalEligibilityEvidenceStatus,
     this.beninSpecificEligibility,
+    this.beninEligibilityEvidenceStatus,
     this.individualApplicationEligibility,
+    this.individualApplicationEvidenceStatus,
     this.studentTargetEligibility,
+    this.studentTargetEvidenceStatus,
     this.fundingCoverage,
+    this.fundingEvidenceStatus,
+    this.fundingEvidenceSource,
     this.awardAmountText,
     this.awardFloor,
     this.awardCeiling,
@@ -267,14 +279,14 @@ class AgentOpportunityResult {
   String? get salaryLabel {
     if (salaryMin == null && salaryMax == null) return null;
     final bounds = salaryMin != null && salaryMax != null
-        ? salaryMin.toString() + '–' + salaryMax.toString()
-        : (salaryMin ?? salaryMax).toString();
+        ? '$salaryMin–$salaryMax'
+        : '${salaryMin ?? salaryMax}';
     final currency = salaryCurrency?.trim();
     final period = salaryPeriod?.trim();
     return [
       bounds,
       if (currency?.isNotEmpty == true) currency!,
-      if (period?.isNotEmpty == true) '/ ' + period!,
+      if (period?.isNotEmpty == true) '/ $period',
     ].join(' ');
   }
 
@@ -337,11 +349,21 @@ class AgentOpportunityResult {
       studentRelevanceScore: (json['student_relevance_score'] as num?)?.toInt(),
       internationalEligibility: json['international_individual_eligibility']
           ?.toString(),
+      internationalEligibilityEvidenceStatus:
+          json['international_eligibility_evidence_status']?.toString(),
       beninSpecificEligibility: json['benin_specific_eligibility']?.toString(),
+      beninEligibilityEvidenceStatus: json['benin_eligibility_evidence_status']
+          ?.toString(),
       individualApplicationEligibility:
           json['individual_application_eligibility']?.toString(),
+      individualApplicationEvidenceStatus:
+          json['individual_application_evidence_status']?.toString(),
       studentTargetEligibility: json['student_target_eligibility']?.toString(),
+      studentTargetEvidenceStatus: json['student_target_evidence_status']
+          ?.toString(),
       fundingCoverage: json['funding_coverage']?.toString(),
+      fundingEvidenceStatus: json['funding_evidence_status']?.toString(),
+      fundingEvidenceSource: json['funding_evidence_source']?.toString(),
       awardAmountText: json['award_amount_text']?.toString(),
       awardFloor: json['award_floor']?.toString(),
       awardCeiling: json['award_ceiling']?.toString(),

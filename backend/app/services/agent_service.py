@@ -1379,6 +1379,116 @@ def _benin_eligibility_status(metadata: dict[str, Any]) -> str:
     return "NOT_STATED"
 
 
+def _official_page_field_assessment(
+    metadata: dict[str, Any], field_path: str
+) -> dict[str, Any] | None:
+    """Return the bounded official-page assessment for one allowlisted field."""
+    statuses = metadata.get("official_page_field_statuses")
+    if not isinstance(statuses, list):
+        return None
+    return next(
+        (
+            entry
+            for entry in statuses
+            if isinstance(entry, dict) and entry.get("field_path") == field_path
+        ),
+        None,
+    )
+
+
+def _benin_eligibility_with_official_evidence(metadata: dict[str, Any]) -> str:
+    """Resolve Benin eligibility without treating an incomplete country list as a ban."""
+    existing_status = _benin_eligibility_status(metadata)
+    assessment = _official_page_field_assessment(metadata, "eligibility.countries")
+    if assessment is None:
+        return existing_status
+
+    evidence_status = str(assessment.get("evidence_status") or "").upper()
+    source_status = str(assessment.get("status") or "").upper()
+    if evidence_status == "CONTRADICTORY" or source_status == "CONFLICTING":
+        return "CONFLICTING_SIGNALS"
+
+    facts = metadata.get("official_page_facts")
+    if isinstance(facts, list):
+        for fact in facts:
+            if (
+                not isinstance(fact, dict)
+                or fact.get("field_path") != "eligibility.countries"
+            ):
+                continue
+            if fact.get("evidence_status") == "CONTRADICTORY":
+                return "CONFLICTING_SIGNALS"
+            if fact.get("evidence_status") != "CONFIRMED":
+                continue
+            value = fact.get("value")
+            if not isinstance(value, str) or not value.strip():
+                continue
+            official_status = _benin_eligibility_status(
+                {"eligibility_text": f"Eligible countries: {value}"}
+            )
+            if official_status == "EXPLICITLY_CONFIRMED":
+                if existing_status == "EXPLICITLY_RESTRICTED":
+                    return "CONFLICTING_SIGNALS"
+                return "EXPLICITLY_CONFIRMED"
+            # The absence of Benin from a listed set is not, by itself, proof
+            # that Beninese applicants are excluded.
+    return existing_status
+
+
+def _classification_evidence_status(value: Any) -> str:
+    """Translate controlled classification enums to an explicit evidence state."""
+    status = str(value or "").upper()
+    if status in {
+        "EXPLICITLY_ALLOWED",
+        "EXPLICITLY_RESTRICTED",
+        "EXPLICITLY_CONFIRMED",
+    }:
+        return "CONFIRMED"
+    if status in {"CONFLICTING_SIGNALS", "CONFLICTING"}:
+        return "CONTRADICTORY"
+    if status in {"NOT_STATED", "NOT_SPECIFIED", "UNKNOWN", ""}:
+        return "MISSING"
+    return "UNVERIFIED"
+
+
+def _funding_evidence_status(
+    funding_coverage: Any, metadata: dict[str, Any]
+) -> str:
+    """Describe funding evidence without upgrading an amount or no-cost-sharing flag."""
+    coverage = str(funding_coverage or "NOT_SPECIFIED").upper()
+    catalogue_has_explicit_evidence = coverage in {
+        "FULLY_FUNDED_EXPLICIT",
+        "PARTIAL_FUNDING_EXPLICIT",
+        "AWARD_AMOUNT_PUBLISHED",
+        "COST_SHARING_REQUIRED",
+    }
+    official_assessment = _official_page_field_assessment(
+        metadata, "funding.description"
+    )
+    if official_assessment is not None:
+        evidence_status = str(
+            official_assessment.get("evidence_status") or ""
+        ).upper()
+        source_status = str(official_assessment.get("status") or "").upper()
+        if evidence_status in {"CONTRADICTORY", "STALE", "CONFIRMED"}:
+            return evidence_status
+        if source_status == "CONFLICTING":
+            return "CONTRADICTORY"
+        if evidence_status == "MISSING" or source_status == "MISSING":
+            # An absent statement on this page does not erase an explicit
+            # classification supported by another catalogue source.
+            return "CONFIRMED" if catalogue_has_explicit_evidence else "MISSING"
+        return "UNVERIFIED"
+
+    if catalogue_has_explicit_evidence:
+        return "CONFIRMED"
+    if coverage == "NOT_SPECIFIED":
+        return "MISSING"
+    if coverage == "NO_COST_SHARING_REPORTED":
+        return "UNVERIFIED"
+    return "UNVERIFIED"
+
+
 def _rank_catalog(
     items: list[dict[str, Any]],
     plan: dict[str, Any],
@@ -1461,8 +1571,9 @@ def _rank_catalog(
         target_audience = classification.get("target_audience", "NOT_SPECIFIED")
         student_relevance = classification.get("student_relevance", "UNKNOWN")
         funding = classification.get("funding_coverage", "NOT_SPECIFIED")
+        funding_evidence_status = _funding_evidence_status(funding, metadata)
         individual_candidate = _is_individual_candidate(classification, metadata)
-        benin_eligibility_status = _benin_eligibility_status(metadata)
+        benin_eligibility_status = _benin_eligibility_with_official_evidence(metadata)
 
         if (
             plan.get("require_benin_specific_eligibility")
@@ -1498,7 +1609,10 @@ def _rank_catalog(
 
         if (
             plan.get("require_explicit_full_funding")
-            and funding != "FULLY_FUNDED_EXPLICIT"
+            and (
+                funding != "FULLY_FUNDED_EXPLICIT"
+                or funding_evidence_status != "CONFIRMED"
+            )
         ):
             continue
 
@@ -1623,9 +1737,10 @@ def _rank_catalog(
                     "Un montant d'aide est publié, sans preuve de financement intégral ni de prise en charge individuelle."
                 )
             elif funding == "NO_COST_SHARING_REPORTED":
-                score += 1
+                score -= 2
                 reasons.append(
-                    "Aucun cofinancement n'est indiqué dans ce champ ; cela ne prouve pas un financement intégral."
+                    "L'absence de cofinancement signalée ne décrit pas les frais effectivement couverts ; "
+                    "le financement reste à confirmer."
                 )
             elif funding == "NOT_SPECIFIED":
                 score -= 10
@@ -1965,9 +2080,20 @@ def _result_item(
     benin_eligibility_status = (
         "NOT_STATED"
         if is_web_search_lead and not official_page_inspected
-        else _benin_eligibility_status(metadata)
+        else _benin_eligibility_with_official_evidence(metadata)
     )
     benin_eligibility_confirmed = benin_eligibility_status == "EXPLICITLY_CONFIRMED"
+    international_evidence_status = _classification_evidence_status(
+        international_status
+    )
+    benin_evidence_status = (
+        "CONTRADICTORY"
+        if benin_eligibility_status == "CONFLICTING_SIGNALS"
+        else "CONFIRMED"
+        if benin_eligibility_status in {"EXPLICITLY_CONFIRMED", "EXPLICITLY_RESTRICTED"}
+        else "MISSING"
+    )
+    funding_evidence_status = _funding_evidence_status(funding, metadata)
 
     official_page_inspected = (
         is_web_search_lead
@@ -1997,6 +2123,12 @@ def _result_item(
         )
     elif international_status == "EXPLICITLY_RESTRICTED":
         warnings.append("La classification source relève une restriction explicite.")
+    if benin_eligibility_status == "CONFLICTING_SIGNALS":
+        warnings.append(
+            "Les preuves concernant l'admissibilité des candidats béninois se contredisent. "
+            "Akin ne confirme ni n'exclut l'accès depuis le Bénin ; une vérification "
+            "officielle est nécessaire."
+        )
 
     student_preference = bool(
         plan.get("student_preference", plan.get("student_only", False))
@@ -2095,6 +2227,11 @@ def _result_item(
         )
     elif funding == "COST_SHARING_REQUIRED":
         warnings.append("La source indique un partage des coûts requis.")
+    elif funding == "NO_COST_SHARING_REPORTED":
+        warnings.append(
+            "Aucun cofinancement n'est signalé dans la classification, mais cela ne prouve pas "
+            "que tous les frais sont couverts."
+        )
 
     if candidate["related_category"]:
         warnings.append(
@@ -2128,12 +2265,15 @@ def _result_item(
     if plan.get("require_individual_applicant"):
         requested_criteria_confirmed &= individual_candidate
     if plan.get("funding_preference", plan.get("funding_request", False)):
-        requested_criteria_confirmed &= funding in {
-            "FULLY_FUNDED_EXPLICIT",
-            "PARTIAL_FUNDING_EXPLICIT",
-            "AWARD_AMOUNT_PUBLISHED",
-            "NO_COST_SHARING_REPORTED",
-        }
+        requested_criteria_confirmed &= (
+            funding_evidence_status == "CONFIRMED"
+            and funding in {
+                "FULLY_FUNDED_EXPLICIT",
+                "PARTIAL_FUNDING_EXPLICIT",
+                "AWARD_AMOUNT_PUBLISHED",
+                "COST_SHARING_REQUIRED",
+            }
+        )
     if level_compatibility == "LIKELY_NOT_YET_ELIGIBLE":
         requested_criteria_confirmed = False
     if not item.get("publication_url") or is_web_search_lead:
@@ -2276,14 +2416,22 @@ def _result_item(
             if individual_candidate
             else "NOT_STATED"
         ),
+        "individual_application_evidence_status": (
+            "CONFIRMED" if organization_only or individual_candidate else "MISSING"
+        ),
         "student_target_eligibility": (
             "EXPLICITLY_CONFIRMED" if student_target_confirmed else "NOT_STATED"
+        ),
+        "student_target_evidence_status": (
+            "CONFIRMED" if student_target_confirmed else "MISSING"
         ),
         "audience_segments": classification.get("audience_segments", []),
         "student_relevance": classification.get("student_relevance"),
         "student_relevance_score": classification.get("student_relevance_score"),
         "international_individual_eligibility": international_status,
+        "international_eligibility_evidence_status": international_evidence_status,
         "benin_specific_eligibility": benin_eligibility_status,
+        "benin_eligibility_evidence_status": benin_evidence_status,
         "source_verification_status": source_verification_status,
         "source_use_mode": source_use_mode,
         "origin_host": metadata.get("origin_host"),
@@ -2293,6 +2441,21 @@ def _result_item(
         ),
         "international_eligibility_label": _eligibility_label(international_status),
         "funding_coverage": funding,
+        "funding_evidence_status": funding_evidence_status,
+        "funding_evidence_source": (
+            "WEB_LINK_ONLY"
+            if is_web_search_lead and not official_page_inspected
+            else "OFFICIAL_PAGE_FIELD_ASSESSMENT"
+            if (
+                (assessment := _official_page_field_assessment(
+                    metadata, "funding.description"
+                ))
+                is not None
+                and str(assessment.get("evidence_status") or "").upper()
+                in {"CONFIRMED", "CONTRADICTORY", "STALE"}
+            )
+            else "CATALOGUE_CLASSIFICATION"
+        ),
         "funding_benefits": metadata.get("funding_benefits", []),
         "award_amount_text": metadata.get("award_amount_text"),
         "study_level": opportunity_study_level,
@@ -5001,13 +5164,40 @@ async def _inspect_official_page_leads(
                 )
                 if not equivalent:
                     evidence_status = "CONTRADICTORY"
-                    source_conflicts.append({
-                        "field_path": field_path,
-                        "existing_record_value": str(existing)[:240],
-                        "official_value": value[:240],
-                        "existing_record_source_url": str(item.get("publication_url") or "")[:2048],
-                        "official_source_url": fact["source_url"],
-                    })
+                    source_conflicts.append(
+                        {
+                            "field_path": field_path,
+                            "existing_record_value": str(existing)[:240],
+                            "official_value": value[:240],
+                            "existing_record_source_url": str(
+                                item.get("publication_url") or ""
+                            )[:2048],
+                            "official_source_url": fact["source_url"],
+                        }
+                    )
+            if field_path == "eligibility.countries":
+                existing_benin_status = _benin_eligibility_status(metadata)
+                official_benin_status = _benin_eligibility_status(
+                    {"eligibility_text": f"Eligible countries: {value}"}
+                )
+                if (
+                    existing_benin_status == "EXPLICITLY_RESTRICTED"
+                    and official_benin_status == "EXPLICITLY_CONFIRMED"
+                ):
+                    evidence_status = "CONTRADICTORY"
+                    source_conflicts.append(
+                        {
+                            "field_path": field_path,
+                            "existing_record_value": str(
+                                metadata.get("eligibility_text") or ""
+                            )[:240],
+                            "official_value": value[:240],
+                            "existing_record_source_url": str(
+                                item.get("publication_url") or ""
+                            )[:2048],
+                            "official_source_url": fact["source_url"],
+                        }
+                    )
             if field_path == "application.deadline":
                 deadline = _parse_source_date(value)
                 if deadline is not None and deadline < datetime.now(UTC).date():
@@ -5040,7 +5230,6 @@ async def _inspect_official_page_leads(
             metadata["close_date"] = explicit_values["application.deadline"]
         if "eligibility.countries" in explicit_values:
             metadata["geographic_eligibility"] = explicit_values["eligibility.countries"]
-            metadata["eligibility_text"] = "Pays éligibles : " + explicit_values["eligibility.countries"]
         if "opportunity.organizer" in explicit_values and not item.get("agency"):
             metadata["official_page_organizer"] = explicit_values["opportunity.organizer"]
 
@@ -5861,7 +6050,12 @@ async def execute_instruction(message: str) -> dict[str, Any]:
             item.get("benin_specific_eligibility") == status
             for item in catalog_result_items
         )
-        for status in ("EXPLICITLY_CONFIRMED", "EXPLICITLY_RESTRICTED", "NOT_STATED")
+        for status in (
+            "EXPLICITLY_CONFIRMED",
+            "EXPLICITLY_RESTRICTED",
+            "CONFLICTING_SIGNALS",
+            "NOT_STATED",
+        )
     }
     individual_application_breakdown = {
         status.lower(): sum(
