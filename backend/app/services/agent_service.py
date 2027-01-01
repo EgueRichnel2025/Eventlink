@@ -4686,6 +4686,57 @@ def _preferred_planned_query_index(
     )
 
 
+def _web_discovery_family_priority(
+    family: str, plan: dict[str, Any] | None
+) -> int:
+    """Score already-enabled source families against the observed search intent."""
+    if not plan:
+        return 0
+    categories = set(plan.get("categories") or [])
+    terms = {str(term).casefold() for term in plan.get("query_terms") or []}
+    score = 0
+    if family == "general_web":
+        score += 1
+    if family == "benin_west_africa_opportunity_portals":
+        score += 4 if plan.get("benin_preference") or plan.get("require_benin_specific_eligibility") else 0
+        if categories.intersection({"INTERNSHIP", "BUSINESS_SUPPORT", "COMPETITION", "TENDER"}):
+            score += 2
+    elif family == "international_organizations_humanitarian":
+        if categories.intersection({"INTERNSHIP", "RESEARCH_FUNDING", "OTHER_FUNDING", "SCHOLARSHIP", "FELLOWSHIP"}):
+            score += 4
+        if terms.intersection({"climate", "climat", "environment", "humanitarian"}):
+            score += 2
+    elif family == "universities_scholarships_research_training":
+        if categories.intersection({"SCHOLARSHIP", "FELLOWSHIP", "TRAINING", "RESEARCH_FUNDING"}):
+            score += 4
+        if categories.intersection({"HACKATHON", "COMPETITION"}):
+            score += 2
+    elif family == "african_opportunity_aggregators":
+        if categories.intersection({"BUSINESS_SUPPORT", "OTHER_FUNDING", "COMPETITION", "TENDER"}):
+            score += 4
+    return score
+
+
+def _prioritize_uncovered_web_families(
+    remaining: list[dict[str, Any]],
+    *,
+    plan: dict[str, Any] | None,
+    attempted_families: set[str],
+) -> list[dict[str, Any]]:
+    """Select the next untried family by intent fit, preserving stable tie order."""
+    indexed = list(enumerate(remaining))
+    indexed.sort(
+        key=lambda pair: (
+            -_web_discovery_family_priority(str(pair[1].get("family", "")), plan),
+            pair[0],
+        )
+    )
+    return [
+        detail for _index, detail in indexed
+        if str(detail.get("family", "")) not in attempted_families
+    ]
+
+
 def _build_planned_web_discovery_queries(
     planned_queries: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
@@ -4926,8 +4977,20 @@ async def _fetch_multi_source_web_discovery(
                 if isinstance(value, str) and value.strip()
             ]
 
-    for detail in query_details[:MAX_WEB_DISCOVERY_QUERIES]:
+    pending_details = list(query_details[:MAX_WEB_DISCOVERY_QUERIES])
+    attempted_families: set[str] = set()
+    discovery_iteration = 0
+    while pending_details and discovery_iteration < MAX_WEB_DISCOVERY_QUERIES:
+        if adaptive_query_enabled:
+            pending_details = _prioritize_uncovered_web_families(
+                pending_details, plan=plan, attempted_families=attempted_families
+            )
+        if not pending_details:
+            break
+        detail = pending_details.pop(0)
         family = detail["family"]
+        attempted_families.add(family)
+        discovery_iteration += 1
         expanded_query = detail["query"]
         query_adaptation = None
         if adaptive_query_enabled and (hard_constraints or soft_preferences):
@@ -4992,6 +5055,11 @@ async def _fetch_multi_source_web_discovery(
             seen_titles.append(title)
             metadata = item["metadata"]
             metadata["_akin_discovery_family"] = family
+            metadata["discovery_iteration"] = discovery_iteration
+            metadata["discovery_selection_reason"] = (
+                "intent_gap_replanning" if discovery_iteration > 1 and adaptive_query_enabled
+                else "initial_source_coverage"
+            )
             metadata["discovery_query"] = expanded_query
             metadata["discovery_relevance"] = relevance_quality
             metadata["discovery_relevance_score"] = relevance_score
