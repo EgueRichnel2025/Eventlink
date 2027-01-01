@@ -1981,6 +1981,14 @@ def _result_item(
                 "Le service officiel a refusé cette adresse de page. Akin ne présente "
                 "aucun fait extrait et conserve uniquement le lien découvert."
             ),
+            "INSPECTION_REJECTED": (
+                "Le service d'inspection a rejeté la demande. Akin conserve le lien "
+                "sans présenter la page comme vérifiée."
+            ),
+            "INSPECTION_FAILED": (
+                "L'inspection officielle n'a pas abouti. Akin conserve uniquement le "
+                "lien et ne déduit aucun fait de cette tentative."
+            ),
             "INVALID_RESPONSE": (
                 "La réponse du service d'inspection n'a pas respecté le contrat attendu. "
                 "Aucun fait officiel n'est retenu."
