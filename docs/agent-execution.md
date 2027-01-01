@@ -248,3 +248,15 @@ reprise dynamique effective du parcours réseau. L'orchestrateur devra, dans une
 étape ultérieure, consommer les décisions candidates en appliquant à nouveau les
 capacités activées, les dépendances, le budget, la provenance et les limites de
 sécurité avant toute nouvelle exécution.
+
+### Repli entre fournisseurs après indisponibilité du catalogue
+
+Si la lecture du catalogue échoue avant de fournir des données, Akin ne coupe plus
+l'exécution entière. Il conserve l'échec explicite du catalogue dans la trace et
+continue uniquement avec les fournisseurs secondaires déjà activés et autorisés
+(Web, X ou edX selon le plan et la configuration). La réponse reste `partial`,
+expose `catalog_warning` et indique que le catalogue n'a pas répondu. Les pistes
+secondaires gardent leur statut de liens non vérifiés et leurs règles de provenance.
+Une indisponibilité du catalogue est observée comme un échec, tandis qu'un parcours
+paginé incomplet reste un résultat partiel. Aucun fournisseur désactivé n'est activé
+pour compenser une panne.
