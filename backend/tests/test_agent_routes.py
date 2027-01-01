@@ -1104,3 +1104,84 @@ def test_agent_does_not_link_one_official_page_to_ambiguous_catalogue_urls(
     evidence = stored["official_page_evidence"][0]
     assert "catalogue_reference" not in evidence
     assert "official_page_evidence_linked_to_catalogue" not in stored["result_summary"]
+
+
+def test_agent_reuses_official_page_history_to_explain_observed_changes(
+    monkeypatch,
+) -> None:
+    mongo = AsyncMongoMockClient()
+    db = mongo["eventlink_agent_official_history_test"]
+    timestamps = iter(("2026-12-01T08:00:00Z", "2027-01-01T08:00:00Z"))
+    values = iter(("USD 5,000 / month", "USD 6,000 / month"))
+
+    async def fake_execute(_message: str) -> dict:
+        execution = _execution()
+        fetched_at = next(timestamps)
+        value = next(values)
+        page_url = "https://provider.example.test/fellowship"
+        execution["results"] = [
+            {
+                "source_item_id": f"web-search:source:{fetched_at}",
+                "official_page_inspection_status": "INSPECTED",
+                "official_page_storage_allowed": True,
+                "official_page_reporting_allowed": True,
+                "official_page_provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+                "official_page_url": page_url,
+                "official_page_fetched_at": fetched_at,
+                "official_page_field_statuses": [
+                    {
+                        "field_path": "funding.description",
+                        "status": "EXPLICIT",
+                        "evidence_status": "CONFIRMED",
+                    }
+                ],
+                "official_page_facts": [
+                    {
+                        "field_path": "funding.description",
+                        "status": "EXPLICIT",
+                        "value": value,
+                        "source_url": page_url,
+                        "observed_at": fetched_at,
+                        "locator": "body_text",
+                        "evidence_status": "CONFIRMED",
+                    }
+                ],
+            }
+        ]
+        return execution
+
+    monkeypatch.setattr(agent_routes, "execute_instruction", fake_execute)
+    with TestClient(_app(user_id="user-a", db=db)) as client:
+        first = client.post(
+            "/agent/messages", json={"message": "Recherche une opportunité"}
+        )
+        assert first.status_code == 200
+        conversation_id = first.json()["conversation_id"]
+        second = client.post(
+            "/agent/messages",
+            json={
+                "conversation_id": conversation_id,
+                "message": "Trouve une autre annonce",
+            },
+        )
+        assert second.status_code == 200
+
+        async def unexpected_search(_message: str) -> dict:
+            raise AssertionError("Saved official-page history must be reused")
+
+        monkeypatch.setattr(agent_routes, "execute_instruction", unexpected_search)
+        history = client.post(
+            "/agent/messages",
+            json={
+                "conversation_id": conversation_id,
+                "message": "Qu'est-ce qui a changé depuis le dernier contrôle ?",
+            },
+        )
+
+    assert history.status_code == 200
+    body = history.json()
+    assert body["execution"]["intent"] == "REVIEW_OFFICIAL_EVIDENCE_HISTORY"
+    assert body["result_summary"]["official_evidence_pages_compared"] == 1
+    assert "USD 5,000 / month" in body["assistant_message"]
+    assert "USD 6,000 / month" in body["assistant_message"]
+    assert body["result_summary"]["new_search_performed"] is False
