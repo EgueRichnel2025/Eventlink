@@ -272,3 +272,8 @@ Cette décision exige un nombre d'éléments observés strictement positif ; une
 tentative de recherche ou une source qui n'a rien renvoyé ne suffit pas. Elle ne
 requalifie jamais les liens Web en opportunités vérifiées et n'exécute pas de nouvel
 appel : elle décrit le repli qui a effectivement eu lieu pendant le parcours courant.
+
+### Adaptation bornée des requêtes Web
+
+- Après une réponse de recherche réussie mais vide, Akin peut reformuler les requêtes restantes en retirant des préférences souples (par exemple la préférence étudiant ou financement). Les contraintes strictes encodées par le plan (nationalité/éligibilité, candidature individuelle, etc.) sont réinjectées et ne sont jamais supprimées par cette adaptation.
+- Cette adaptation réutilise le budget initial de cinq requêtes Web : elle n'ajoute aucun appel. Les requêtes sont dédupliquées par empreinte, et une erreur fournisseur/quota/authentification ne déclenche pas de reformulation. La provenance des résultats conserve l'indication `query_adaptation` lorsqu'une variante élargie a été utilisée.
