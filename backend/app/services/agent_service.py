@@ -1874,23 +1874,40 @@ def _result_item(
 
     application_status = _application_status(item)
     publication_freshness = _publication_freshness(item)
-    deadline_source_status = next(
+    deadline_field_evidence = next(
         (
-            entry.get("status")
+            entry
             for entry in metadata.get("official_page_field_statuses", [])
             if entry.get("field_path") == "application.deadline"
         ),
-        None,
+        {},
     )
+    deadline_source_status = deadline_field_evidence.get("status")
+    deadline_evidence_status = deadline_field_evidence.get("evidence_status")
+    if official_page_inspected and deadline_evidence_status == "CONTRADICTORY":
+        warnings.append(
+            "Les sources ne donnent pas la même date limite. Aucune valeur n'est arbitrée automatiquement ; "
+            "vérifie les deux éléments auprès de l'organisateur."
+        )
+    elif official_page_inspected and deadline_evidence_status == "STALE":
+        warnings.append(
+            "La page officielle indique une date limite déjà passée. Cette preuve est obsolète ; "
+            "l'ouverture actuelle des candidatures n'est pas confirmée."
+        )
     if (
         _application_deadline(metadata) is None
         and application_status != "CONTINUOUS_APPLICATIONS"
     ):
-        if official_page_inspected and deadline_source_status == "CONFLICTING":
+        if official_page_inspected and (
+            deadline_source_status == "CONFLICTING"
+            or deadline_evidence_status == "CONTRADICTORY"
+        ):
             warnings.append(
                 "La page officielle présente plusieurs dates limites contradictoires. "
                 "Aucune date unique n'est retenue ; consulte la page AUF avant de candidater."
             )
+        elif deadline_evidence_status == "STALE":
+            pass
         elif is_web_search_lead and not official_page_inspected:
             warnings.append(
                 "La date limite n'a pas été examinée : Akin n'a présenté que le lien de la page."
@@ -2315,6 +2332,9 @@ def _result_item(
         "official_page_facts": metadata.get("official_page_facts", []),
         "official_page_field_statuses": metadata.get(
             "official_page_field_statuses", []
+        ),
+        "official_page_source_conflicts": metadata.get(
+            "official_page_source_conflicts", []
         ),
         "discovery_family": metadata.get("_akin_discovery_family"),
     }
@@ -4952,29 +4972,77 @@ async def _inspect_official_page_leads(
         metadata["official_page_facts"] = facts[:40]
         metadata["official_page_field_statuses"] = field_statuses[:20]
 
-        # Only use single values when the official page is unambiguous. A conflict
-        # remains visible as separate evidence and is never collapsed to one date.
-        explicit_values = {
-            fact["field_path"]: fact["value"]
-            for fact in facts
-            if fact["status"] == "EXPLICIT"
-            and status_by_path.get(fact["field_path"]) == "EXPLICIT"
+        # Reconcile official evidence with existing catalogue values before any
+        # promotion. An official page is not automatically newer or more reliable
+        # than a distinct catalogue fact; disagreements remain explicit conflicts.
+        existing_values = {
+            "application.opening_date": _application_open_date(metadata),
+            "application.deadline": _application_deadline(metadata),
+            "eligibility.countries": metadata.get("geographic_eligibility"),
+            "opportunity.organizer": item.get("agency") or metadata.get("official_page_organizer"),
+            "opportunity.location": metadata.get("location"),
         }
+        explicit_values: dict[str, str] = {}
+        source_conflicts: list[dict[str, str]] = []
+        for fact in facts:
+            field_path = fact["field_path"]
+            if fact["status"] != "EXPLICIT" or status_by_path.get(field_path) != "EXPLICIT":
+                continue
+            value = fact["value"]
+            evidence_status = "CONFIRMED"
+            existing = existing_values.get(field_path)
+            if existing is not None and str(existing).strip():
+                old_date = _parse_source_date(existing) if field_path.startswith("application.") else None
+                new_date = _parse_source_date(value) if field_path.startswith("application.") else None
+                equivalent = (
+                    old_date == new_date
+                    if old_date is not None and new_date is not None
+                    else _normalise(str(existing)) == _normalise(value)
+                )
+                if not equivalent:
+                    evidence_status = "CONTRADICTORY"
+                    source_conflicts.append({
+                        "field_path": field_path,
+                        "existing_record_value": str(existing)[:240],
+                        "official_value": value[:240],
+                        "existing_record_source_url": str(item.get("publication_url") or "")[:2048],
+                        "official_source_url": fact["source_url"],
+                    })
+            if field_path == "application.deadline":
+                deadline = _parse_source_date(value)
+                if deadline is not None and deadline < datetime.now(UTC).date():
+                    evidence_status = "STALE"
+            fact["evidence_status"] = evidence_status
+            if evidence_status == "CONFIRMED":
+                explicit_values[field_path] = value
+
+        for field_status in field_statuses:
+            matching = [fact for fact in facts if fact["field_path"] == field_status["field_path"]]
+            if field_status["status"] == "MISSING":
+                field_status["evidence_status"] = "MISSING"
+            elif field_status["status"] == "CONFLICTING" or any(
+                fact.get("evidence_status") == "CONTRADICTORY" for fact in matching
+            ):
+                field_status["evidence_status"] = "CONTRADICTORY"
+            elif any(fact.get("evidence_status") == "STALE" for fact in matching):
+                field_status["evidence_status"] = "STALE"
+            elif matching:
+                field_status["evidence_status"] = "CONFIRMED"
+            else:
+                field_status["evidence_status"] = "UNVERIFIED"
+
+        metadata["official_page_facts"] = facts[:40]
+        metadata["official_page_field_statuses"] = field_statuses[:20]
+        metadata["official_page_source_conflicts"] = source_conflicts[:20]
         if "application.opening_date" in explicit_values:
             metadata["open_date"] = explicit_values["application.opening_date"]
         if "application.deadline" in explicit_values:
             metadata["close_date"] = explicit_values["application.deadline"]
         if "eligibility.countries" in explicit_values:
-            metadata["geographic_eligibility"] = explicit_values[
-                "eligibility.countries"
-            ]
-            metadata["eligibility_text"] = (
-                "Pays éligibles : " + explicit_values["eligibility.countries"]
-            )
+            metadata["geographic_eligibility"] = explicit_values["eligibility.countries"]
+            metadata["eligibility_text"] = "Pays éligibles : " + explicit_values["eligibility.countries"]
         if "opportunity.organizer" in explicit_values and not item.get("agency"):
-            metadata["official_page_organizer"] = explicit_values[
-                "opportunity.organizer"
-            ]
+            metadata["official_page_organizer"] = explicit_values["opportunity.organizer"]
 
         inspected += 1
     return attempted, inspected
