@@ -278,3 +278,20 @@ appel : elle décrit le repli qui a effectivement eu lieu pendant le parcours co
 - Après une réponse de recherche réussie mais vide, Akin peut reformuler les requêtes restantes en retirant des préférences souples (par exemple la préférence étudiant ou financement). Les contraintes strictes encodées par le plan (nationalité/éligibilité, candidature individuelle, etc.) sont réinjectées et ne sont jamais supprimées par cette adaptation.
 - Cette adaptation réutilise le budget initial de cinq requêtes Web : elle n'ajoute aucun appel. Les requêtes sont dédupliquées par empreinte, et une erreur fournisseur/quota/authentification ne déclenche pas de reformulation. La provenance des résultats conserve l'indication `query_adaptation` lorsqu'une variante élargie a été utilisée.
 - Chaque piste Web reçoit aussi un signal interne de pertinence thématique (`RELEVANT`, `WEAK`, `IRRELEVANT` ou `UNASSESSED`) calculé à partir des thèmes du plan, sans utiliser le score du moteur comme preuve. Si un lot ne contient aucune correspondance forte, Akin peut adapter les requêtes restantes même si le fournisseur a renvoyé des pistes faibles. Les pistes restent non vérifiées et passent toujours par le classement/filtrage conservateur existant.
+
+### Replanification des familles de sources selon les lacunes — v1
+
+Lorsque la première recherche ne produit aucun résultat ou seulement des pistes
+sans pertinence thématique forte, Akin réordonne les familles de sources restantes
+selon l'intention et les catégories du plan : portails régionaux pour les besoins
+liés au Bénin et certaines catégories, organisations internationales pour les
+bourses/financements/stages, et réseaux universitaires pour les bourses, formations
+et la recherche. Les familles déjà tentées sont écartées de la sélection suivante.
+
+Cette replanification ne crée aucune capacité et n'active aucun fournisseur : elle
+réordonne uniquement les requêtes déjà construites à partir des familles configurées.
+Le plafond reste de cinq appels Web, les requêtes restent dédupliquées, et les
+contraintes strictes sont conservées lors de l'élargissement des termes souples.
+Chaque piste conserve son numéro d'itération et la raison de sélection afin de rendre
+le parcours auditable. Les signaux de pertinence orientent l'ordre des recherches,
+mais ne constituent jamais une preuve d'éligibilité ni une vérification officielle.
