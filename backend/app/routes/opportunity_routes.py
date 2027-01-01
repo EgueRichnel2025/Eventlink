@@ -1,6 +1,7 @@
 """Authenticated proxy routes for the curated external opportunity catalog."""
 
 import logging
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -8,7 +9,10 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.config.settings import settings
 from app.database.mongodb import get_database
-from app.schemas.opportunity_schemas import OpportunityCatalogPagePublic
+from app.schemas.opportunity_schemas import (
+    OpportunityCatalogItemPublic,
+    OpportunityCatalogPagePublic,
+)
 from app.schemas.opportunity_watch_schemas import (
     OpportunityWatchCreate,
     OpportunityWatchPublic,
@@ -92,11 +96,72 @@ async def enregistrer_suivi_opportunite(
     db: AsyncIOMotorDatabase = Depends(get_database),  # noqa: B008
 ) -> dict:
     """Save an explicit follow request; no background monitoring is implied."""
+    base_url = settings.OPPORTUNITY_AGENT_BASE_URL
+    try:
+        async with httpx.AsyncClient(
+            timeout=settings.OPPORTUNITY_AGENT_TIMEOUT_SECONDS,
+            follow_redirects=False,
+            trust_env=False,
+        ) as client:
+            response = await client.get(
+                f"{base_url}/api/v1/opportunities/by-id/{payload.source_item_id}",
+                headers=opportunity_agent_headers(),
+            )
+            if response.status_code == status.HTTP_404_NOT_FOUND:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Cette opportunité n'est plus disponible dans le catalogue approuvé.",
+                )
+            if response.status_code == status.HTTP_403_FORBIDDEN:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="La source n'autorise plus l'affichage de cette opportunité.",
+                )
+            response.raise_for_status()
+            item = OpportunityCatalogItemPublic.model_validate(response.json())
+    except HTTPException:
+        raise
+    except httpx.TimeoutException as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Impossible de vérifier l'opportunité auprès du catalogue.",
+        ) from exc
+    except httpx.HTTPStatusError as exc:
+        logger.warning(
+            "Opportunity lookup failed with HTTP %s.", exc.response.status_code
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Le catalogue d'opportunités est temporairement indisponible.",
+        ) from exc
+    except (httpx.RequestError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Le catalogue d'opportunités est temporairement indisponible.",
+        ) from exc
+
+    if (
+        item.source_item_id != payload.source_item_id
+        or item.source_id != payload.source_id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="L'identité de l'opportunité ne correspond pas au catalogue.",
+        )
+    parsed_url = urlsplit(item.publication_url or "")
+    if parsed_url.scheme != "https" or not parsed_url.hostname or parsed_url.username:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Cette opportunité ne possède pas de page officielle HTTPS exploitable.",
+        )
+
     watch = await save_watch(
         db,
         user_id=user_id,
-        source_item_id=payload.source_item_id,
-        source_id=payload.source_id,
+        source_item_id=item.source_item_id,
+        source_id=item.source_id,
+        publication_url=item.publication_url or "",
+        title=item.title,
     )
     return watch
 
