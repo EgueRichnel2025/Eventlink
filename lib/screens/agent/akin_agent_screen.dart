@@ -1265,6 +1265,9 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
     final type = result.isWebSearchLead
         ? 'Piste à vérifier'
         : switch (result.opportunityType) {
+            'JOB' => 'Emploi',
+            'TENDER' => 'Marché public',
+            'COMPETITION' => 'Concours / compétition',
             'SCHOLARSHIP' => 'Bourse',
             'FELLOWSHIP' => 'Fellowship',
             'INTERNSHIP' => 'Stage',
@@ -1320,6 +1323,71 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
                     style: const TextStyle(
                       color: Color(0xFF9A887D),
                       fontSize: 9,
+                    ),
+                  ),
+                ],
+                if ([
+                  result.employer,
+                  result.location,
+                  result.geographicEligibility,
+                  result.salaryLabel,
+                  result.contractType,
+                  result.experience,
+                  if (result.educationLevels.isNotEmpty)
+                    result.educationLevels.join(', '),
+                ].any((value) => value?.trim().isNotEmpty == true)) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    [
+                      if (result.employer?.trim().isNotEmpty == true)
+                        'Employeur : ${result.employer}',
+                      if (result.location?.trim().isNotEmpty == true)
+                        'Lieu : ' + result.location!,
+                      if (result.geographicEligibility?.trim().isNotEmpty ==
+                          true)
+                        'Zone géographique publiée : ' +
+                            result.geographicEligibility!,
+                      if (result.salaryLabel?.trim().isNotEmpty == true)
+                        'Rémunération publiée : ' + result.salaryLabel!,
+                      if (result.contractType?.trim().isNotEmpty == true)
+                        result.contractType!,
+                      if (result.experience?.trim().isNotEmpty == true)
+                        'Expérience : ${result.experience}',
+                      if (result.educationLevels.isNotEmpty)
+                        'Niveau : ${result.educationLevels.join(', ')}',
+                    ].join(' · '),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Color(0xFF78675D),
+                      fontSize: 9,
+                      height: 1.35,
+                    ),
+                  ),
+                ],
+                if (result.eligibilityNotice?.trim().isNotEmpty == true) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    result.eligibilityNotice!,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Color(0xFF986D3E),
+                      fontSize: 8,
+                      height: 1.3,
+                    ),
+                  ),
+                ],
+                if (result.warnings.isNotEmpty) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    result.warnings.take(2).join(' '),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Color(0xFF986D3E),
+                      fontSize: 8,
+                      height: 1.3,
                     ),
                   ),
                 ],

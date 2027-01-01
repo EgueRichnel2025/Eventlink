@@ -365,9 +365,8 @@ void main() {
     expect(find.textContaining('• CV à jour'), findsOneWidget);
     expect(find.textContaining('• Relevés de notes'), findsOneWidget);
     expect(find.textContaining('• Lettre de motivation'), findsOneWidget);
-    expect(find.text('Ouvrir le formulaire de candidature'), findsOneWidget);
+    expect(find.text('Accéder au portail AUF'), findsOneWidget);
     expect(find.text('Fondation Vallet'), findsOneWidget);
-    expect(find.textContaining('Extrait : « Organisé par'), findsOneWidget);
     expect(find.text('Source : eeia.bj'), findsNWidgets(11));
     expect(find.text('Vérification'), findsNothing);
     expect(find.text('Ce que le titre annonce (à confirmer)'), findsNothing);
@@ -430,4 +429,61 @@ void main() {
     );
     expect(find.textContaining('Consulte la source originale'), findsOneWidget);
   });
+
+  testWidgets(
+    'Akin separates The Stack attribution, listing and employer application links',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const result = AgentOpportunityResult(
+        title: 'Machine Learning Engineer',
+        sourceItemId: 'catalog:the-stack:machine-learning-engineer',
+        externalId: 'machine-learning-engineer-example-ai',
+        provider: 'The Stack',
+        agency: 'Example AI',
+        employer: 'Example AI',
+        publicationUrl: 'https://jobs.trythestack.co/jobs/machine-learning-engineer-example-ai',
+        applicationUrl: 'https://careers.example.org/jobs/ml-engineer',
+        attribution: 'Jobs from The Stack',
+        audienceSegments: ['INDIVIDUALS'],
+        evidence: [],
+        applicantTypes: ['Individuals'],
+      );
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: OpportunityListScreen(
+            navigationArgs: OpportunityListNavigationArgs(
+              initialQuery: 'Machine Learning Engineer',
+              akinResults: [result],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text(result.title), findsOneWidget);
+      await tester.tap(find.text(result.title));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Source de publication : '), findsOneWidget);
+      expect(find.text('The Stack'), findsOneWidget);
+      expect(
+        find.widgetWithText(TextButton, 'Jobs from The Stack'),
+        findsOneWidget,
+      );
+      expect(find.text('Consulter l’annonce officielle'), findsOneWidget);
+      expect(
+        find.widgetWithText(FilledButton, 'Candidater auprès de l’employeur'),
+        findsOneWidget,
+      );
+      final applicationButton = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'Candidater auprès de l’employeur'),
+      );
+      expect(applicationButton.onPressed, isNotNull);
+    },
+  );
 }

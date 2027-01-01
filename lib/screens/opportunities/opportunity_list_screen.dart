@@ -756,6 +756,9 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
   }
 
   String _agentOpportunityTypeLabel(String? value) => switch (value) {
+    'JOB' => 'Emploi',
+    'TENDER' => 'Marché public / appel d’offres',
+    'COMPETITION' => 'Concours / compétition',
     'SCHOLARSHIP' => 'Bourse',
     'FELLOWSHIP' => 'Bourse de recherche',
     'INTERNSHIP' => 'Stage',
@@ -953,6 +956,154 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
     _ => 'Information publiée',
   };
 
+  Widget _buildEdxCourseDetails(AgentOpportunityResult result) {
+    final hasDetails =
+        result.courseLanguages.isNotEmpty ||
+        result.courseLevel?.trim().isNotEmpty == true ||
+        result.courseEnrollmentStart?.trim().isNotEmpty == true ||
+        result.courseEnrollmentEnd?.trim().isNotEmpty == true ||
+        result.hasAuditTrack != null ||
+        result.courseRuns.isNotEmpty;
+    if (!hasDetails) return const SizedBox.shrink();
+
+    String levelLabel(String? level) => switch (level?.toLowerCase()) {
+      'introductory' => 'Débutant',
+      'beginner' => 'Débutant',
+      'intermediate' => 'Intermédiaire',
+      'advanced' => 'Avancé',
+      'mixed' => 'Tous niveaux',
+      _ => level ?? 'Non précisé',
+    };
+
+    String dateLabel(Object? value) {
+      final raw = value?.toString().trim();
+      if (raw == null || raw.isEmpty) return '';
+      final parsed = DateTime.tryParse(raw);
+      if (parsed == null) return raw;
+      final day = parsed.day.toString().padLeft(2, '0');
+      final month = parsed.month.toString().padLeft(2, '0');
+      return '$day/$month/${parsed.year}';
+    }
+
+    final runLines = <String>[];
+    for (final run in result.courseRuns.take(3)) {
+      final start = dateLabel(run['start']);
+      final end = dateLabel(run['end']);
+      final language = run['language']?.toString();
+      final pacing = run['pacing']?.toString();
+      final effortMin = run['min_effort_hours_per_week'];
+      final effortMax = run['max_effort_hours_per_week'];
+      final details = <String>[
+        if (start.isNotEmpty || end.isNotEmpty)
+          'Session : ${start.isEmpty ? 'début non indiqué' : start} – ${end.isEmpty ? 'fin non indiquée' : end}',
+        if (language?.isNotEmpty == true) 'Langue : $language',
+        if (pacing?.isNotEmpty == true) 'Rythme : $pacing',
+        if (effortMin is num && effortMax is num)
+          'Charge indicative : $effortMin–$effortMax h/semaine',
+        if (effortMin is num && effortMax == null)
+          'Charge indicative : au moins $effortMin h/semaine',
+      ];
+      if (details.isNotEmpty) runLines.add(details.join(' · '));
+
+      final seats = run['seats'];
+      if (seats is List) {
+        for (final rawSeat in seats.whereType<Map>().take(4)) {
+          final type = rawSeat['type']?.toString();
+          if (type == null || type.isEmpty) continue;
+          final price = rawSeat['price']?.toString();
+          final currency = rawSeat['currency']?.toString();
+          final hasPrice = price?.trim().isNotEmpty == true;
+          final priceLabel = hasPrice
+              ? ' — $price ${currency ?? ''}'.trimRight()
+              : ' — tarif non indiqué';
+          runLines.add('Formule $type$priceLabel');
+        }
+      }
+    }
+
+    return _akinResultSection(
+      title: 'Détails de la formation edX',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (result.courseLanguages.isNotEmpty)
+            _detailLine(
+              icon: Icons.language_rounded,
+              label: 'Langue(s) d’enseignement',
+              value: result.courseLanguages.join(' · '),
+            ),
+          if (result.courseLevel?.trim().isNotEmpty == true)
+            _detailLine(
+              icon: Icons.school_outlined,
+              label: 'Niveau annoncé',
+              value: levelLabel(result.courseLevel),
+            ),
+          if (result.courseEnrollmentStart?.trim().isNotEmpty == true ||
+              result.courseEnrollmentEnd?.trim().isNotEmpty == true)
+            _detailLine(
+              icon: Icons.event_available_outlined,
+              label: 'Période d’inscription au cours',
+              value:
+                  '${dateLabel(result.courseEnrollmentStart).isEmpty ? 'Début non indiqué' : dateLabel(result.courseEnrollmentStart)} – '
+                  '${dateLabel(result.courseEnrollmentEnd).isEmpty ? 'fin non indiquée' : dateLabel(result.courseEnrollmentEnd)}',
+            ),
+          if (result.hasFreeAuditTrack == true)
+            const Padding(
+              padding: EdgeInsets.only(top: AppSpacing.xs),
+              child: Text(
+                'Une formule d’audit est explicitement tarifée à 0 dans au moins une session. Les évaluations ou le certificat peuvent rester payants.',
+                style: TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 11,
+                  height: 1.4,
+                ),
+              ),
+            )
+          else if (result.hasAuditTrack == true)
+            const Padding(
+              padding: EdgeInsets.only(top: AppSpacing.xs),
+              child: Text(
+                'Une formule d’audit est signalée, mais son prix nul n’est pas confirmé dans les données reçues.',
+                style: TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 11,
+                  height: 1.4,
+                ),
+              ),
+            ),
+          if (result.hasPaidOrVerifiedTrack == true)
+            const Padding(
+              padding: EdgeInsets.only(top: AppSpacing.xs),
+              child: Text(
+                'Une formule vérifiée ou payante est également disponible ; son tarif peut varier selon la session.',
+                style: TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 11,
+                  height: 1.4,
+                ),
+              ),
+            ),
+          if (runLines.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.sm),
+            ...runLines.map(
+              (line) => Padding(
+                padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                child: Text(
+                  '• $line',
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 11,
+                    height: 1.4,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildAkinResultCard(AgentOpportunityResult result) {
     final isWebSearchLead = result.isWebSearchLead;
     final sourceAmounts = <String>[
@@ -1037,6 +1188,8 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
                 'Candidatures à venir'
               else if (result.applicationStatus == 'OPEN_UNTIL_DATE')
                 'Date limite connue · ouverture à confirmer',
+              if (result.provider?.trim().isNotEmpty == true)
+                'Source : ${result.provider}',
               if (result.agency?.trim().isNotEmpty == true)
                 result.agency!.replaceAll('\n', ' · '),
               if (result.matchLevel == 'POTENTIAL') 'Piste à vérifier',
@@ -1060,7 +1213,9 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
                 _detailLine(
                   icon: Icons.source_outlined,
                   label: 'Source de publication',
-                  value: _agentSourceHost(result.publicationUrl),
+                  value: result.provider?.trim().isNotEmpty == true
+                      ? result.provider!
+                      : _agentSourceHost(result.publicationUrl),
                 ),
                 if (result.agency?.trim().isNotEmpty == true) ...[
                   const SizedBox(height: AppSpacing.sm),
@@ -1070,6 +1225,20 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
                     value: result.agency!.replaceAll('\n', ' · '),
                   ),
                 ],
+                if (result.attribution?.trim().isNotEmpty == true) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  _detailLine(
+                    icon: Icons.info_outline_rounded,
+                    label: 'Attribution',
+                    value: result.attribution!,
+                  ),
+                ],
+                if (!isWebSearchLead &&
+                    result.provider == 'edX' &&
+                    (result.courseRuns.isNotEmpty ||
+                        result.courseLanguages.isNotEmpty ||
+                        result.hasAuditTrack != null))
+                  _buildEdxCourseDetails(result),
                 if (isWebSearchLead &&
                     !result.isOfficialPageInspected &&
                     result.titleSignals.isNotEmpty)
@@ -1100,11 +1269,32 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
                   _akinResultSection(
                     title: 'Vérification',
                     child: Text(
-                      'Piste découverte par recherche Web. La page d’origine n’a pas encore été consultée. ${result.attribution ?? 'Consulte la source originale.'}',
-                      style: TextStyle(
+                      result.officialPageInspectionStatus ==
+                              'REPORTING_NOT_APPROVED'
+                          ? 'La page officielle a été consultée par Akin, mais l’AUF n’a pas autorisé le partage des faits extraits dans cette réponse. Ouvre la page officielle pour consulter les informations directement.'
+                          : 'Piste découverte par recherche Web. La page d’origine n’a pas encore été consultée.',
+                      style: const TextStyle(
                         color: AppColors.textSecondary,
                         fontSize: 11,
                         height: 1.4,
+                      ),
+                    ),
+                  ),
+                if ((result.isOfficialPageInspected ||
+                        result.officialPageInspectionStatus ==
+                            'REPORTING_NOT_APPROVED') &&
+                    result.officialPageUrl?.isNotEmpty == true)
+                  _akinResultSection(
+                    title: 'Source officielle consultée',
+                    child: TextButton.icon(
+                      onPressed: () =>
+                          _openAgentNotice(result.officialPageUrl!),
+                      icon: const Icon(Icons.open_in_new_rounded, size: 15),
+                      label: const Text('Ouvrir la page officielle'),
+                      style: TextButton.styleFrom(
+                        padding: EdgeInsets.zero,
+                        alignment: Alignment.centerLeft,
+                        visualDensity: VisualDensity.compact,
                       ),
                     ),
                   ),
@@ -1122,6 +1312,65 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
                     ),
                   ),
                 if (result.isOfficialPageInspected &&
+                    result.officialPageFieldStatuses.any(
+                      (field) =>
+                          field['status']?.toString().toUpperCase() ==
+                          'CONFLICTING',
+                    ))
+                  _akinResultSection(
+                    title: 'Informations contradictoires',
+                    child: Text(
+                      result.officialPageFieldStatuses
+                              .where(
+                                (field) =>
+                                    field['status']?.toString().toUpperCase() ==
+                                    'CONFLICTING',
+                              )
+                              .map(
+                                (field) => _officialPageFactLabel(
+                                  field['field_path']?.toString(),
+                                ),
+                              )
+                              .toSet()
+                              .join(' · ') +
+                          ' : aucune valeur unique retenue. Consulte la page officielle.',
+                      style: const TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 11,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+                if (result.isOfficialPageInspected &&
+                    result.officialPageFieldStatuses.any(
+                      (field) =>
+                          field['status']?.toString().toUpperCase() ==
+                          'MISSING',
+                    ))
+                  _akinResultSection(
+                    title: 'Informations non précisées par la page',
+                    child: Text(
+                      result.officialPageFieldStatuses
+                          .where(
+                            (field) =>
+                                field['status']?.toString().toUpperCase() ==
+                                'MISSING',
+                          )
+                          .map(
+                            (field) => _officialPageFactLabel(
+                              field['field_path']?.toString(),
+                            ),
+                          )
+                          .toSet()
+                          .join(' · '),
+                      style: const TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 11,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+                if (result.isOfficialPageInspected &&
                     result.officialPageFacts.isNotEmpty)
                   _akinResultSection(
                     title: 'Faits relevés sur la page officielle',
@@ -1132,7 +1381,9 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
                             final fieldPath = fact['field_path']?.toString();
                             final label = _officialPageFactLabel(fieldPath);
                             final value = fact['value']?.toString() ?? '';
-                            final quote = fact['quote']?.toString() ?? '';
+                            final factStatus = fact['status']
+                                ?.toString()
+                                .toUpperCase();
                             final sourceUrl =
                                 fact['source_url']?.toString() ?? '';
                             final requirementItems =
@@ -1167,6 +1418,18 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
                                     ),
                                   ),
                                   const SizedBox(height: 2),
+                                  if (factStatus == 'CONFLICTING')
+                                    Padding(
+                                      padding: const EdgeInsets.only(bottom: 2),
+                                      child: Text(
+                                        'Éléments contradictoires : aucune valeur unique retenue',
+                                        style: TextStyle(
+                                          color: AppColors.textSecondary,
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
                                   if (isApplicationUrl)
                                     TextButton.icon(
                                       onPressed: () => _openAgentNotice(value),
@@ -1175,7 +1438,7 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
                                         size: 15,
                                       ),
                                       label: const Text(
-                                        'Ouvrir le formulaire de candidature',
+                                        'Accéder au portail AUF',
                                       ),
                                       style: TextButton.styleFrom(
                                         padding: EdgeInsets.zero,
@@ -1214,17 +1477,6 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
                                         height: 1.35,
                                       ),
                                     ),
-                                  if (quote.isNotEmpty && quote != value) ...[
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      'Extrait : « $quote »',
-                                      style: const TextStyle(
-                                        color: AppColors.textSecondary,
-                                        fontSize: 10,
-                                        height: 1.35,
-                                      ),
-                                    ),
-                                  ],
                                   if (sourceUrl.isNotEmpty)
                                     Text(
                                       'Source : ${_agentSourceHost(sourceUrl)}',
@@ -1473,15 +1725,41 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
                       color: AppColors.surfaceMuted,
                       borderRadius: BorderRadius.circular(AppRadius.card),
                     ),
-                    child: Text(
-                      'Mention d’attribution du fournisseur : ${result.attribution!.trim()}',
-                      textAlign: TextAlign.start,
-                      style: const TextStyle(
-                        color: AppColors.textSecondary,
-                        fontSize: 10,
-                        height: 1.35,
-                      ),
-                    ),
+                    child: result.provider == 'The Stack'
+                        ? Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Mention d’attribution du fournisseur :',
+                                style: TextStyle(
+                                  color: AppColors.textSecondary,
+                                  fontSize: 10,
+                                  height: 1.35,
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: () => _openAgentNotice(
+                                  'https://jobs.trythestack.co',
+                                ),
+                                style: TextButton.styleFrom(
+                                  padding: EdgeInsets.zero,
+                                  minimumSize: Size.zero,
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                child: const Text('Jobs from The Stack'),
+                              ),
+                            ],
+                          )
+                        : Text(
+                            'Mention d’attribution du fournisseur : ${result.attribution!.trim()}',
+                            textAlign: TextAlign.start,
+                            style: const TextStyle(
+                              color: AppColors.textSecondary,
+                              fontSize: 10,
+                              height: 1.35,
+                            ),
+                          ),
                   ),
                 ],
                 const SizedBox(height: AppSpacing.md),
@@ -1499,6 +1777,17 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
                     ),
                   ),
                 ),
+                if (result.applicationUrl?.trim().isNotEmpty == true) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: () => _openAgentNotice(result.applicationUrl),
+                      icon: const Icon(Icons.launch_rounded, size: 17),
+                      label: const Text('Candidater auprès de l’employeur'),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),

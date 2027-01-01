@@ -171,6 +171,10 @@ void main() {
         'official_page_description': 'Programme officiel.',
         'official_page_url': 'https://eeia.bj/programme',
         'official_page_fetched_at': '2026-12-30T12:00:00Z',
+        'official_page_field_statuses': [
+          {'field_path': 'eligibility.countries', 'status': 'MISSING'},
+          {'field_path': 'application.deadline', 'status': 'CONFLICTING'},
+        ],
         'official_page_facts': [
           {
             'field_path': 'opportunity.organizer',
@@ -188,6 +192,8 @@ void main() {
       expect(result.officialPageTitle, 'EEIA 2026');
       expect(result.officialPageFacts, hasLength(1));
       expect(result.officialPageFacts.single['value'], 'Fondation Vallet');
+      expect(result.officialPageFieldStatuses, hasLength(2));
+      expect(result.officialPageFieldStatuses.first['status'], 'MISSING');
     });
 
     test('decodes Benin, applicant and published award details', () {
@@ -215,6 +221,94 @@ void main() {
       expect(result.fundingBenefits, ['Research materials']);
     });
 
+    test('decodes ANPE job details and job classification', () {
+      final result = AgentOpportunityResult.fromJson({
+        'title': 'Directeur d’agence',
+        'opportunity_type': 'JOB',
+        'agency': 'ANPE Bénin — SIC@',
+        'employer': 'BOa',
+        'location': 'Cotonou',
+        'contract_type': 'Contrat à durée indéterminée',
+        'experience': '3 ans',
+        'education_levels': ['Licence'],
+        'professional_fields': ['Banque'],
+        'number_of_positions': 2,
+      });
+
+      expect(result.opportunityType, 'JOB');
+      expect(result.agency, 'ANPE Bénin — SIC@');
+      expect(result.employer, 'BOa');
+      expect(result.location, 'Cotonou');
+      expect(result.contractType, 'Contrat à durée indéterminée');
+      expect(result.experience, '3 ans');
+      expect(result.educationLevels, ['Licence']);
+      expect(result.professionalFields, ['Banque']);
+      expect(result.numberOfPositions, 2);
+    });
+
+    test(
+      'decodes Jobicy geographic eligibility and salary without losing caveats',
+      () {
+        final result = AgentOpportunityResult.fromJson({
+          'title': 'Data Engineer — Remote',
+          'agency': 'Jobicy',
+          'employer': 'Example Remote Inc.',
+          'geographic_eligibility': 'USA',
+          'eligibility_notice':
+              'La zone géographique est reprise telle que publiée par Jobicy.',
+          'contract_type': 'Full-Time, Contract',
+          'experience': 'Midweight',
+          'professional_fields': ['Engineering', 'Data Science'],
+          'salary_min': 50000,
+          'salary_max': 70000,
+          'salary_currency': 'USD',
+          'salary_period': 'yearly',
+          'close_date': null,
+        });
+
+        expect(result.agency, 'Jobicy');
+        expect(result.employer, 'Example Remote Inc.');
+        expect(result.geographicEligibility, 'USA');
+        expect(result.eligibilityNotice, contains('Jobicy'));
+        expect(result.contractType, 'Full-Time, Contract');
+        expect(result.experience, 'Midweight');
+        expect(result.professionalFields, ['Engineering', 'Data Science']);
+        expect(result.salaryMin, 50000);
+        expect(result.salaryMax, 70000);
+        expect(result.salaryLabel, '50000–70000 USD / yearly');
+        expect(result.closeDate, isNull);
+      },
+    );
+
+    test('decodes Remote OK metadata for Akin result cards', () {
+      final result = AgentOpportunityResult.fromJson({
+        'title': 'Sales Engineering Director - Emerging Markets',
+        'agency': 'Remote OK',
+        'employer': 'Zscaler',
+        'location': 'EMEA',
+        'eligibility_notice': "La localisation est reprise telle que publiée. Elle ne confirme pas à elle seule l'éligibilité d'un candidat au Bénin.",
+        'professional_fields': ['programming'],
+        'salary_min': null,
+        'salary_max': null,
+        'salary_currency': null,
+        'salary_period': null,
+        'publication_url': 'https://remoteok.com/remote-jobs/remote-sales-engineering-director-emerging-markets-zscaler-1139589',
+        'benin_specific_eligibility': 'NOT_STATED',
+      });
+
+      expect(result.agency, 'Remote OK');
+      expect(result.employer, 'Zscaler');
+      expect(result.location, 'EMEA');
+      expect(result.eligibilityNotice, contains('Bénin'));
+      expect(result.professionalFields, ['programming']);
+      expect(result.salaryLabel, isNull);
+      expect(result.beninSpecificEligibility, 'NOT_STATED');
+      expect(
+        result.publicationUrl,
+        startsWith('https://remoteok.com/remote-jobs/'),
+      );
+    });
+
     test(
       'does not classify official catalog results as Web discovery leads',
       () {
@@ -226,6 +320,68 @@ void main() {
         expect(result.isWebSearchLead, isFalse);
       },
     );
+
+    test(
+      'decodes edX course metadata and separates audit from paid certificates',
+      () {
+        final result = AgentOpportunityResult.fromJson({
+          'title': 'Introduction to Computer Science',
+          'provider': 'edX',
+          'agency': 'Harvard University',
+          'opportunity_type': 'LEARNING_RESOURCE',
+          'course_languages': ['en', 'fr'],
+          'course_level': 'introductory',
+          'course_enrollment_start': '2026-12-01T00:00:00Z',
+          'course_enrollment_end': '2027-03-01T00:00:00Z',
+          'has_audit_track': true,
+          'has_free_audit_track': true,
+          'has_paid_or_verified_track': true,
+          'course_runs': [
+            {
+              'language': 'en',
+              'pacing': 'self-paced',
+              'min_effort_hours_per_week': 4,
+              'max_effort_hours_per_week': 8,
+              'seats': [
+                {'type': 'audit', 'price': '0.00', 'currency': 'USD'},
+                {'type': 'verified', 'price': '149.00', 'currency': 'USD'},
+              ],
+            },
+          ],
+        });
+
+        expect(result.provider, 'edX');
+        expect(result.agency, 'Harvard University');
+        expect(result.opportunityType, 'LEARNING_RESOURCE');
+        expect(result.courseLanguages, ['en', 'fr']);
+        expect(result.courseLevel, 'introductory');
+        expect(result.courseEnrollmentStart, '2026-12-01T00:00:00Z');
+        expect(result.courseEnrollmentEnd, '2027-03-01T00:00:00Z');
+        expect(result.hasAuditTrack, isTrue);
+        expect(result.hasFreeAuditTrack, isTrue);
+        expect(result.hasPaidOrVerifiedTrack, isTrue);
+        expect(result.courseRuns, hasLength(1));
+        expect(result.courseRuns.single['seats'], hasLength(2));
+      },
+    );
+
+    test('decodes JubaJobs provider, attribution and listing link', () {
+      final result = AgentOpportunityResult.fromJson({
+        'title': 'WASH Programme Officer',
+        'provider': 'JubaJobs',
+        'agency': 'Example Relief Organisation',
+        'opportunity_type': 'JOB',
+        'publication_url': 'https://jubajobs.com/listings/401',
+        'attribution':
+            'Source : JubaJobs. Consultez la fiche JubaJobs pour les détails.',
+      });
+
+      expect(result.provider, 'JubaJobs');
+      expect(result.agency, 'Example Relief Organisation');
+      expect(result.opportunityType, 'JOB');
+      expect(result.publicationUrl, 'https://jubajobs.com/listings/401');
+      expect(result.attribution, contains('JubaJobs'));
+    });
   });
 
   test('decodes application availability and publication freshness', () {
@@ -254,6 +410,33 @@ void main() {
     );
     expect(result.publicationFreshness, 'RECENT_PUBLICATION');
   });
+
+  test(
+    'decodes The Stack employer application URL separately from listing URL',
+    () {
+      final result = AgentOpportunityResult.fromJson({
+        'title': 'Machine Learning Engineer',
+        'provider': 'The Stack',
+        'agency': 'Example AI',
+        'opportunity_type': 'JOB',
+        'publication_url': 'https://jobs.trythestack.co/jobs/machine-learning-engineer-example-ai',
+        'application_url': 'https://careers.example.org/jobs/ml-engineer',
+        'attribution': 'Jobs from The Stack — https://jobs.trythestack.co',
+      });
+
+      expect(result.provider, 'The Stack');
+      expect(result.agency, 'Example AI');
+      expect(
+        result.publicationUrl,
+        'https://jobs.trythestack.co/jobs/machine-learning-engineer-example-ai',
+      );
+      expect(
+        result.applicationUrl,
+        'https://careers.example.org/jobs/ml-engineer',
+      );
+      expect(result.attribution, contains('Jobs from The Stack'));
+    },
+  );
 
   group('AgentConversationDetail', () {
     test('restores messages and the latest persisted results', () {

@@ -110,8 +110,15 @@ class Settings:
         "OPPORTUNITY_AGENT_X_SEARCH_ENABLED",
         "false",
     ).strip().lower() in {"1", "true", "yes", "on"}
-    # Official-page inspection stays opt-in until provider host bindings and
-    # FETCH_DETAILS / ANALYZE_CONTENT / STORE_CONTENT scopes are approved.
+    # edX discovery calls the approved Course Catalog API only when a user searches
+    # for training. It is deliberately off until API credentials and source governance
+    # approval are configured on Opportunity Agent.
+    OPPORTUNITY_AGENT_EDX_DISCOVERY_ENABLED: bool = os.getenv(
+        "OPPORTUNITY_AGENT_EDX_DISCOVERY_ENABLED",
+        "false",
+    ).strip().lower() in {"1", "true", "yes", "on"}
+    # On-demand official-page inspection is opt-in. The upstream service must
+    # enforce an exact host allowlist and return only approved factual metadata.
     OPPORTUNITY_AGENT_OFFICIAL_PAGE_INSPECTION_ENABLED: bool = os.getenv(
         "OPPORTUNITY_AGENT_OFFICIAL_PAGE_INSPECTION_ENABLED",
         "false",
