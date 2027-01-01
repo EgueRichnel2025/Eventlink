@@ -45,6 +45,7 @@ _REPORTABLE_OFFICIAL_PAGE_FACT_FIELDS = frozenset(
         "opportunity.cohort_dates",
         "opportunity.dates",
         "eligibility.age",
+        "funding.description",
     }
 )
 RULES_VERSION = "akin-rules-v3"
@@ -4995,10 +4996,23 @@ def _select_official_page_inspection_candidates(
             if "eligibility.countries" not in existing_fields and not metadata.get("geographic_eligibility"):
                 score += 10
                 reasons.append("benin_eligibility_missing")
-        if plan.get("funding_preference") or plan.get("funding_request"):
+        funding_requested = bool(
+            plan.get("funding_preference")
+            or plan.get("funding_request")
+            or plan.get("require_explicit_full_funding")
+        )
+        if funding_requested:
             if "application.deadline" not in existing_fields and not metadata.get("close_date"):
                 score += 4
                 reasons.append("deadline_missing")
+            funding_assessment = _official_page_field_assessment(
+                metadata, "funding.description"
+            )
+            if funding_assessment is None or str(
+                funding_assessment.get("evidence_status") or ""
+            ).upper() in {"MISSING", "UNVERIFIED", "CONTRADICTORY"}:
+                score += 7
+                reasons.append("funding_evidence_gap")
         if not existing_fields:
             score += 3
             reasons.append("official_facts_not_yet_inspected")
