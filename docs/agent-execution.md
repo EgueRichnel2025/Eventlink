@@ -202,3 +202,26 @@ aux capacités actuellement implémentées. Les prochaines étapes sont la propo
 de plans multi-objectifs par le LLM avec validation stricte, puis la réévaluation
 et la replanification à partir des résultats intermédiaires. Toute action externe
 avec effet de bord restera exclue de l'autonomie et soumise à confirmation explicite.
+
+
+## Planification multi-objectifs par le modèle — v2.1
+
+Le planificateur Gemini version `2.1.0` peut désormais proposer une sélection de
+`reasoning_task_ids` parmi une liste fermée : découverte catalogue/Web/X/edX,
+qualification, vérification officielle, analyse d'éligibilité, analyse du
+financement, comparaison et synthèse. Cette sélection est intégrée au graphe
+`akin-reasoning-plan-v2`.
+
+Le modèle ne fournit jamais de code, d'URL d'outil ou de paramètres d'exécution.
+Le backend filtre les identifiants inconnus, impose les tâches fondamentales,
+respecte les capacités réellement activées et les catégories déterminées à partir
+du message utilisateur, puis reconstruit les dépendances et l'ordre topologique.
+Une sélection du modèle ne peut donc pas activer une source désactivée. Les demandes
+de comparaison, de confirmation d'éligibilité et de financement sont conservées
+comme tâches d'analyse distinctes avant la synthèse.
+
+En mode règles ou lorsque Gemini est indisponible, le graphe déterministe précédent
+reste le repli. Les tâches analytiques sont pour l'instant des étapes de planification
+et de synthèse dans le graphe ; elles ne prétendent pas constituer des outils
+indépendants ni effectuer des vérifications supplémentaires au-delà des preuves
+réellement présentes dans les résultats.
