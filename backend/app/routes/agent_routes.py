@@ -27,8 +27,12 @@ from app.services.catalog_opportunity_history import (
     build_catalog_opportunity_follow_up,
     project_catalog_opportunity_for_history,
 )
+from app.services.conversation_opportunity_evidence_comparison import (
+    build_conversation_opportunity_evidence_comparison,
+)
 from app.services.official_page_history import (
     build_official_evidence_follow_up,
+    official_page_urls_match,
     project_official_page_evidence_for_history,
 )
 from app.utils.dependencies import get_current_user_id
@@ -221,7 +225,11 @@ async def envoyer_message(
 
     try:
         prior_executions = document.get("executions", [])
-        execution = build_catalog_opportunity_comparison(message, prior_executions)
+        execution = build_conversation_opportunity_evidence_comparison(
+            message, prior_executions
+        )
+        if execution is None:
+            execution = build_catalog_opportunity_comparison(message, prior_executions)
         if execution is None:
             execution = build_official_evidence_follow_up(message, prior_executions)
         if execution is None:
@@ -262,6 +270,7 @@ async def envoyer_message(
     # their own storage/display approvals.
     transient_results_not_retained = 0
     official_page_evidence_retained = 0
+    official_page_evidence_linked = 0
     official_page_evidence: list[dict[str, Any]] = []
     seen_official_evidence: set[tuple[str, str, str]] = set()
     catalog_opportunities_retained = 0
@@ -269,6 +278,26 @@ async def envoyer_message(
     seen_catalog_opportunities: set[str] = set()
     observed_at = stored_execution.get("completed_at")
     stored_results = stored_execution.get("results")
+    catalogue_candidates: list[dict[str, Any]] = []
+    seen_catalogue_candidate_ids: set[str] = set()
+    if isinstance(stored_results, list):
+        for candidate_result in stored_results:
+            if len(catalogue_candidates) >= 5:
+                break
+            if not isinstance(candidate_result, dict):
+                continue
+            candidate_id = candidate_result.get("source_item_id")
+            if isinstance(candidate_id, str) and candidate_id.startswith("web-search:"):
+                continue
+            candidate = project_catalog_opportunity_for_history(
+                candidate_result, observed_at=observed_at
+            )
+            if (
+                candidate is not None
+                and candidate["source_item_id"] not in seen_catalogue_candidate_ids
+            ):
+                seen_catalogue_candidate_ids.add(candidate["source_item_id"])
+                catalogue_candidates.append(candidate)
     if isinstance(stored_results, list):
         retained_results = []
         for result in stored_results:
@@ -279,7 +308,20 @@ async def envoyer_message(
                 "web-search:"
             ):
                 transient_results_not_retained += 1
-                evidence = project_official_page_evidence_for_history(result)
+                matching_catalogue = [
+                    candidate
+                    for candidate in catalogue_candidates
+                    if official_page_urls_match(
+                        result.get("official_page_url"),
+                        candidate.get("publication_url"),
+                    )
+                ]
+                evidence = project_official_page_evidence_for_history(
+                    result,
+                    catalogue_reference=(
+                        matching_catalogue[0] if len(matching_catalogue) == 1 else None
+                    ),
+                )
                 if evidence is not None:
                     identity = (
                         evidence["provider_source_id"],
@@ -292,6 +334,8 @@ async def envoyer_message(
                     ):
                         seen_official_evidence.add(identity)
                         official_page_evidence.append(evidence)
+                        if evidence.get("catalogue_reference") is not None:
+                            official_page_evidence_linked += 1
                 continue
             retained_results.append(result)
             catalogue_snapshot = project_catalog_opportunity_for_history(
@@ -332,6 +376,13 @@ async def envoyer_message(
                 **(
                     {"official_page_evidence_retained": official_page_evidence_retained}
                     if official_page_evidence_retained
+                    else {}
+                ),
+                **(
+                    {
+                        "official_page_evidence_linked_to_catalogue": official_page_evidence_linked
+                    }
+                    if official_page_evidence_linked
                     else {}
                 ),
                 **(

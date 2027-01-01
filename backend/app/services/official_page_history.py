@@ -43,6 +43,7 @@ def _page_identity(value: object) -> tuple[str, str, int | None, str, str] | Non
         return None
     if (
         parsed.scheme.lower() != "https"
+        or any(ord(char) < 32 for char in value)
         or not hostname
         or parsed.username is not None
         or parsed.password is not None
@@ -57,6 +58,12 @@ def _page_identity(value: object) -> tuple[str, str, int | None, str, str] | Non
     )
 
 
+def official_page_urls_match(left: object, right: object) -> bool:
+    """Match only identical HTTPS page identities (host case/default port/fragment normalized)."""
+    left_identity = _page_identity(left)
+    return left_identity is not None and left_identity == _page_identity(right)
+
+
 def _aware_timestamp(value: object) -> bool:
     if not isinstance(value, str) or not value.strip() or len(value) > 64:
         return False
@@ -68,7 +75,7 @@ def _aware_timestamp(value: object) -> bool:
 
 
 def project_official_page_evidence_for_history(
-    result: object,
+    result: object, *, catalogue_reference: object = None
 ) -> dict | None:
     """Retain only facts whose source has approved both storage and reporting.
 
@@ -174,19 +181,43 @@ def project_official_page_evidence_for_history(
 
     if not facts and not statuses:
         return None
-    return {
+    snapshot = {
         "provider_source_id": provider_source_id,
         "page_url": str(page_url).strip(),
         "fetched_at": str(fetched_at).strip(),
         "field_statuses": statuses,
         "facts": facts,
     }
+    if isinstance(catalogue_reference, dict):
+        reference_id = catalogue_reference.get("source_item_id")
+        reference_title = catalogue_reference.get("title")
+        reference_url = catalogue_reference.get("publication_url")
+        reference_observed_at = catalogue_reference.get("observed_at")
+        if (
+            isinstance(reference_id, str)
+            and 0 < len(reference_id) <= 256
+            and not reference_id.startswith("web-search:")
+            and not any(ord(char) < 32 for char in reference_id)
+            and isinstance(reference_title, str)
+            and 0 < len(reference_title.strip()) <= 180
+            and not any(ord(char) < 32 for char in reference_title)
+            and _page_identity(reference_url) == page_key
+            and _aware_timestamp(reference_observed_at)
+        ):
+            snapshot["catalogue_reference"] = {
+                "source_item_id": reference_id.strip(),
+                "title": reference_title.strip(),
+                "publication_url": str(reference_url).strip(),
+                "observed_at": str(reference_observed_at).strip(),
+            }
+    return snapshot
 
 
 __all__ = [
     "build_official_evidence_follow_up",
     "collect_official_evidence_from_history",
     "project_official_page_evidence_for_history",
+    "official_page_urls_match",
 ]
 
 
@@ -313,16 +344,38 @@ def collect_official_evidence_from_history(
                 )
             if not facts and not statuses:
                 continue
+            snapshot = {
+                "provider_source_id": provider_id,
+                "page_url": str(page_url).strip(),
+                "fetched_at": str(fetched_at).strip(),
+                "facts": facts,
+                "field_statuses": statuses,
+            }
+            raw_reference = entry.get("catalogue_reference")
+            if isinstance(raw_reference, dict):
+                reference_id = raw_reference.get("source_item_id")
+                reference_title = raw_reference.get("title")
+                reference_url = raw_reference.get("publication_url")
+                reference_observed_at = raw_reference.get("observed_at")
+                if (
+                    isinstance(reference_id, str)
+                    and 0 < len(reference_id) <= 256
+                    and not reference_id.startswith("web-search:")
+                    and not any(ord(char) < 32 for char in reference_id)
+                    and isinstance(reference_title, str)
+                    and 0 < len(reference_title.strip()) <= 180
+                    and not any(ord(char) < 32 for char in reference_title)
+                    and _page_identity(reference_url) == page_key
+                    and _aware_timestamp(reference_observed_at)
+                ):
+                    snapshot["catalogue_reference"] = {
+                        "source_item_id": reference_id.strip(),
+                        "title": reference_title.strip(),
+                        "publication_url": str(reference_url).strip(),
+                        "observed_at": str(reference_observed_at).strip(),
+                    }
             seen.add(identity)
-            collected.append(
-                {
-                    "provider_source_id": provider_id,
-                    "page_url": str(page_url).strip(),
-                    "fetched_at": str(fetched_at).strip(),
-                    "facts": facts,
-                    "field_statuses": statuses,
-                }
-            )
+            collected.append(snapshot)
             if len(collected) >= limit:
                 return collected
     return collected
