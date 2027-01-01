@@ -1,0 +1,596 @@
+"""Compact, allowlisted conversation memory for classified catalogue opportunities."""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from datetime import UTC, datetime
+from typing import Any
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+_ALLOWED_APPLICATION_STATUSES = frozenset(
+    {
+        "CLOSED",
+        "UPCOMING",
+        "CONTINUOUS_APPLICATIONS",
+        "OPEN_UNTIL_DATE",
+        "DEADLINE_NOT_SPECIFIED",
+    }
+)
+_ALLOWED_FRESHNESS = frozenset(
+    {
+        "RECENT_PUBLICATION",
+        "OLD_PUBLICATION_STATUS_UNCONFIRMED",
+        "OLD_PUBLICATION_WITH_APPLICATION_STATUS",
+        "PUBLICATION_DATE_UNKNOWN",
+    }
+)
+_ALLOWED_ELIGIBILITY = frozenset(
+    {
+        "EXPLICITLY_ALLOWED",
+        "EXPLICITLY_RESTRICTED",
+        "EXPLICITLY_CONFIRMED",
+        "NOT_STATED",
+        "CONFLICTING_SIGNALS",
+    }
+)
+_ALLOWED_EVIDENCE = frozenset(
+    {"CONFIRMED", "MISSING", "CONTRADICTORY", "UNVERIFIED", "STALE"}
+)
+_ALLOWED_FUNDING = frozenset(
+    {
+        "FULLY_FUNDED_EXPLICIT",
+        "PARTIAL_FUNDING_EXPLICIT",
+        "AWARD_AMOUNT_PUBLISHED",
+        "COST_SHARING_REQUIRED",
+        "NO_COST_SHARING_REPORTED",
+        "NOT_SPECIFIED",
+    }
+)
+_ALLOWED_MATCH = frozenset({"STRONG", "POTENTIAL"})
+_ALLOWED_CONFIDENCE = frozenset({"HIGH", "MEDIUM", "LOW"})
+_TEXT_FIELDS = {
+    "external_id": 160,
+    "title": 180,
+    "agency": 120,
+    "employer": 120,
+    "location": 120,
+    "geographic_eligibility": 160,
+    "contract_type": 100,
+    "experience": 100,
+    "published_at": 64,
+    "source_updated_at": 64,
+    "open_date": 64,
+    "close_date": 64,
+    "program_start_date": 64,
+    "program_end_date": 64,
+    "cohort_label": 100,
+    "application_status_label": 140,
+    "provider": 60,
+    "course_level": 80,
+    "opportunity_type": 60,
+    "target_audience": 80,
+    "student_relevance": 60,
+    "salary_currency": 12,
+    "salary_period": 24,
+    "international_individual_eligibility": 40,
+    "benin_specific_eligibility": 40,
+    "individual_application_eligibility": 40,
+    "student_target_eligibility": 40,
+    "funding_coverage": 50,
+    "funding_evidence_status": 30,
+    "study_level": 60,
+    "level_compatibility": 60,
+    "confidence": 20,
+    "match_level": 20,
+}
+_LIST_FIELDS = {
+    "education_levels": 8,
+    "professional_fields": 10,
+    "audience_segments": 10,
+    "applicant_types": 10,
+    "course_languages": 8,
+}
+_BENEFIT_TERMS = {
+    "Tuition support": ("tuition", "school fee", "frais de scolarite"),
+    "Accommodation": ("accommodation", "housing", "hebergement", "logement"),
+    "Travel support": ("travel", "flight", "transport", "voyage", "deplacement"),
+    "Insurance": ("insurance", "assurance"),
+    "Stipend": ("stipend", "allowance", "bourse mensuelle", "allocation"),
+    "Meals": ("meal", "food", "repas", "restauration"),
+    "Research costs": ("research cost", "research expenses", "frais de recherche"),
+    "Relocation": ("relocation", "installation"),
+}
+_FOLLOW_UP_CUES = re.compile(
+    r"^\s*(?:et|alors)\b|\b(?:pour cette|pour celui|pour celle|dans ce cas|"
+    r"qu'en est il|qu'en est-il|rappelle|rappeler|tu as dit|tu avais trouve|"
+    r"cette bourse|ce programme|cette offre|cet appel|celle ci|celui ci|"
+    r"la meme|l'offre|cette opportunite)\b"
+)
+_NEW_SEARCH_CUES = re.compile(
+    r"\b(?:trouve|chercher|cherche|recherche|liste|autres|nouvelle|nouveau|"
+    r"similaires|opportunites|annonces)\b"
+)
+
+
+def _normalise(value: str) -> str:
+    text = unicodedata.normalize("NFD", value.casefold())
+    return "".join(char for char in text if unicodedata.category(char) != "Mn")
+
+
+def _valid_https_url(value: object) -> bool:
+    if not isinstance(value, str) or not value.strip() or len(value) > 2048:
+        return False
+    try:
+        parsed = urlsplit(value.strip())
+        _ = parsed.port
+    except ValueError:
+        return False
+    return (
+        parsed.scheme.lower() == "https"
+        and bool(parsed.hostname)
+        and parsed.username is None
+        and parsed.password is None
+        and not any(ord(char) < 32 for char in value)
+    )
+
+
+def _valid_timestamp(value: object) -> bool:
+    if not isinstance(value, str) or not value.strip() or len(value) > 64:
+        return False
+    try:
+        parsed = datetime.fromisoformat(value.strip())
+    except ValueError:
+        return False
+    return parsed.tzinfo is not None and parsed.utcoffset() is not None
+
+
+def _bounded_text(value: object, max_length: int) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    if (
+        not cleaned
+        or len(cleaned) > max_length
+        or any(ord(char) < 32 for char in cleaned)
+    ):
+        return None
+    return cleaned
+
+
+def _bounded_list(value: object, limit: int) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    collected: list[str] = []
+    for item in value[:limit]:
+        text = _bounded_text(item, 80)
+        if text is not None and text not in collected:
+            collected.append(text)
+    return collected
+
+
+def project_catalog_opportunity_for_history(
+    result: object, *, observed_at: object
+) -> dict[str, Any] | None:
+    """Project one classified catalogue result to a bounded, non-prose snapshot."""
+    if not isinstance(result, dict):
+        return None
+    source_item_id = result.get("source_item_id")
+    if (
+        result.get("source_verification_status") != "CATALOG_SOURCE_CLASSIFICATION"
+        or not isinstance(source_item_id, str)
+        or not source_item_id.strip()
+        or source_item_id.startswith("web-search:")
+        or len(source_item_id) > 256
+        or not _valid_https_url(result.get("publication_url"))
+        or not _valid_timestamp(observed_at)
+    ):
+        return None
+    title = _bounded_text(result.get("title"), _TEXT_FIELDS["title"])
+    if title is None:
+        return None
+
+    snapshot: dict[str, Any] = {
+        "source_verification_status": "CATALOG_SOURCE_CLASSIFICATION",
+        "source_item_id": source_item_id.strip(),
+        "title": title,
+        "publication_url": result["publication_url"].strip(),
+        "observed_at": str(observed_at).strip(),
+    }
+    for field, max_length in _TEXT_FIELDS.items():
+        if field in {"title", "attribution"}:
+            continue
+        value = _bounded_text(result.get(field), max_length)
+        if value is not None:
+            snapshot[field] = value
+    for field, limit in _LIST_FIELDS.items():
+        values = _bounded_list(result.get(field), limit)
+        if values:
+            snapshot[field] = values
+    raw_benefits = result.get("funding_benefits")
+    if isinstance(raw_benefits, list):
+        benefits: list[str] = []
+        for raw_benefit in raw_benefits[:20]:
+            text = _bounded_text(raw_benefit, 120)
+            if text is None:
+                continue
+            normalized = _normalise(text)
+            for label, terms in _BENEFIT_TERMS.items():
+                if any(term in normalized for term in terms) and label not in benefits:
+                    benefits.append(label)
+        if benefits:
+            snapshot["funding_benefits"] = benefits[:10]
+
+    application_status = str(result.get("application_status") or "").upper()
+    if application_status in _ALLOWED_APPLICATION_STATUSES:
+        snapshot["application_status"] = application_status
+    freshness = str(result.get("publication_freshness") or "").upper()
+    if freshness in _ALLOWED_FRESHNESS:
+        snapshot["publication_freshness"] = freshness
+    for field in (
+        "international_individual_eligibility",
+        "benin_specific_eligibility",
+        "individual_application_eligibility",
+        "student_target_eligibility",
+    ):
+        value = str(result.get(field) or "").upper()
+        if value in _ALLOWED_ELIGIBILITY:
+            snapshot[field] = value
+    for field in (
+        "international_eligibility_evidence_status",
+        "benin_eligibility_evidence_status",
+        "individual_application_evidence_status",
+        "student_target_evidence_status",
+        "funding_evidence_status",
+    ):
+        value = str(result.get(field) or "").upper()
+        if value in _ALLOWED_EVIDENCE:
+            snapshot[field] = value
+    funding = str(result.get("funding_coverage") or "").upper()
+    if funding in _ALLOWED_FUNDING:
+        snapshot["funding_coverage"] = funding
+    confidence = str(result.get("confidence") or "").upper()
+    if confidence in _ALLOWED_CONFIDENCE:
+        snapshot["confidence"] = confidence
+    match_level = str(result.get("match_level") or "").upper()
+    if match_level in _ALLOWED_MATCH:
+        snapshot["match_level"] = match_level
+    score = result.get("student_relevance_score")
+    if isinstance(score, int) and not isinstance(score, bool) and 0 <= score <= 100:
+        snapshot["student_relevance_score"] = score
+
+    for field in ("award_floor", "award_ceiling", "salary_min", "salary_max"):
+        value = result.get(field)
+        if (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and 0 <= value <= 10**12
+        ):
+            snapshot[field] = value
+    if result.get("has_free_audit_track") is True:
+        snapshot["has_free_audit_track"] = True
+    if result.get("has_audit_track") is True:
+        snapshot["has_audit_track"] = True
+    if result.get("has_paid_or_verified_track") is True:
+        snapshot["has_paid_or_verified_track"] = True
+    for field in ("application_url",):
+        if _valid_https_url(result.get(field)):
+            snapshot[field] = result[field].strip()
+    return snapshot
+
+
+def collect_catalog_opportunities_from_history(
+    executions: object, *, limit: int = 5
+) -> list[dict[str, Any]]:
+    """Return recent allowlisted snapshots only; ignore legacy raw catalogue results."""
+    if not isinstance(executions, list) or limit < 1:
+        return []
+    collected: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for execution in reversed(executions):
+        if not isinstance(execution, dict):
+            continue
+        entries = execution.get("catalog_opportunity_memory")
+        if not isinstance(entries, list):
+            continue
+        for entry in reversed(entries):
+            snapshot = project_catalog_opportunity_for_history(
+                entry,
+                observed_at=entry.get("observed_at")
+                if isinstance(entry, dict)
+                else None,
+            )
+            if snapshot is None:
+                continue
+            identity = snapshot["source_item_id"]
+            if identity in seen:
+                continue
+            seen.add(identity)
+            collected.append(snapshot)
+            if len(collected) >= limit:
+                return collected
+    return collected
+
+
+def build_catalog_opportunity_follow_up(
+    message: str, executions: object
+) -> dict[str, Any] | None:
+    """Answer narrow questions from previously saved classified catalogue snapshots."""
+    normalized = _normalise(message)
+    if not _FOLLOW_UP_CUES.search(normalized) or _NEW_SEARCH_CUES.search(normalized):
+        return None
+    records = collect_catalog_opportunities_from_history(executions)
+    if not records:
+        return None
+
+    topic_cues = {
+        "date limite": ("date limite", "deadline", "echeance", "cloture"),
+        "ouverture": ("ouverture", "commence", "debut des candidatures"),
+        "logement": ("logement", "hebergement", "accommodation", "housing"),
+        "transport": ("transport", "deplacement", "voyage"),
+        "restauration": ("restauration", "repas", "nourriture"),
+        "rémunération": ("salaire", "remuneration", "pay", "salary", "wage"),
+        "dates du programme": (
+            "dates du programme",
+            "debut du programme",
+            "fin du programme",
+            "cohorte",
+        ),
+        "niveau d’études": ("niveau d'etudes", "niveau scolaire", "diplome"),
+        "financement": (
+            "financement",
+            "finance",
+            "montant",
+            "frais",
+            "bourse",
+            "allocation",
+        ),
+        "béninois": ("benin", "beninois", "beninoise", "nationalite"),
+        "international": ("international", "etranger", "etrangere", "pays"),
+        "étudiants": ("etudiant", "etudiante", "etudiants", "eleves"),
+        "candidature individuelle": ("individuel", "individuelle", "personne seule"),
+        "lieu": ("lieu", "ville", "localisation"),
+        "domaine": ("domaine", "secteur", "discipline", "specialite"),
+    }
+    topic = next(
+        (
+            label
+            for label, cues in topic_cues.items()
+            if any(cue in normalized for cue in cues)
+        ),
+        None,
+    )
+
+    def add(lines: list[str], label: str, value: object) -> None:
+        if isinstance(value, str) and value.strip():
+            lines.append(f"- {label} : {value.strip()}")
+        elif isinstance(value, list) and value:
+            lines.append(f"- {label} : {', '.join(str(item) for item in value)}")
+
+    lines = [
+        "J’ai retrouvé une ou plusieurs fiches du catalogue déjà examinées dans cette conversation. Les éléments ci-dessous sont un instantané à la date indiquée, pas une nouvelle vérification."
+    ]
+    for index, record in enumerate(records, start=1):
+        observed = datetime.fromisoformat(record["observed_at"])
+        age_days = (datetime.now(UTC) - observed.astimezone(UTC)).days
+        lines.append(
+            f"\nFiche {index} — {record['title']} (examinée le {observed.date().isoformat()})."
+        )
+        if age_days > 30:
+            lines.append(
+                "- Attention : cette observation date de plus de 30 jours ; le statut actuel doit être revérifié."
+            )
+        if record.get("publication_freshness", "").startswith("OLD_"):
+            lines.append(
+                "- La publication était déjà signalée comme ancienne lors de cet examen."
+            )
+
+        before = len(lines)
+        if topic == "date limite":
+            add(lines, "Date limite enregistrée", record.get("close_date"))
+            add(lines, "Statut enregistré", record.get("application_status_label"))
+            if not record.get("close_date"):
+                lines.append(
+                    "- Aucune date limite n’était enregistrée dans cette fiche."
+                )
+        elif topic == "ouverture":
+            add(lines, "Date d’ouverture enregistrée", record.get("open_date"))
+            add(lines, "Statut enregistré", record.get("application_status_label"))
+            if not record.get("open_date"):
+                lines.append(
+                    "- Aucune date d’ouverture n’était enregistrée dans cette fiche."
+                )
+        elif topic == "rémunération":
+            minimum = record.get("salary_min")
+            maximum = record.get("salary_max")
+            amount = f"{minimum if minimum is not None else 'non précisé'} – {maximum if maximum is not None else 'non précisé'}"
+            currency = record.get("salary_currency")
+            period = record.get("salary_period")
+            if currency:
+                amount += f" {currency}"
+            if period:
+                amount += f" / {period}"
+            if minimum is not None or maximum is not None:
+                add(lines, "Rémunération enregistrée", amount)
+            else:
+                lines.append(
+                    "- Aucun montant de rémunération n’était enregistré dans la fiche."
+                )
+        elif topic == "dates du programme":
+            add(lines, "Début", record.get("program_start_date"))
+            add(lines, "Fin", record.get("program_end_date"))
+            add(lines, "Cohorte", record.get("cohort_label"))
+        elif topic == "niveau d’études":
+            add(lines, "Niveaux d’études", record.get("education_levels"))
+            add(lines, "Niveau classifié", record.get("study_level"))
+        elif topic == "financement":
+            funding_labels = {
+                "FULLY_FUNDED_EXPLICIT": "Financement intégral explicitement classifié",
+                "PARTIAL_FUNDING_EXPLICIT": "Financement partiel explicitement classifié",
+                "AWARD_AMOUNT_PUBLISHED": "Montant d’aide publié, sans preuve de financement intégral",
+                "COST_SHARING_REQUIRED": "Participation financière requise selon la classification",
+                "NO_COST_SHARING_REPORTED": "Aucun cofinancement signalé ; couverture totale non démontrée",
+                "NOT_SPECIFIED": "Financement non précisé",
+            }
+            add(
+                lines,
+                "Financement",
+                funding_labels.get(
+                    record.get("funding_coverage"), "Financement non classifié"
+                ),
+            )
+            add(lines, "Avantages recensés", record.get("funding_benefits"))
+            if (
+                record.get("award_floor") is not None
+                or record.get("award_ceiling") is not None
+            ):
+                add(
+                    lines,
+                    "Fourchette de montant",
+                    f"{record.get('award_floor', 'non précisé')} – {record.get('award_ceiling', 'non précisé')}",
+                )
+            add(lines, "État de preuve", record.get("funding_evidence_status"))
+        elif topic == "rémunération":
+            minimum = record.get("salary_min")
+            maximum = record.get("salary_max")
+            currency = record.get("salary_currency")
+            period = record.get("salary_period")
+            if minimum is not None or maximum is not None:
+                amount = f"{minimum if minimum is not None else 'non précisé'} – {maximum if maximum is not None else 'non précisé'}"
+                if currency:
+                    amount += f" {currency}"
+                if period:
+                    amount += f" / {period}"
+                add(lines, "Rémunération enregistrée", amount)
+            else:
+                lines.append(
+                    "- Aucun montant de rémunération n’était enregistré dans la fiche."
+                )
+        elif topic == "dates du programme":
+            add(lines, "Début", record.get("program_start_date"))
+            add(lines, "Fin", record.get("program_end_date"))
+            add(lines, "Cohorte", record.get("cohort_label"))
+        elif topic == "niveau d’études":
+            add(lines, "Niveaux d’études", record.get("education_levels"))
+            add(lines, "Niveau classifié", record.get("study_level"))
+        elif topic in {"logement", "transport", "restauration"}:
+            benefit_label = {
+                "logement": "Accommodation",
+                "transport": "Travel support",
+                "restauration": "Meals",
+            }[topic]
+            benefits = record.get("funding_benefits", [])
+            if benefit_label in benefits:
+                add(lines, "Avantages enregistrés", [benefit_label])
+            else:
+                lines.append(
+                    f"- Aucun avantage relatif au {topic} n’était recensé dans la fiche sauvegardée."
+                )
+        elif topic == "béninois":
+            add(
+                lines,
+                "Admissibilité spécifique au Bénin",
+                record.get("benin_specific_eligibility"),
+            )
+            add(
+                lines, "État de preuve", record.get("benin_eligibility_evidence_status")
+            )
+        elif topic == "international":
+            add(
+                lines,
+                "Éligibilité internationale",
+                record.get("international_individual_eligibility"),
+            )
+            add(
+                lines,
+                "État de preuve",
+                record.get("international_eligibility_evidence_status"),
+            )
+        elif topic == "étudiants":
+            add(lines, "Public cible", record.get("target_audience"))
+            add(lines, "Segments", record.get("audience_segments"))
+            add(
+                lines,
+                "Admissibilité des étudiants",
+                record.get("student_target_eligibility"),
+            )
+            add(lines, "Pertinence étudiante", record.get("student_relevance"))
+        elif topic == "candidature individuelle":
+            add(
+                lines,
+                "Admissibilité individuelle",
+                record.get("individual_application_eligibility"),
+            )
+            add(lines, "Types de candidats", record.get("applicant_types"))
+        elif topic == "lieu":
+            add(lines, "Lieu", record.get("location"))
+            add(
+                lines, "Zone géographique publiée", record.get("geographic_eligibility")
+            )
+        elif topic == "domaine":
+            add(lines, "Domaines", record.get("professional_fields"))
+            add(lines, "Niveaux d’études", record.get("education_levels"))
+        else:
+            add(
+                lines,
+                "Organisme",
+                record.get("agency")
+                or record.get("employer")
+                or record.get("provider"),
+            )
+            add(lines, "Statut enregistré", record.get("application_status_label"))
+            add(
+                lines,
+                "Éligibilité internationale",
+                record.get("international_individual_eligibility"),
+            )
+            add(
+                lines,
+                "Admissibilité au Bénin",
+                record.get("benin_specific_eligibility"),
+            )
+            add(lines, "Financement", record.get("funding_coverage"))
+        if len(lines) == before:
+            lines.append(
+                "- Aucun détail correspondant à cette question n’était conservé dans la fiche."
+            )
+        lines.append(f"Source catalogue : {record['publication_url']}")
+
+    now = datetime.now(UTC).isoformat()
+    return {
+        "id": str(uuid4()),
+        "status": "completed",
+        "intent": "REFERENCE_PRIOR_CATALOG_OPPORTUNITY",
+        "planning_mode": "conversation_catalog_memory",
+        "planner_prompt_version": "akin-catalog-memory-v1",
+        "started_at": now,
+        "completed_at": now,
+        "steps": [
+            {
+                "id": "conversation_catalog_memory",
+                "title": "Retrouver les fiches du catalogue conservées",
+                "detail": f"{len(records)} fiche(s) classifiée(s) retrouvée(s), sans nouvelle recherche.",
+                "tool": "conversation.catalog_opportunity_memory",
+                "status": "completed",
+                "evidence_count": len(records),
+            }
+        ],
+        "tools_used": ["conversation.catalog_opportunity_memory"],
+        "result_count": 0,
+        "assistant_message": "\n".join(lines),
+        "results": [],
+        "result_summary": {
+            "conversation_memory_used": True,
+            "catalog_opportunities_reused": len(records),
+            "new_search_performed": False,
+        },
+        "animation_state": "speaking",
+    }
+
+
+__all__ = [
+    "build_catalog_opportunity_follow_up",
+    "collect_catalog_opportunities_from_history",
+    "project_catalog_opportunity_for_history",
+]
