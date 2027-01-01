@@ -84,18 +84,25 @@ def test_save_watch_is_idempotent_and_does_not_claim_monitoring():
             user_id="user-a",
             source_item_id="item-123",
             source_id="provider-1",
+            publication_url="https://provider.example/opportunity/123",
+            title="Research grant",
         )
         second = await save_watch(
             db,
             user_id="user-a",
             source_item_id="item-123",
             source_id="provider-1",
+            publication_url="https://provider.example/opportunity/123",
+            title="Research grant",
         )
 
         assert first == second
         assert len(db.opportunity_watches.documents) == 1
         assert first["state"] == NOT_SCHEDULED_STATE
         assert first["monitoring_available"] is False
+        stored = db.opportunity_watches.documents[0]
+        assert stored["publication_url"] == "https://provider.example/opportunity/123"
+        assert stored["title"] == "Research grant"
 
     asyncio.run(run())
 
@@ -103,8 +110,22 @@ def test_save_watch_is_idempotent_and_does_not_claim_monitoring():
 def test_watch_list_is_scoped_to_user_and_sorted_by_creation():
     async def run():
         db = FakeDatabase()
-        await save_watch(db, user_id="user-a", source_item_id="a", source_id="provider")
-        await save_watch(db, user_id="user-b", source_item_id="b", source_id="provider")
+        await save_watch(
+            db,
+            user_id="user-a",
+            source_item_id="a",
+            source_id="provider",
+            publication_url="https://provider.example/a",
+            title="A",
+        )
+        await save_watch(
+            db,
+            user_id="user-b",
+            source_item_id="b",
+            source_id="provider",
+            publication_url="https://provider.example/b",
+            title="B",
+        )
 
         watches = await list_watches(db, user_id="user-a")
 
@@ -118,7 +139,12 @@ def test_delete_watch_requires_matching_owner():
     async def run():
         db = FakeDatabase()
         saved = await save_watch(
-            db, user_id="user-a", source_item_id="a", source_id="provider"
+            db,
+            user_id="user-a",
+            source_item_id="a",
+            source_id="provider",
+            publication_url="https://provider.example/a",
+            title="A",
         )
 
         assert await delete_watch(db, user_id="user-b", watch_id=saved["id"]) is False

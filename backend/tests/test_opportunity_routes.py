@@ -44,7 +44,7 @@ class FakeAsyncClient:
     async def __aexit__(self, exc_type, exc_value, traceback):
         return None
 
-    async def get(self, url: str, *, params: dict, headers: dict):
+    async def get(self, url: str, *, params: dict | None = None, headers: dict):
         self.calls.append(
             {
                 "url": url,
@@ -218,8 +218,10 @@ def test_opportunity_watchlist_requires_authentication():
 def test_opportunity_watchlist_create_list_and_delete_are_user_scoped(monkeypatch):
     calls = []
 
-    async def save(_db, *, user_id, source_item_id, source_id):
-        calls.append(("save", user_id, source_item_id, source_id))
+    async def save(_db, *, user_id, source_item_id, source_id, publication_url, title):
+        calls.append(
+            ("save", user_id, source_item_id, source_id, publication_url, title)
+        )
         return {
             "id": "65a000000000000000000001",
             "source_item_id": source_item_id,
@@ -237,6 +239,42 @@ def test_opportunity_watchlist_create_list_and_delete_are_user_scoped(monkeypatc
         calls.append(("delete", user_id, watch_id))
         return True
 
+    catalog_item = {
+        "source_item_id": "catalog-item-1",
+        "source_id": "grants-gov",
+        "external_id": "365001",
+        "title": "Research grant",
+        "agency": "Research Agency",
+        "publication_url": "https://provider.example/opportunity/365001",
+        "published_at": None,
+        "source_updated_at": None,
+        "retrieved_at": "2027-01-01T00:00:00Z",
+        "metadata": {},
+        "classification": {
+            "classifier_version": "1.0.0",
+            "opportunity_type": "RESEARCH_FUNDING",
+            "target_audience": "INDIVIDUALS",
+            "audience_segments": ["INDIVIDUALS"],
+            "student_relevance": "INDIVIDUAL_RELEVANT",
+            "student_relevance_score": 50,
+            "international_individual_eligibility": "NOT_STATED",
+            "international_organization_eligibility": "NOT_STATED",
+            "eligibility_notice": None,
+            "foreign_components_allowed": None,
+            "funding_coverage": "UNKNOWN",
+            "confidence": "MEDIUM",
+            "evidence": [],
+        },
+        "attribution": "Official source attribution.",
+    }
+    monkeypatch.setattr(
+        opportunity_routes.httpx,
+        "AsyncClient",
+        lambda **kwargs: FakeAsyncClient(
+            response=FakeUpstreamResponse(status_code=200, payload=catalog_item),
+            **kwargs,
+        ),
+    )
     monkeypatch.setattr(opportunity_routes, "save_watch", save)
     monkeypatch.setattr(opportunity_routes, "list_watches", list_saved)
     monkeypatch.setattr(opportunity_routes, "delete_watch", delete)
@@ -264,7 +302,14 @@ def test_opportunity_watchlist_create_list_and_delete_are_user_scoped(monkeypatc
     assert listed.status_code == 200 and listed.json() == []
     assert deleted.status_code == 204
     assert calls == [
-        ("save", "test-user-id", "catalog-item-1", "grants-gov"),
+        (
+            "save",
+            "test-user-id",
+            "catalog-item-1",
+            "grants-gov",
+            "https://provider.example/opportunity/365001",
+            "Research grant",
+        ),
         ("list", "test-user-id"),
         ("delete", "test-user-id", "65a000000000000000000001"),
     ]

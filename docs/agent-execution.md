@@ -676,3 +676,12 @@ les contrôles automatiques ne sont pas encore disponibles. Les réponses indiqu
 changement ni notification ne doit être annoncé avant qu'un ordonnanceur fiable,
 la collecte de nouveaux instantanés et la comparaison des preuves soient
 effectivement raccordés.
+
+Lorsqu'un utilisateur ajoute une opportunité au suivi, EventLink résout désormais
+son `source_item_id` auprès de l'endpoint privé `/api/v1/opportunities/by-id/{id}`
+de l'Opportunity Agent. Le backend vérifie que les identifiants source/item
+correspondent exactement, que l'élément est toujours publié dans le catalogue
+approuvé et qu'il possède une URL HTTPS exploitable. Le titre et l'URL canonique
+sont enregistrés côté serveur dans le document de suivi ; le client ne peut pas
+fournir ni remplacer ces informations. Cette résolution ne déclenche toujours
+pas de collecte périodique : `monitoring_available` reste à `false`.
