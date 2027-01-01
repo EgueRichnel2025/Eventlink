@@ -2,7 +2,11 @@
 
 import pytest
 
-from app.services.adaptive_replanning import TaskObservation, evaluate_observations
+from app.services.adaptive_replanning import (
+    TaskObservation,
+    broaden_query_without_relaxing_hard_constraints,
+    evaluate_observations,
+)
 
 
 def test_successful_observation_continues_without_replanning() -> None:
@@ -98,3 +102,34 @@ def test_failed_catalog_does_not_claim_fallback_without_evidence() -> None:
         item for item in result["decisions"] if item["task_id"] == "catalog_discovery"
     )
     assert catalog_decision["decision"] == "stop"
+
+
+def test_query_broadening_removes_soft_preference_and_keeps_hard_constraints() -> None:
+    adapted = broaden_query_without_relaxing_hard_constraints(
+        "(site:example.org) machine learning scholarships students Benin",
+        soft_preferences=["students"],
+        hard_constraints=["Benin", "individual applicants"],
+    )
+    assert adapted is not None
+    assert "students" not in adapted
+    assert "site:example.org" in adapted
+    assert "Benin" in adapted
+    assert "individual applicants" in adapted
+
+
+def test_query_broadening_never_removes_a_hard_constraint_also_marked_soft() -> None:
+    adapted = broaden_query_without_relaxing_hard_constraints(
+        "Benin scholarship",
+        soft_preferences=["Benin"],
+        hard_constraints=["Benin"],
+    )
+    assert adapted is None
+
+
+def test_query_broadening_refuses_to_truncate_hard_constraints() -> None:
+    adapted = broaden_query_without_relaxing_hard_constraints(
+        "site:example.org topic",
+        hard_constraints=["a mandatory constraint that cannot fit"],
+        max_length=12,
+    )
+    assert adapted is None

@@ -16,7 +16,11 @@ import httpx
 from app.config.settings import settings
 from app.services.llm_provider import plan_with_gemini
 from app.services.reasoning_engine import build_reasoning_plan
-from app.services.adaptive_replanning import TaskObservation, evaluate_observations
+from app.services.adaptive_replanning import (
+    TaskObservation,
+    broaden_query_without_relaxing_hard_constraints,
+    evaluate_observations,
+)
 from app.services.opportunity_agent_client import opportunity_agent_headers
 
 logger = logging.getLogger(__name__)
@@ -4884,9 +4888,57 @@ async def _fetch_multi_source_web_discovery(
     if planning_note:
         warnings.append(planning_note)
 
+    adaptive_query_enabled = False
+    planned_query_hashes = {
+        hashlib.sha256(str(detail["query"]).casefold().encode("utf-8")).hexdigest()
+        for detail in query_details[:MAX_WEB_DISCOVERY_QUERIES]
+    }
+    executed_query_hashes: set[str] = set()
+    hard_constraints: list[str] = []
+    soft_preferences: list[str] = []
+    if plan is not None:
+        policy = _build_agent_search_plan_payload(query, plan) or {}
+        hard_values = policy.get("hard_constraints", [])
+        soft_values = policy.get("soft_preferences", [])
+        language_offset = 0 if policy.get("primary_language") == "fr" else 1
+        if isinstance(hard_values, list):
+            hard_constraints = [
+                value for value in hard_values[language_offset::2]
+                if isinstance(value, str) and value.strip()
+            ]
+        if isinstance(soft_values, list):
+            soft_preferences = [
+                value for value in soft_values
+                if isinstance(value, str) and value.strip()
+            ]
+
     for detail in query_details[:MAX_WEB_DISCOVERY_QUERIES]:
         family = detail["family"]
         expanded_query = detail["query"]
+        query_adaptation = None
+        if adaptive_query_enabled and (hard_constraints or soft_preferences):
+            candidate_query = broaden_query_without_relaxing_hard_constraints(
+                expanded_query,
+                soft_preferences=soft_preferences,
+                hard_constraints=hard_constraints,
+                max_length=500,
+            )
+            if candidate_query:
+                candidate_hash = hashlib.sha256(
+                    candidate_query.casefold().encode("utf-8")
+                ).hexdigest()
+                if (
+                    candidate_hash not in planned_query_hashes
+                    and candidate_hash not in executed_query_hashes
+                ):
+                    expanded_query = candidate_query
+                    query_adaptation = "zero_result_soft_preference_broadening"
+        query_hash = hashlib.sha256(
+            expanded_query.casefold().encode("utf-8")
+        ).hexdigest()
+        if query_hash in executed_query_hashes:
+            continue
+        executed_query_hashes.add(query_hash)
         items, warning, search_attempted = await _fetch_web_search_leads(
             client, expanded_query
         )
@@ -4908,6 +4960,9 @@ async def _fetch_multi_source_web_discovery(
             metadata = item["metadata"]
             metadata["_akin_discovery_family"] = family
             metadata["discovery_query"] = expanded_query
+            if query_adaptation:
+                metadata["discovery_query_original"] = detail["query"]
+                metadata["query_adaptation"] = query_adaptation
             plan_metadata = detail["plan_metadata"]
             if plan_metadata is not None:
                 metadata["search_plan_version"] = "search-plan-v1"
@@ -4920,6 +4975,10 @@ async def _fetch_multi_source_web_discovery(
                 )
             merged.append(item)
             family_counts[family] = family_counts.get(family, 0) + 1
+        if not items and search_attempted and not warning:
+            # Only a genuine zero-result response may trigger broadening. Provider
+            # failures and partial evidence must not be mistaken for query weakness.
+            adaptive_query_enabled = True
 
     warning_text = " ".join(dict.fromkeys(warnings)) or None
     return merged, warning_text, attempted, family_counts

@@ -6,6 +6,7 @@ explicit, auditable next-step decisions for the orchestrator or the user.
 
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass
 from typing import Iterable, Literal
 
@@ -164,10 +165,84 @@ def evaluate_observations(
     }
 
 
+def broaden_query_without_relaxing_hard_constraints(
+    query: str,
+    *,
+    soft_preferences: Iterable[str] = (),
+    hard_constraints: Iterable[str] = (),
+    max_length: int = 500,
+) -> str | None:
+    """Remove soft search preferences while retaining every hard constraint.
+
+    This only changes query wording after a successful provider call returned no
+    leads. It does not alter eligibility filters or turn unknown facts into claims.
+    ``None`` means there is no safe, useful alternate query to execute.
+    """
+    if max_length < 1:
+        raise ValueError("La longueur maximale de requête doit être positive.")
+    original = " ".join(query.split()).strip()
+    if not original:
+        return None
+
+    adapted = original
+    hard = [" ".join(value.split()).strip() for value in hard_constraints]
+    hard = list(dict.fromkeys(value for value in hard if value))
+    soft = [" ".join(value.split()).strip() for value in soft_preferences]
+    soft = sorted(
+        (value for value in dict.fromkeys(soft) if value),
+        key=len,
+        reverse=True,
+    )
+    for preference in soft:
+        if any(preference.casefold() == constraint.casefold() for constraint in hard):
+            continue
+        adapted = re.sub(
+            rf"(?<![\w]){re.escape(preference)}(?![\w])",
+            " ",
+            adapted,
+            flags=re.IGNORECASE,
+        )
+    adapted = " ".join(adapted.split()).strip()
+
+    missing_hard = [
+        constraint
+        for constraint in hard
+        if not re.search(
+            rf"(?<![\w]){re.escape(constraint)}(?![\w])",
+            adapted,
+            flags=re.IGNORECASE,
+        )
+    ]
+    if missing_hard:
+        required = " ".join(missing_hard)
+        if len(required) > max_length:
+            return None
+        # Keep source restrictions (site:...) and hard criteria; trim only the
+        # descriptive query body when the provider's query budget is exceeded.
+        source_prefix_match = re.match(r"^(\([^)]*site:[^)]*\))\s*", adapted)
+        source_prefix = source_prefix_match.group(0).strip() if source_prefix_match else ""
+        body = adapted[len(source_prefix):].strip() if source_prefix else adapted
+        fixed = " ".join(part for part in (source_prefix, required) if part)
+        body_budget = max_length - len(fixed) - (1 if body and fixed else 0)
+        if body_budget < 0:
+            return None
+        if len(body) > body_budget:
+            body = body[:body_budget].rsplit(" ", 1)[0].strip()
+        adapted = " ".join(part for part in (source_prefix, body, required) if part)
+
+    if len(adapted) > max_length:
+        # Do not silently truncate a hard constraint or a site restriction.
+        return None
+    if adapted.casefold() == original.casefold():
+        return None
+    return adapted
+
+
 __all__ = [
     "MAX_AUTOMATIC_RETRIES",
     "REPLANNING_VERSION",
     "ReplanDecision",
     "TaskObservation",
     "evaluate_observations",
+    "broaden_query_without_relaxing_hard_constraints",
 ]

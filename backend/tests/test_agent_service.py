@@ -1303,6 +1303,59 @@ async def test_multi_source_web_discovery_uses_deterministic_fallback_after_plan
 
 
 @pytest.mark.asyncio
+async def test_multi_source_web_discovery_broadens_soft_terms_after_zero_results(
+    monkeypatch,
+) -> None:
+    source_id = "01a29233-74a7-7608-9f93-3483853fa4d5"
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_WEB_SEARCH_SOURCE_ID", source_id)
+
+    class ZeroResultClient:
+        def __init__(self) -> None:
+            self.search_calls: list[dict] = []
+
+        async def post(self, url: str, *, json: dict, headers: dict):
+            if url.endswith("/api/v1/search/plan"):
+                return FakeUpstreamResponse({"detail": "not configured"}, status_code=404)
+            self.search_calls.append(json)
+            return FakeUpstreamResponse(
+                {
+                    "source_id": source_id,
+                    "provider_id": "tavily-search-v1",
+                    "query": json["query"],
+                    "retrieved_at": "2026-12-27T12:00:00Z",
+                    "persisted": False,
+                    "results_are_verified_opportunities": False,
+                    "results": [],
+                }
+            )
+
+    client = ZeroResultClient()
+    plan = {
+        "categories": ["SCHOLARSHIP"],
+        "query_terms": ["machine learning"],
+        "benin_preference": True,
+        "student_preference": True,
+        "require_benin_specific_eligibility": True,
+        "require_individual_applicant": True,
+    }
+    items, warning, attempted, _counts = await agent_service._fetch_multi_source_web_discovery(
+        client, "Bourses en machine learning pour étudiants béninois", plan=plan
+    )
+
+    assert items == []
+    assert warning is None
+    assert attempted is True
+    assert len(client.search_calls) == agent_service.MAX_WEB_DISCOVERY_QUERIES
+    first_query = client.search_calls[0]["query"]
+    second_query = client.search_calls[1]["query"]
+    assert "students" in first_query.casefold()
+    assert "students" not in second_query.casefold()
+    assert "candidats béninois" in second_query.casefold()
+    assert "candidature individuelle" in second_query.casefold()
+    assert all(len(call["query"]) <= 500 for call in client.search_calls)
+
+
+@pytest.mark.asyncio
 async def test_multi_source_web_discovery_uses_agent_plan_and_merges_urls(
     monkeypatch,
 ) -> None:
