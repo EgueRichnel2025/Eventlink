@@ -35,6 +35,8 @@ async def save_watch(
     user_id: str,
     source_item_id: str,
     source_id: str,
+    publication_url: str,
+    title: str | None,
 ) -> dict[str, Any]:
     """Idempotently save one source item for the authenticated user."""
     now = datetime.now(UTC)
@@ -45,6 +47,8 @@ async def save_watch(
             "$setOnInsert": {
                 **identity,
                 "source_id": source_id,
+                "publication_url": publication_url,
+                "title": title,
                 "created_at": now,
                 "state": NOT_SCHEDULED_STATE,
             }
