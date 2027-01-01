@@ -715,3 +715,76 @@ def test_catalogue_memory_complements_official_page_when_topic_is_not_observed(
     assert "Hébergement" in body["assistant_message"]
     assert "catalog.example.test/fellowship" in body["assistant_message"]
     assert "provider.example.test/program" not in body["assistant_message"]
+
+
+def test_official_page_memory_keeps_priority_when_it_answers_the_requested_topic(
+    monkeypatch,
+) -> None:
+    mongo = AsyncMongoMockClient()
+    db = mongo["eventlink_agent_memory_source_priority_test"]
+    execution = _execution()
+    execution["results"] = [
+        {
+            "source_item_id": "catalog:accommodation-program",
+            "source_verification_status": "CATALOG_SOURCE_CLASSIFICATION",
+            "title": "Catalogue programme",
+            "publication_url": "https://catalog.example.test/program",
+            "funding_benefits": ["Accommodation"],
+        },
+        {
+            "source_item_id": "web-search:source-1:official-page",
+            "title": "TRANSIENT_WEB_TITLE_MUST_NOT_BE_USED",
+            "publication_url": "https://search.example.test/redirect",
+            "official_page_inspection_status": "INSPECTED",
+            "official_page_storage_allowed": True,
+            "official_page_reporting_allowed": True,
+            "official_page_provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+            "official_page_url": "https://provider.example.test/program",
+            "official_page_fetched_at": "2027-01-01T08:05:00Z",
+            "official_page_field_statuses": [
+                {
+                    "field_path": "funding.description",
+                    "status": "EXPLICIT",
+                    "evidence_status": "CONFIRMED",
+                }
+            ],
+            "official_page_facts": [
+                {
+                    "field_path": "funding.description",
+                    "status": "EXPLICIT",
+                    "value": "accommodation support stated",
+                    "source_url": "https://provider.example.test/program",
+                    "observed_at": "2027-01-01T08:05:00Z",
+                    "locator": "Official funding section",
+                    "evidence_status": "CONFIRMED",
+                }
+            ],
+        },
+    ]
+
+    async def fake_execute(_message: str) -> dict:
+        return execution
+
+    monkeypatch.setattr(agent_routes, "execute_instruction", fake_execute)
+
+    with TestClient(_app(user_id="user-a", db=db)) as client:
+        first = client.post("/agent/messages", json={"message": "Trouve une bourse"})
+        assert first.status_code == 200
+        conversation_id = first.json()["conversation_id"]
+
+        async def unexpected_search(_message: str) -> dict:
+            raise AssertionError("A saved evidence answer must not rediscover")
+
+        monkeypatch.setattr(agent_routes, "execute_instruction", unexpected_search)
+        follow_up = client.post(
+            "/agent/messages",
+            json={"conversation_id": conversation_id, "message": "Et le logement ?"},
+        )
+
+    assert follow_up.status_code == 200
+    body = follow_up.json()
+    assert body["execution"]["intent"] == "REFERENCE_PRIOR_OFFICIAL_EVIDENCE"
+    assert "accommodation support stated" in body["assistant_message"]
+    assert "provider.example.test/program" in body["assistant_message"]
+    assert "catalog.example.test/program" not in body["assistant_message"]
+    assert "TRANSIENT_WEB_TITLE_MUST_NOT_BE_USED" not in body["assistant_message"]
