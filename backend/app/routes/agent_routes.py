@@ -23,6 +23,7 @@ from app.schemas.agent_schemas import (
 )
 from app.services.agent_service import execute_instruction
 from app.services.official_page_history import (
+    build_official_evidence_follow_up,
     project_official_page_evidence_for_history,
 )
 from app.utils.dependencies import get_current_user_id
@@ -214,7 +215,11 @@ async def envoyer_message(
             )
 
     try:
-        execution = await execute_instruction(message)
+        execution = build_official_evidence_follow_up(
+            message, document.get("executions", [])
+        )
+        if execution is None:
+            execution = await execute_instruction(message)
     except RuntimeError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
