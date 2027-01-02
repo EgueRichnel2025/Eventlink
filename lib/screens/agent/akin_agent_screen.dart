@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:audioplayers/audioplayers.dart';
 
@@ -164,11 +164,7 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
         date.day == yesterday.day) {
       return 'Hier';
     }
-    return date.day.toString().padLeft(2, '0') +
-        '/' +
-        date.month.toString().padLeft(2, '0') +
-        '/' +
-        date.year.toString();
+    return '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
   }
 
   Widget _buildHistoryPanel({required bool inDrawer}) {
@@ -183,7 +179,7 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
               children: [
                 const Icon(
                   Icons.forum_outlined,
-                  color: const Color(0xFFBF754F),
+                  color: Color(0xFFBF754F),
                   size: 19,
                 ),
                 const SizedBox(width: 9),
@@ -286,7 +282,7 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
                               ? 'Impossible de charger l’historique pour le moment.'
                               : 'Tes conversations apparaîtront ici.',
                           textAlign: TextAlign.center,
-                          style: TextStyle(
+                          style: const TextStyle(
                             color: AppColors.textSecondary,
                             fontSize: 11,
                             height: 1.5,
@@ -886,19 +882,19 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
             .clamp(0.0, 880.0)
             .toDouble();
         final suggestions = <_AkinWelcomeSuggestion>[
-          _AkinWelcomeSuggestion(
+          const _AkinWelcomeSuggestion(
             kind: _AkinSuggestionKind.scholarship,
             title: 'Je cherche une bourse',
             detail: 'Financement, études, mobilité',
             prompt: 'Trouve-moi des bourses entièrement financées accessibles aux étudiants béninois.',
           ),
-          _AkinWelcomeSuggestion(
+          const _AkinWelcomeSuggestion(
             kind: _AkinSuggestionKind.internship,
             title: 'Je veux un stage',
             detail: 'Recherche ou expérience professionnelle',
             prompt: 'Je cherche un stage de recherche en intelligence artificielle ou machine learning.',
           ),
-          _AkinWelcomeSuggestion(
+          const _AkinWelcomeSuggestion(
             kind: _AkinSuggestionKind.training,
             title: 'Je veux me former',
             detail: 'Programmes, bootcamps, cours',
@@ -944,7 +940,7 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
                           size: 14,
                           color: Color(0xFFD97843),
                         ),
-                        SizedBox(width: 8),
+                        const SizedBox(width: 8),
                         Text(
                           compact
                               ? 'TON ASSISTANT'
@@ -986,10 +982,10 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
                   ),
                 ),
                 const SizedBox(height: 19),
-                Wrap(
+                const Wrap(
                   spacing: 8,
                   runSpacing: 8,
-                  children: const [
+                  children: [
                     _WelcomeTag(label: 'Bourses'),
                     _WelcomeTag(label: 'Stages'),
                     _WelcomeTag(label: 'Formations'),
@@ -1691,13 +1687,12 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
                       if (result.employer?.trim().isNotEmpty == true)
                         'Employeur : ${result.employer}',
                       if (result.location?.trim().isNotEmpty == true)
-                        'Lieu : ' + result.location!,
+                        'Lieu : ${result.location!}',
                       if (result.geographicEligibility?.trim().isNotEmpty ==
                           true)
-                        'Zone géographique publiée : ' +
-                            result.geographicEligibility!,
+                        'Zone géographique publiée : ${result.geographicEligibility!}',
                       if (result.salaryLabel?.trim().isNotEmpty == true)
-                        'Rémunération publiée : ' + result.salaryLabel!,
+                        'Rémunération publiée : ${result.salaryLabel!}',
                       if (result.contractType?.trim().isNotEmpty == true)
                         result.contractType!,
                       if (result.experience?.trim().isNotEmpty == true)

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../config/theme.dart';
@@ -1446,7 +1446,7 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
                   _akinResultSection(
                     title: 'Mentions non exploitables',
                     child: Text(
-                      result.officialPageFieldStatuses
+                      '${result.officialPageFieldStatuses
                               .where(
                                 (field) =>
                                     field['evidence_status']
@@ -1460,8 +1460,7 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
                                 ),
                               )
                               .toSet()
-                              .join(' · ') +
-                          ' : la page comporte une mention, mais Akin ne la présente pas comme un fait confirmé.',
+                              .join(' · ')} : la page comporte une mention, mais Akin ne la présente pas comme un fait confirmé.',
                       style: const TextStyle(
                         color: AppColors.textSecondary,
                         fontSize: 11,
@@ -1478,7 +1477,7 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
                   _akinResultSection(
                     title: 'Informations contradictoires',
                     child: Text(
-                      result.officialPageFieldStatuses
+                      '${result.officialPageFieldStatuses
                               .where(
                                 (field) =>
                                     field['status']?.toString().toUpperCase() ==
@@ -1490,8 +1489,7 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
                                 ),
                               )
                               .toSet()
-                              .join(' · ') +
-                          ' : aucune valeur unique retenue. Consulte la page officielle.',
+                              .join(' · ')} : aucune valeur unique retenue. Consulte la page officielle.',
                       style: const TextStyle(
                         color: AppColors.textSecondary,
                         fontSize: 11,
@@ -1577,8 +1575,8 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
                                   ),
                                   const SizedBox(height: 2),
                                   if (factStatus == 'CONFLICTING')
-                                    Padding(
-                                      padding: const EdgeInsets.only(bottom: 2),
+                                    const Padding(
+                                      padding: EdgeInsets.only(bottom: 2),
                                       child: Text(
                                         'Éléments contradictoires : aucune valeur unique retenue',
                                         style: TextStyle(

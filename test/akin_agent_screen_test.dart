@@ -2,7 +2,7 @@ import 'package:eventlink/models/agent_model.dart';
 import 'package:eventlink/screens/agent/akin_agent_screen.dart';
 import 'package:eventlink/services/agent_service.dart';
 import 'package:eventlink/services/api_exception.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _FakeAgentService extends AgentService {
@@ -386,7 +386,7 @@ void main() {
 
     const prompt = 'Retrouve ma dernière recherche';
     const conversationId = '0123456789abcdef01234567';
-    final execution = const AgentExecution(
+    const execution = AgentExecution(
       id: 'saved-execution',
       status: 'completed',
       intent: 'BROWSE_OPPORTUNITIES',
@@ -403,11 +403,11 @@ void main() {
           messageCount: 2,
         ),
       ]
-      ..savedDetails[conversationId] = AgentConversationDetail(
+      ..savedDetails[conversationId] = const AgentConversationDetail(
         id: conversationId,
         title: prompt,
         messageCount: 2,
-        messages: const [
+        messages: [
           AgentChatMessage(id: 'user-1', role: 'user', content: prompt),
           AgentChatMessage(
             id: 'assistant-1',
