@@ -14,7 +14,7 @@ from app.config.settings import settings
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "2.0.0"
+PROMPT_VERSION = "2.1.0"
 _PROMPT_PATH = (
     Path(__file__).resolve().parents[1] / "prompts" / "akin_search_planner_v2.md"
 )
@@ -42,6 +42,7 @@ _RESPONSE_SCHEMA = {
         "require_explicit_full_funding": {"type": "BOOLEAN"},
         "query_terms": {"type": "ARRAY", "items": {"type": "STRING"}},
         "clarifying_question": {"type": "STRING"},
+        "reasoning_task_ids": {"type": "ARRAY", "items": {"type": "STRING"}},
     },
     "required": [
         "categories",
@@ -54,6 +55,7 @@ _RESPONSE_SCHEMA = {
         "require_explicit_full_funding",
         "query_terms",
         "clarifying_question",
+        "reasoning_task_ids",
     ],
 }
 
@@ -91,6 +93,18 @@ def _validate_plan(raw: Any, user_message: str) -> dict[str, Any]:
         allowed_categories if allowed_categories else grounded_plan["categories"]
     )
     grounded_plan["clarifying_question"] = question
+    from app.services.reasoning_engine import ALLOWED_REASONING_TASK_IDS
+
+    task_ids = raw.get("reasoning_task_ids", [])
+    if not isinstance(task_ids, list):
+        task_ids = []
+    grounded_plan["reasoning_task_ids"] = list(
+        dict.fromkeys(
+            task_id
+            for task_id in task_ids
+            if isinstance(task_id, str) and task_id in ALLOWED_REASONING_TASK_IDS
+        )
+    )[:10]
     grounded_plan["planning_mode"] = "gemini"
     grounded_plan["planner_prompt_version"] = f"akin-search-planner-{PROMPT_VERSION}"
     return grounded_plan

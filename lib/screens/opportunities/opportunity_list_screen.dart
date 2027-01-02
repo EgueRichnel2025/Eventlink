@@ -20,7 +20,9 @@ class OpportunityListNavigationArgs {
 class OpportunityListScreen extends StatefulWidget {
   final OpportunityListNavigationArgs? navigationArgs;
 
-  const OpportunityListScreen({super.key, this.navigationArgs});
+  final OpportunityService? service;
+
+  const OpportunityListScreen({super.key, this.navigationArgs, this.service});
 
   @override
   State<OpportunityListScreen> createState() => _OpportunityListScreenState();
@@ -28,7 +30,10 @@ class OpportunityListScreen extends StatefulWidget {
 
 class _OpportunityListScreenState extends State<OpportunityListScreen> {
   final _searchController = TextEditingController();
-  final _service = OpportunityService();
+  late final OpportunityService _service =
+      widget.service ?? OpportunityService();
+  final Map<String, OpportunityWatchModel> _savedWatches = {};
+  final Set<String> _savingWatchIds = {};
 
   final List<OpportunityModel> _items = [];
   late final List<AgentOpportunityResult> _akinResults;
@@ -52,7 +57,10 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
     if (!_showAkinResults) {
       final query = _akinPrompt?.trim() ?? '';
       if (query.isNotEmpty) _searchController.text = query;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _load();
+        _loadSavedWatches();
+      });
     }
   }
 
@@ -116,6 +124,69 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
           _isLoadingMore = false;
         });
       }
+    }
+  }
+
+  Future<void> _loadSavedWatches() async {
+    try {
+      final watches = await _service.mesSuivis();
+      if (!mounted) return;
+      setState(() {
+        _savedWatches
+          ..clear()
+          ..addEntries(
+            watches.map((watch) => MapEntry(watch.sourceItemId, watch)),
+          );
+      });
+    } catch (_) {
+      // La consultation du catalogue reste disponible si la liste de suivi
+      // ne peut pas être chargée. L'état sera réessayé à la prochaine visite.
+    }
+  }
+
+  Future<void> _toggleOpportunityWatch(OpportunityModel opportunity) async {
+    final sourceItemId = opportunity.sourceItemId;
+    if (sourceItemId.isEmpty || _savingWatchIds.contains(sourceItemId)) return;
+    final existing = _savedWatches[sourceItemId];
+    setState(() => _savingWatchIds.add(sourceItemId));
+    try {
+      if (existing == null) {
+        final watch = await _service.suivre(opportunity);
+        if (!mounted) return;
+        setState(() => _savedWatches[sourceItemId] = watch);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Opportunité ajoutée à ton suivi. Les vérifications automatiques ne sont pas encore actives.',
+            ),
+          ),
+        );
+      } else {
+        await _service.retirerSuivi(existing.id);
+        if (!mounted) return;
+        setState(() => _savedWatches.remove(sourceItemId));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Opportunité retirée du suivi.')),
+        );
+      }
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error.message)));
+    } on FormatException {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Réponse de suivi invalide. Réessaie.')),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Impossible de modifier le suivi. Réessaie.'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _savingWatchIds.remove(sourceItemId));
     }
   }
 
@@ -300,204 +371,208 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
         color: AppColors.surfaceMuted,
         borderRadius: BorderRadius.circular(AppRadius.button),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'Pertinence et éligibilité',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: AppColors.textPrimary,
+      child: Material(
+        color: Colors.transparent,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Pertinence et éligibilité',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: AppColors.textPrimary,
+              ),
             ),
-          ),
-          const SizedBox(height: 7),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              _metadataChip(
-                classification.opportunityTypeLabel,
-                icon: Icons.category_outlined,
-              ),
-              _metadataChip(
-                classification.targetAudienceLabel,
-                icon: Icons.people_alt_outlined,
-              ),
-              _metadataChip(
-                classification.studentRelevanceLabel,
-                icon: Icons.school_outlined,
-              ),
-              if (classification.studentRelevanceScore != null)
+            const SizedBox(height: 7),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
                 _metadataChip(
-                  'Indice étudiant indicatif : '
-                  '${classification.studentRelevanceScore}/100',
-                  icon: Icons.insights_outlined,
+                  classification.opportunityTypeLabel,
+                  icon: Icons.category_outlined,
                 ),
-              _metadataChip(
-                classification.fundingCoverageLabel,
-                icon: Icons.payments_outlined,
-              ),
-              if (opportunity.partageDesCouts == true)
                 _metadataChip(
-                  'Partage des coûts exigé',
-                  icon: Icons.account_balance_wallet_outlined,
+                  classification.targetAudienceLabel,
+                  icon: Icons.people_alt_outlined,
                 ),
+                _metadataChip(
+                  classification.studentRelevanceLabel,
+                  icon: Icons.school_outlined,
+                ),
+                if (classification.studentRelevanceScore != null)
+                  _metadataChip(
+                    'Indice étudiant indicatif : '
+                    '${classification.studentRelevanceScore}/100',
+                    icon: Icons.insights_outlined,
+                  ),
+                _metadataChip(
+                  classification.fundingCoverageLabel,
+                  icon: Icons.payments_outlined,
+                ),
+                if (opportunity.partageDesCouts == true)
+                  _metadataChip(
+                    'Partage des coûts exigé',
+                    icon: Icons.account_balance_wallet_outlined,
+                  ),
+              ],
+            ),
+            const SizedBox(height: 9),
+            if (classification.targetAudience == 'INDIVIDUALS' ||
+                classification.targetAudience ==
+                    'INDIVIDUALS_AND_ORGANIZATIONS' ||
+                classification.targetAudience == 'UNRESTRICTED_ENTITY_TYPES')
+              _classificationStatusLine(
+                'Candidats individuels hors États-Unis',
+                classification.individualEligibilityLabel,
+              ),
+            if (classification.targetAudience == 'ORGANIZATIONS' ||
+                classification.targetAudience ==
+                    'INDIVIDUALS_AND_ORGANIZATIONS' ||
+                classification.targetAudience ==
+                    'UNRESTRICTED_ENTITY_TYPES') ...[
+              const SizedBox(height: 5),
+              _classificationStatusLine(
+                'Organisations étrangères',
+                classification.organizationEligibilityLabel,
+              ),
             ],
-          ),
-          const SizedBox(height: 9),
-          if (classification.targetAudience == 'INDIVIDUALS' ||
-              classification.targetAudience ==
-                  'INDIVIDUALS_AND_ORGANIZATIONS' ||
-              classification.targetAudience == 'UNRESTRICTED_ENTITY_TYPES')
-            _classificationStatusLine(
-              'Candidats individuels hors États-Unis',
-              classification.individualEligibilityLabel,
-            ),
-          if (classification.targetAudience == 'ORGANIZATIONS' ||
-              classification.targetAudience ==
-                  'INDIVIDUALS_AND_ORGANIZATIONS' ||
-              classification.targetAudience == 'UNRESTRICTED_ENTITY_TYPES') ...[
-            const SizedBox(height: 5),
-            _classificationStatusLine(
-              'Organisations étrangères',
-              classification.organizationEligibilityLabel,
-            ),
-          ],
-          if (classification.foreignComponentsAllowed == true) ...[
-            const SizedBox(height: 5),
-            _classificationStatusLine(
-              'Composantes étrangères',
-              'Certaines composantes peuvent être autorisées. Cela ne rend pas '
-                  'automatiquement une organisation étrangère admissible.',
-            ),
-          ],
-          if (eligibility != null && eligibility.isNotEmpty) ...[
-            const SizedBox(height: 4),
-            ExpansionTile(
-              tilePadding: EdgeInsets.zero,
-              childrenPadding: const EdgeInsets.only(bottom: AppSpacing.xs),
-              visualDensity: VisualDensity.compact,
-              title: Text(
-                eligibility,
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 12,
-                  height: 1.4,
-                  color: AppColors.textSecondary,
-                ),
+            if (classification.foreignComponentsAllowed == true) ...[
+              const SizedBox(height: 5),
+              _classificationStatusLine(
+                'Composantes étrangères',
+                'Certaines composantes peuvent être autorisées. Cela ne rend pas '
+                    'automatiquement une organisation étrangère admissible.',
               ),
-              subtitle: const Text(
-                'Déplier pour lire les conditions intégrales de la source',
-                style: TextStyle(fontSize: 10),
-              ),
-              children: [
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    eligibility,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      height: 1.45,
-                      color: AppColors.textPrimary,
-                    ),
+            ],
+            if (eligibility != null && eligibility.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                childrenPadding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                visualDensity: VisualDensity.compact,
+                title: Text(
+                  eligibility,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    height: 1.4,
+                    color: AppColors.textSecondary,
                   ),
                 ),
-              ],
-            ),
-          ],
-          if (applicantTypes.isNotEmpty) ...[
-            const SizedBox(height: 3),
-            ExpansionTile(
-              tilePadding: EdgeInsets.zero,
-              childrenPadding: const EdgeInsets.only(bottom: AppSpacing.xs),
-              visualDensity: VisualDensity.compact,
-              title: Text(
-                'Types de demandeurs indiqués (${applicantTypes.length})',
-                style: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.primaryDark,
+                subtitle: const Text(
+                  'Déplier pour lire les conditions intégrales de la source',
+                  style: TextStyle(fontSize: 10),
                 ),
-              ),
-              children: [
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: applicantTypes
-                        .map(
-                          (type) => _metadataChip(
-                            type,
-                            icon: Icons.person_outline_rounded,
-                          ),
-                        )
-                        .toList(growable: false),
-                  ),
-                ),
-              ],
-            ),
-          ],
-          if (classification.evidence.isNotEmpty) ...[
-            const SizedBox(height: 3),
-            ExpansionTile(
-              tilePadding: EdgeInsets.zero,
-              childrenPadding: const EdgeInsets.only(bottom: AppSpacing.xs),
-              visualDensity: VisualDensity.compact,
-              title: Text(
-                'Pourquoi ce classement ? (${classification.evidence.length} indices)',
-                style: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.primaryDark,
-                ),
-              ),
-              children: classification.evidence
-                  .map(
-                    (item) => Padding(
-                      padding: const EdgeInsets.only(bottom: 6),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Icon(
-                            Icons.check_circle_outline_rounded,
-                            size: 14,
-                            color: AppColors.primaryDark,
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              item.explanation,
-                              style: const TextStyle(
-                                fontSize: 11,
-                                height: 1.35,
-                                color: AppColors.textSecondary,
-                              ),
-                            ),
-                          ),
-                        ],
+                children: [
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      eligibility,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        height: 1.45,
+                        color: AppColors.textPrimary,
                       ),
                     ),
-                  )
-                  .toList(growable: false),
+                  ),
+                ],
+              ),
+            ],
+            if (applicantTypes.isNotEmpty) ...[
+              const SizedBox(height: 3),
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                childrenPadding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                visualDensity: VisualDensity.compact,
+                title: Text(
+                  'Types de demandeurs indiqués (${applicantTypes.length})',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.primaryDark,
+                  ),
+                ),
+                children: [
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: applicantTypes
+                          .map(
+                            (type) => _metadataChip(
+                              type,
+                              icon: Icons.person_outline_rounded,
+                            ),
+                          )
+                          .toList(growable: false),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            if (classification.evidence.isNotEmpty) ...[
+              const SizedBox(height: 3),
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                childrenPadding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                visualDensity: VisualDensity.compact,
+                title: Text(
+                  'Pourquoi ce classement ? (${classification.evidence.length} indices)',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.primaryDark,
+                  ),
+                ),
+                children: classification.evidence
+                    .map(
+                      (item) => Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Icon(
+                              Icons.check_circle_outline_rounded,
+                              size: 14,
+                              color: AppColors.primaryDark,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                item.explanation,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  height: 1.35,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                    .toList(growable: false),
+              ),
+            ],
+            const SizedBox(height: 3),
+            Text(
+              'Classement ${classification.classifierVersion} · '
+              '${classification.confidenceLabel}. '
+              'Ces repères reposent sur les champs publiés par la source ; '
+              'ils ne constituent pas une décision d’éligibilité ni une garantie '
+              'de financement. Vérifiez toujours l’annonce officielle.',
+              style: const TextStyle(
+                fontSize: 10,
+                height: 1.35,
+                color: AppColors.textSecondary,
+              ),
             ),
           ],
-          const SizedBox(height: 3),
-          Text(
-            'Classement ${classification.classifierVersion} · '
-            '${classification.confidenceLabel}. '
-            'Ces repères reposent sur les champs publiés par la source ; '
-            'ils ne constituent pas une décision d’éligibilité ni une garantie '
-            'de financement. Vérifiez toujours l’annonce officielle.',
-            style: const TextStyle(
-              fontSize: 10,
-              height: 1.35,
-              color: AppColors.textSecondary,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -680,16 +755,58 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
               ),
             ],
             const SizedBox(height: AppSpacing.md),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                onPressed: opportunity.publicationUrl == null
-                    ? null
-                    : () => _openOfficialNotice(opportunity),
-                icon: const Icon(Icons.open_in_new_rounded, size: 17),
-                label: const Text('Voir l’annonce officielle'),
-              ),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: opportunity.publicationUrl == null
+                        ? null
+                        : () => _openOfficialNotice(opportunity),
+                    icon: const Icon(Icons.open_in_new_rounded, size: 17),
+                    label: const Text('Annonce officielle'),
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed:
+                        _savingWatchIds.contains(opportunity.sourceItemId)
+                        ? null
+                        : () => _toggleOpportunityWatch(opportunity),
+                    icon: _savingWatchIds.contains(opportunity.sourceItemId)
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Icon(
+                            _savedWatches.containsKey(opportunity.sourceItemId)
+                                ? Icons.bookmark_added_rounded
+                                : Icons.bookmark_add_outlined,
+                            size: 17,
+                          ),
+                    label: Text(
+                      _savedWatches.containsKey(opportunity.sourceItemId)
+                          ? 'Suivi activé'
+                          : 'Suivre',
+                    ),
+                  ),
+                ),
+              ],
             ),
+            if (_savedWatches.containsKey(opportunity.sourceItemId)) ...[
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                _savedWatches[opportunity.sourceItemId]?.monitoringAvailable ==
+                        true
+                    ? 'Surveillance active · les changements vérifiés seront signalés'
+                    : 'Enregistrée · activation de la surveillance en attente',
+                style: const TextStyle(
+                  fontSize: 11,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -1302,9 +1419,50 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
                     result.officialPageFacts.isEmpty)
                   _akinResultSection(
                     title: 'Page officielle consultée',
-                    child: const Text(
-                      'La page a bien été consultée, mais aucun des champs recherchés n’y était explicitement indiqué.',
-                      style: TextStyle(
+                    child: Text(
+                      result.officialPageFieldStatuses.any(
+                            (field) =>
+                                field['evidence_status']
+                                    ?.toString()
+                                    .toUpperCase() ==
+                                'UNVERIFIED',
+                          )
+                          ? 'La page a été consultée, mais certaines mentions ne contiennent pas de fait structuré pouvant être restitué de façon fiable. Les champs concernés restent à vérifier.'
+                          : 'La page a bien été consultée, mais aucun des champs recherchés n’y était explicitement indiqué.',
+                      style: const TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 11,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+                if (result.isOfficialPageInspected &&
+                    result.officialPageFacts.isNotEmpty &&
+                    result.officialPageFieldStatuses.any(
+                      (field) =>
+                          field['evidence_status']?.toString().toUpperCase() ==
+                          'UNVERIFIED',
+                    ))
+                  _akinResultSection(
+                    title: 'Mentions non exploitables',
+                    child: Text(
+                      result.officialPageFieldStatuses
+                              .where(
+                                (field) =>
+                                    field['evidence_status']
+                                        ?.toString()
+                                        .toUpperCase() ==
+                                    'UNVERIFIED',
+                              )
+                              .map(
+                                (field) => _officialPageFactLabel(
+                                  field['field_path']?.toString(),
+                                ),
+                              )
+                              .toSet()
+                              .join(' · ') +
+                          ' : la page comporte une mention, mais Akin ne la présente pas comme un fait confirmé.',
+                      style: const TextStyle(
                         color: AppColors.textSecondary,
                         fontSize: 11,
                         height: 1.4,
@@ -1490,6 +1648,22 @@ class _OpportunityListScreenState extends State<OpportunityListScreen> {
                             );
                           })
                           .toList(growable: false),
+                    ),
+                  ),
+                if (isWebSearchLead &&
+                    result.isOfficialPageInspected &&
+                    result.fundingEvidenceStatus == 'CONFIRMED' &&
+                    (result.fundingCoverage == null ||
+                        result.fundingCoverage == 'NOT_SPECIFIED'))
+                  _akinResultSection(
+                    title: 'Interprétation du financement',
+                    child: const Text(
+                      'La page officielle fournit des éléments financiers, mais ceux-ci ne prouvent pas que tous les frais sont couverts. Le financement intégral reste à confirmer.',
+                      style: TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 11,
+                        height: 1.4,
+                      ),
                     ),
                   ),
                 if (result.applicationStatusLabel?.isNotEmpty == true) ...[

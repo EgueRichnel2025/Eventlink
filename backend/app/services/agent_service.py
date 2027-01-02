@@ -14,8 +14,15 @@ from uuid import UUID, uuid4
 import httpx
 
 from app.config.settings import settings
+from app.services.adaptive_replanning import (
+    TaskObservation,
+    broaden_query_without_relaxing_hard_constraints,
+    evaluate_observations,
+)
 from app.services.llm_provider import plan_with_gemini
+from app.services.official_funding_evidence import is_compact_official_funding_value
 from app.services.opportunity_agent_client import opportunity_agent_headers
+from app.services.reasoning_engine import build_reasoning_plan
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +46,7 @@ _REPORTABLE_OFFICIAL_PAGE_FACT_FIELDS = frozenset(
         "opportunity.cohort_dates",
         "opportunity.dates",
         "eligibility.age",
+        "funding.description",
     }
 )
 RULES_VERSION = "akin-rules-v3"
@@ -1138,6 +1146,20 @@ def _matches_search_term(
     return normalized_term in searchable_tokens
 
 
+def _assess_web_discovery_relevance(
+    item: dict[str, Any], query_terms: list[str]
+) -> tuple[str, int]:
+    """Separate strong topic matches from weak synonym hits and irrelevant leads."""
+    if not query_terms:
+        return "UNASSESSED", 0
+    score = _score_item(item, query_terms)
+    if score >= 3:
+        return "RELEVANT", score
+    if score > 0:
+        return "WEAK", score
+    return "IRRELEVANT", score
+
+
 def _score_item(item: dict[str, Any], query_terms: list[str]) -> int:
     searchable = _normalise(
         _flatten(
@@ -1359,6 +1381,116 @@ def _benin_eligibility_status(metadata: dict[str, Any]) -> str:
     return "NOT_STATED"
 
 
+def _official_page_field_assessment(
+    metadata: dict[str, Any], field_path: str
+) -> dict[str, Any] | None:
+    """Return the bounded official-page assessment for one allowlisted field."""
+    statuses = metadata.get("official_page_field_statuses")
+    if not isinstance(statuses, list):
+        return None
+    return next(
+        (
+            entry
+            for entry in statuses
+            if isinstance(entry, dict) and entry.get("field_path") == field_path
+        ),
+        None,
+    )
+
+
+def _benin_eligibility_with_official_evidence(metadata: dict[str, Any]) -> str:
+    """Resolve Benin eligibility without treating an incomplete country list as a ban."""
+    existing_status = _benin_eligibility_status(metadata)
+    assessment = _official_page_field_assessment(metadata, "eligibility.countries")
+    if assessment is None:
+        return existing_status
+
+    evidence_status = str(assessment.get("evidence_status") or "").upper()
+    source_status = str(assessment.get("status") or "").upper()
+    if evidence_status == "CONTRADICTORY" or source_status == "CONFLICTING":
+        return "CONFLICTING_SIGNALS"
+
+    facts = metadata.get("official_page_facts")
+    if isinstance(facts, list):
+        for fact in facts:
+            if (
+                not isinstance(fact, dict)
+                or fact.get("field_path") != "eligibility.countries"
+            ):
+                continue
+            if fact.get("evidence_status") == "CONTRADICTORY":
+                return "CONFLICTING_SIGNALS"
+            if fact.get("evidence_status") != "CONFIRMED":
+                continue
+            value = fact.get("value")
+            if not isinstance(value, str) or not value.strip():
+                continue
+            official_status = _benin_eligibility_status(
+                {"eligibility_text": f"Eligible countries: {value}"}
+            )
+            if official_status == "EXPLICITLY_CONFIRMED":
+                if existing_status == "EXPLICITLY_RESTRICTED":
+                    return "CONFLICTING_SIGNALS"
+                return "EXPLICITLY_CONFIRMED"
+            # The absence of Benin from a listed set is not, by itself, proof
+            # that Beninese applicants are excluded.
+    return existing_status
+
+
+def _classification_evidence_status(value: Any) -> str:
+    """Translate controlled classification enums to an explicit evidence state."""
+    status = str(value or "").upper()
+    if status in {
+        "EXPLICITLY_ALLOWED",
+        "EXPLICITLY_RESTRICTED",
+        "EXPLICITLY_CONFIRMED",
+    }:
+        return "CONFIRMED"
+    if status in {"CONFLICTING_SIGNALS", "CONFLICTING"}:
+        return "CONTRADICTORY"
+    if status in {"NOT_STATED", "NOT_SPECIFIED", "UNKNOWN", ""}:
+        return "MISSING"
+    return "UNVERIFIED"
+
+
+def _funding_evidence_status(
+    funding_coverage: Any, metadata: dict[str, Any]
+) -> str:
+    """Describe funding evidence without upgrading an amount or no-cost-sharing flag."""
+    coverage = str(funding_coverage or "NOT_SPECIFIED").upper()
+    catalogue_has_explicit_evidence = coverage in {
+        "FULLY_FUNDED_EXPLICIT",
+        "PARTIAL_FUNDING_EXPLICIT",
+        "AWARD_AMOUNT_PUBLISHED",
+        "COST_SHARING_REQUIRED",
+    }
+    official_assessment = _official_page_field_assessment(
+        metadata, "funding.description"
+    )
+    if official_assessment is not None:
+        evidence_status = str(
+            official_assessment.get("evidence_status") or ""
+        ).upper()
+        source_status = str(official_assessment.get("status") or "").upper()
+        if evidence_status in {"CONTRADICTORY", "STALE", "CONFIRMED"}:
+            return evidence_status
+        if source_status == "CONFLICTING":
+            return "CONTRADICTORY"
+        if evidence_status == "MISSING" or source_status == "MISSING":
+            # An absent statement on this page does not erase an explicit
+            # classification supported by another catalogue source.
+            return "CONFIRMED" if catalogue_has_explicit_evidence else "MISSING"
+        return "UNVERIFIED"
+
+    if catalogue_has_explicit_evidence:
+        return "CONFIRMED"
+    if coverage == "NOT_SPECIFIED":
+        return "MISSING"
+    if coverage == "NO_COST_SHARING_REPORTED":
+        return "UNVERIFIED"
+    return "UNVERIFIED"
+
+
 def _rank_catalog(
     items: list[dict[str, Any]],
     plan: dict[str, Any],
@@ -1441,8 +1573,9 @@ def _rank_catalog(
         target_audience = classification.get("target_audience", "NOT_SPECIFIED")
         student_relevance = classification.get("student_relevance", "UNKNOWN")
         funding = classification.get("funding_coverage", "NOT_SPECIFIED")
+        funding_evidence_status = _funding_evidence_status(funding, metadata)
         individual_candidate = _is_individual_candidate(classification, metadata)
-        benin_eligibility_status = _benin_eligibility_status(metadata)
+        benin_eligibility_status = _benin_eligibility_with_official_evidence(metadata)
 
         if (
             plan.get("require_benin_specific_eligibility")
@@ -1478,7 +1611,10 @@ def _rank_catalog(
 
         if (
             plan.get("require_explicit_full_funding")
-            and funding != "FULLY_FUNDED_EXPLICIT"
+            and (
+                funding != "FULLY_FUNDED_EXPLICIT"
+                or funding_evidence_status != "CONFIRMED"
+            )
         ):
             continue
 
@@ -1603,9 +1739,10 @@ def _rank_catalog(
                     "Un montant d'aide est publié, sans preuve de financement intégral ni de prise en charge individuelle."
                 )
             elif funding == "NO_COST_SHARING_REPORTED":
-                score += 1
+                score -= 2
                 reasons.append(
-                    "Aucun cofinancement n'est indiqué dans ce champ ; cela ne prouve pas un financement intégral."
+                    "L'absence de cofinancement signalée ne décrit pas les frais effectivement couverts ; "
+                    "le financement reste à confirmer."
                 )
             elif funding == "NOT_SPECIFIED":
                 score -= 10
@@ -1808,12 +1945,62 @@ def _result_item(
     )
 
     if is_web_search_lead and not official_page_inspected:
-        if metadata.get("official_page_inspection_status") == "REPORTING_NOT_APPROVED":
-            warnings.append(
-                "La page officielle a été consultée, mais l'AUF n'a pas autorisé le partage "
-                "des faits extraits dans la réponse Akin. Consulte la page officielle pour "
-                "voir les informations directement auprès de l'organisateur."
-            )
+        inspection_status = metadata.get("official_page_inspection_status")
+        inspection_notices = {
+            "PAGE_REDIRECTED": (
+                "La page officielle a répondu par une redirection. Akin ne suit pas "
+                "automatiquement ce changement d'adresse ; consulte le lien et vérifie "
+                "la destination auprès de l'organisateur."
+            ),
+            "STORAGE_NOT_APPROVED": (
+                "La conservation des faits de cette page officielle n'est pas autorisée. "
+                "Akin ne conserve que le lien et ne stocke aucune valeur extraite."
+            ),
+            "REPORTING_NOT_APPROVED": (
+                "La page officielle a été consultée, mais l'organisateur n'a pas autorisé "
+                "le partage des faits extraits dans la réponse Akin. Consulte la page "
+                "officielle pour voir les informations directement auprès de l'organisateur."
+            ),
+            "SOURCE_PERMISSION_DENIED": (
+                "La gouvernance de la source n'autorise pas cette inspection. La piste "
+                "reste un lien à consulter directement auprès de l'organisateur."
+            ),
+            "PROVIDER_NOT_REGISTERED": (
+                "Le domaine de cette page n'est pas enregistré dans les sources officielles "
+                "autorisées ; Akin conserve uniquement le lien découvert."
+            ),
+            "RATE_LIMITED": (
+                "Le service d'inspection a atteint sa limite de requêtes. La page n'a pas "
+                "été vérifiée et le lien reste à consulter directement."
+            ),
+            "SERVICE_UNAVAILABLE": (
+                "Le service d'inspection est temporairement indisponible. La page n'a pas "
+                "été vérifiée ; consulte directement la source officielle."
+            ),
+            "SERVICE_AUTHENTICATION_FAILED": (
+                "L'inspection officielle n'a pas pu être authentifiée. Akin n'a pas pu "
+                "vérifier cette page et conserve uniquement le lien."
+            ),
+            "PAGE_REJECTED": (
+                "Le service officiel a refusé cette adresse de page. Akin ne présente "
+                "aucun fait extrait et conserve uniquement le lien découvert."
+            ),
+            "INSPECTION_REJECTED": (
+                "Le service d'inspection a rejeté la demande. Akin conserve le lien "
+                "sans présenter la page comme vérifiée."
+            ),
+            "INSPECTION_FAILED": (
+                "L'inspection officielle n'a pas abouti. Akin conserve uniquement le "
+                "lien et ne déduit aucun fait de cette tentative."
+            ),
+            "INVALID_RESPONSE": (
+                "La réponse du service d'inspection n'a pas respecté le contrat attendu. "
+                "Aucun fait officiel n'est retenu."
+            ),
+        }
+        notice = inspection_notices.get(inspection_status)
+        if notice:
+            warnings.append(notice)
         else:
             warnings.append(
                 "Piste Web non vérifiée : la page d'origine n'a pas été consultée par Akin. "
@@ -1854,23 +2041,40 @@ def _result_item(
 
     application_status = _application_status(item)
     publication_freshness = _publication_freshness(item)
-    deadline_source_status = next(
+    deadline_field_evidence = next(
         (
-            entry.get("status")
+            entry
             for entry in metadata.get("official_page_field_statuses", [])
             if entry.get("field_path") == "application.deadline"
         ),
-        None,
+        {},
     )
+    deadline_source_status = deadline_field_evidence.get("status")
+    deadline_evidence_status = deadline_field_evidence.get("evidence_status")
+    if official_page_inspected and deadline_evidence_status == "CONTRADICTORY":
+        warnings.append(
+            "Les sources ne donnent pas la même date limite. Aucune valeur n'est arbitrée automatiquement ; "
+            "vérifie les deux éléments auprès de l'organisateur."
+        )
+    elif official_page_inspected and deadline_evidence_status == "STALE":
+        warnings.append(
+            "La page officielle indique une date limite déjà passée. Cette preuve est obsolète ; "
+            "l'ouverture actuelle des candidatures n'est pas confirmée."
+        )
     if (
         _application_deadline(metadata) is None
         and application_status != "CONTINUOUS_APPLICATIONS"
     ):
-        if official_page_inspected and deadline_source_status == "CONFLICTING":
+        if official_page_inspected and (
+            deadline_source_status == "CONFLICTING"
+            or deadline_evidence_status == "CONTRADICTORY"
+        ):
             warnings.append(
                 "La page officielle présente plusieurs dates limites contradictoires. "
                 "Aucune date unique n'est retenue ; consulte la page AUF avant de candidater."
             )
+        elif deadline_evidence_status == "STALE":
+            pass
         elif is_web_search_lead and not official_page_inspected:
             warnings.append(
                 "La date limite n'a pas été examinée : Akin n'a présenté que le lien de la page."
@@ -1928,9 +2132,20 @@ def _result_item(
     benin_eligibility_status = (
         "NOT_STATED"
         if is_web_search_lead and not official_page_inspected
-        else _benin_eligibility_status(metadata)
+        else _benin_eligibility_with_official_evidence(metadata)
     )
     benin_eligibility_confirmed = benin_eligibility_status == "EXPLICITLY_CONFIRMED"
+    international_evidence_status = _classification_evidence_status(
+        international_status
+    )
+    benin_evidence_status = (
+        "CONTRADICTORY"
+        if benin_eligibility_status == "CONFLICTING_SIGNALS"
+        else "CONFIRMED"
+        if benin_eligibility_status in {"EXPLICITLY_CONFIRMED", "EXPLICITLY_RESTRICTED"}
+        else "MISSING"
+    )
+    funding_evidence_status = _funding_evidence_status(funding, metadata)
 
     official_page_inspected = (
         is_web_search_lead
@@ -1960,6 +2175,12 @@ def _result_item(
         )
     elif international_status == "EXPLICITLY_RESTRICTED":
         warnings.append("La classification source relève une restriction explicite.")
+    if benin_eligibility_status == "CONFLICTING_SIGNALS":
+        warnings.append(
+            "Les preuves concernant l'admissibilité des candidats béninois se contredisent. "
+            "Akin ne confirme ni n'exclut l'accès depuis le Bénin ; une vérification "
+            "officielle est nécessaire."
+        )
 
     student_preference = bool(
         plan.get("student_preference", plan.get("student_only", False))
@@ -2040,24 +2261,44 @@ def _result_item(
             "ses conditions ne peuvent pas être vérifiées depuis cette fiche."
         )
 
-    if (
-        funding in {"NOT_SPECIFIED", None}
-        and plan.get("funding_preference", plan.get("funding_request", False))
-        and not is_web_search_lead
+    if funding in {"NOT_SPECIFIED", None} and plan.get(
+        "funding_preference", plan.get("funding_request", False)
     ):
-        warnings.append(
-            (
-                "Le financement n'a pas été examiné : Akin n'a conservé que le lien vers la page."
-                if is_web_search_lead
-                else "Le financement n'est pas établi par les informations disponibles."
+        if official_page_inspected and funding_evidence_status == "CONFIRMED":
+            warnings.append(
+                "La page officielle fournit des éléments financiers, mais la couverture "
+                "totale des frais n'est pas établie. Ne considère pas ce signal comme une "
+                "preuve de financement intégral."
             )
-        )
+        elif official_page_inspected and funding_evidence_status == "CONTRADICTORY":
+            warnings.append(
+                "Les éléments financiers officiels sont contradictoires ; aucune couverture "
+                "ne peut être confirmée automatiquement."
+            )
+        elif official_page_inspected:
+            warnings.append(
+                "La page officielle a été consultée, mais aucun fait financier compact "
+                "et exploitable n'a été confirmé. Le financement reste à vérifier."
+            )
+        elif is_web_search_lead:
+            warnings.append(
+                "Le financement n'a pas été examiné : Akin n'a conservé que le lien vers la page."
+            )
+        else:
+            warnings.append(
+                "Le financement n'est pas établi par les informations disponibles."
+            )
     elif funding == "AWARD_AMOUNT_PUBLISHED":
         warnings.append(
             "Un montant est publié, mais cela ne prouve pas un financement intégral."
         )
     elif funding == "COST_SHARING_REQUIRED":
         warnings.append("La source indique un partage des coûts requis.")
+    elif funding == "NO_COST_SHARING_REPORTED":
+        warnings.append(
+            "Aucun cofinancement n'est signalé dans la classification, mais cela ne prouve pas "
+            "que tous les frais sont couverts."
+        )
 
     if candidate["related_category"]:
         warnings.append(
@@ -2091,12 +2332,15 @@ def _result_item(
     if plan.get("require_individual_applicant"):
         requested_criteria_confirmed &= individual_candidate
     if plan.get("funding_preference", plan.get("funding_request", False)):
-        requested_criteria_confirmed &= funding in {
-            "FULLY_FUNDED_EXPLICIT",
-            "PARTIAL_FUNDING_EXPLICIT",
-            "AWARD_AMOUNT_PUBLISHED",
-            "NO_COST_SHARING_REPORTED",
-        }
+        requested_criteria_confirmed &= (
+            funding_evidence_status == "CONFIRMED"
+            and funding in {
+                "FULLY_FUNDED_EXPLICIT",
+                "PARTIAL_FUNDING_EXPLICIT",
+                "AWARD_AMOUNT_PUBLISHED",
+                "COST_SHARING_REQUIRED",
+            }
+        )
     if level_compatibility == "LIKELY_NOT_YET_ELIGIBLE":
         requested_criteria_confirmed = False
     if not item.get("publication_url") or is_web_search_lead:
@@ -2239,14 +2483,22 @@ def _result_item(
             if individual_candidate
             else "NOT_STATED"
         ),
+        "individual_application_evidence_status": (
+            "CONFIRMED" if organization_only or individual_candidate else "MISSING"
+        ),
         "student_target_eligibility": (
             "EXPLICITLY_CONFIRMED" if student_target_confirmed else "NOT_STATED"
+        ),
+        "student_target_evidence_status": (
+            "CONFIRMED" if student_target_confirmed else "MISSING"
         ),
         "audience_segments": classification.get("audience_segments", []),
         "student_relevance": classification.get("student_relevance"),
         "student_relevance_score": classification.get("student_relevance_score"),
         "international_individual_eligibility": international_status,
+        "international_eligibility_evidence_status": international_evidence_status,
         "benin_specific_eligibility": benin_eligibility_status,
+        "benin_eligibility_evidence_status": benin_evidence_status,
         "source_verification_status": source_verification_status,
         "source_use_mode": source_use_mode,
         "origin_host": metadata.get("origin_host"),
@@ -2256,6 +2508,21 @@ def _result_item(
         ),
         "international_eligibility_label": _eligibility_label(international_status),
         "funding_coverage": funding,
+        "funding_evidence_status": funding_evidence_status,
+        "funding_evidence_source": (
+            "WEB_LINK_ONLY"
+            if is_web_search_lead and not official_page_inspected
+            else "OFFICIAL_PAGE_FIELD_ASSESSMENT"
+            if (
+                (assessment := _official_page_field_assessment(
+                    metadata, "funding.description"
+                ))
+                is not None
+                and str(assessment.get("evidence_status") or "").upper()
+                in {"CONFIRMED", "CONTRADICTORY", "STALE"}
+            )
+            else "CATALOGUE_CLASSIFICATION"
+        ),
         "funding_benefits": metadata.get("funding_benefits", []),
         "award_amount_text": metadata.get("award_amount_text"),
         "study_level": opportunity_study_level,
@@ -2288,6 +2555,15 @@ def _result_item(
         "official_page_inspection_status": metadata.get(
             "official_page_inspection_status"
         ),
+        "official_page_storage_allowed": metadata.get(
+            "official_page_storage_allowed", False
+        ),
+        "official_page_reporting_allowed": metadata.get(
+            "official_page_reporting_allowed", False
+        ),
+        "official_page_provider_source_id": metadata.get(
+            "official_page_provider_source_id"
+        ),
         "official_page_title": None,
         "official_page_description": None,
         "official_page_url": metadata.get("official_page_url"),
@@ -2295,6 +2571,9 @@ def _result_item(
         "official_page_facts": metadata.get("official_page_facts", []),
         "official_page_field_statuses": metadata.get(
             "official_page_field_statuses", []
+        ),
+        "official_page_source_conflicts": metadata.get(
+            "official_page_source_conflicts", []
         ),
         "discovery_family": metadata.get("_akin_discovery_family"),
     }
@@ -4666,6 +4945,57 @@ def _preferred_planned_query_index(
     )
 
 
+def _web_discovery_family_priority(
+    family: str, plan: dict[str, Any] | None
+) -> int:
+    """Score already-enabled source families against the observed search intent."""
+    if not plan:
+        return 0
+    categories = set(plan.get("categories") or [])
+    terms = {str(term).casefold() for term in plan.get("query_terms") or []}
+    score = 0
+    if family == "general_web":
+        score += 1
+    if family == "benin_west_africa_opportunity_portals":
+        score += 4 if plan.get("benin_preference") or plan.get("require_benin_specific_eligibility") else 0
+        if categories.intersection({"INTERNSHIP", "BUSINESS_SUPPORT", "COMPETITION", "TENDER"}):
+            score += 2
+    elif family == "international_organizations_humanitarian":
+        if categories.intersection({"INTERNSHIP", "RESEARCH_FUNDING", "OTHER_FUNDING", "SCHOLARSHIP", "FELLOWSHIP"}):
+            score += 4
+        if terms.intersection({"climate", "climat", "environment", "humanitarian"}):
+            score += 2
+    elif family == "universities_scholarships_research_training":
+        if categories.intersection({"SCHOLARSHIP", "FELLOWSHIP", "TRAINING", "RESEARCH_FUNDING"}):
+            score += 4
+        if categories.intersection({"HACKATHON", "COMPETITION"}):
+            score += 2
+    elif family == "african_opportunity_aggregators":
+        if categories.intersection({"BUSINESS_SUPPORT", "OTHER_FUNDING", "COMPETITION", "TENDER"}):
+            score += 4
+    return score
+
+
+def _prioritize_uncovered_web_families(
+    remaining: list[dict[str, Any]],
+    *,
+    plan: dict[str, Any] | None,
+    attempted_families: set[str],
+) -> list[dict[str, Any]]:
+    """Select the next untried family by intent fit, preserving stable tie order."""
+    indexed = list(enumerate(remaining))
+    indexed.sort(
+        key=lambda pair: (
+            -_web_discovery_family_priority(str(pair[1].get("family", "")), plan),
+            pair[0],
+        )
+    )
+    return [
+        detail for _index, detail in indexed
+        if str(detail.get("family", "")) not in attempted_families
+    ]
+
+
 def _build_planned_web_discovery_queries(
     planned_queries: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
@@ -4690,6 +5020,147 @@ def _build_planned_web_discovery_queries(
             }
         )
     return query_details
+
+
+def _select_official_page_inspection_candidates(
+    ranked_candidates: list[dict[str, Any]],
+    plan: dict[str, Any],
+    *,
+    limit: int = MAX_OFFICIAL_PAGE_INSPECTIONS,
+) -> list[dict[str, Any]]:
+    """Spend the bounded inspection budget where official facts can close gaps."""
+    if limit <= 0:
+        return []
+    eligible: list[tuple[int, int, dict[str, Any], list[str]]] = []
+    for position, candidate in enumerate(ranked_candidates):
+        item = candidate.get("item")
+        if not isinstance(item, dict):
+            continue
+        metadata = _metadata(item)
+        if (
+            metadata.get("_akin_web_search_lead") is not True
+            or metadata.get("search_provider") != "tavily-search-v1"
+            or metadata.get("official_page_inspection_status")
+        ):
+            continue
+        url = str(item.get("publication_url") or "").strip()
+        if not url:
+            continue
+        reasons: list[str] = []
+        # Ranking remains a useful tie-breaker, but must not drown out the
+        # evidence-gap and topic-relevance signals used for inspection allocation.
+        ranked_score = int(candidate.get("score") or 0)
+        score = max(-4, min(8, ranked_score // 10))
+        relevance = metadata.get("discovery_relevance")
+        if relevance == "RELEVANT":
+            score += 12
+            reasons.append("strong_topic_match")
+        elif relevance == "WEAK":
+            score += 5
+            reasons.append("weak_topic_match_needs_confirmation")
+        elif relevance == "IRRELEVANT":
+            score -= 12
+            reasons.append("low_topic_relevance")
+
+        existing_fields = {
+            str(entry.get("field_path"))
+            for entry in metadata.get("official_page_field_statuses", [])
+            if isinstance(entry, dict)
+        }
+        if plan.get("benin_preference") or plan.get("require_benin_specific_eligibility"):
+            if "eligibility.countries" not in existing_fields and not metadata.get("geographic_eligibility"):
+                score += 10
+                reasons.append("benin_eligibility_missing")
+        funding_requested = bool(
+            plan.get("funding_preference")
+            or plan.get("funding_request")
+            or plan.get("require_explicit_full_funding")
+        )
+        if funding_requested:
+            if "application.deadline" not in existing_fields and not metadata.get("close_date"):
+                score += 4
+                reasons.append("deadline_missing")
+            funding_assessment = _official_page_field_assessment(
+                metadata, "funding.description"
+            )
+            if funding_assessment is None or str(
+                funding_assessment.get("evidence_status") or ""
+            ).upper() in {"MISSING", "UNVERIFIED", "CONTRADICTORY"}:
+                score += 7
+                reasons.append("funding_evidence_gap")
+        if not existing_fields:
+            score += 3
+            reasons.append("official_facts_not_yet_inspected")
+        eligible.append((score, -position, item, reasons))
+
+    eligible.sort(key=lambda entry: (entry[0], entry[1]), reverse=True)
+    selected: list[dict[str, Any]] = []
+    seen_urls: set[str] = set()
+    for priority, _position, item, reasons in eligible:
+        url = str(item.get("publication_url") or "").strip()
+        if url in seen_urls:
+            continue
+        seen_urls.add(url)
+        metadata = _metadata(item)
+        metadata["official_page_inspection_priority"] = priority
+        metadata["official_page_inspection_reason"] = reasons or ["ranked_candidate"]
+        selected.append(item)
+        if len(selected) >= max(0, limit):
+            break
+    return selected
+
+
+def _is_aware_iso_timestamp(value: Any) -> bool:
+    """Accept only parseable timestamps that carry an explicit timezone."""
+    if not isinstance(value, str) or not value.strip():
+        return False
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return parsed.tzinfo is not None and parsed.utcoffset() is not None
+
+
+def _official_page_http_failure_status(status_code: int) -> str:
+    """Map upstream HTTP failures to stable, non-sensitive Akin states."""
+    if 300 <= status_code < 400:
+        return "PAGE_REDIRECTED"
+    if status_code == 401:
+        return "SERVICE_AUTHENTICATION_FAILED"
+    if status_code == 403:
+        return "SOURCE_PERMISSION_DENIED"
+    if status_code == 404:
+        return "PROVIDER_NOT_REGISTERED"
+    if status_code == 422:
+        return "PAGE_REJECTED"
+    if status_code == 429:
+        return "RATE_LIMITED"
+    if status_code in {408, 425, 500, 502, 503, 504}:
+        return "SERVICE_UNAVAILABLE"
+    if 400 <= status_code < 500:
+        return "INSPECTION_REJECTED"
+    return "INSPECTION_FAILED"
+
+
+def _official_page_url_key(value: Any) -> tuple[str, str, int | None, str, str] | None:
+    """Build a strict HTTP page identity, excluding fragments not sent to servers."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = urlsplit(value.strip())
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return None
+    if parsed.scheme.lower() != "https" or not hostname or parsed.username or parsed.password:
+        return None
+    return (
+        parsed.scheme.lower(),
+        hostname.casefold().rstrip("."),
+        None if port == 443 else port,
+        parsed.path or "/",
+        parsed.query,
+    )
 
 
 async def _inspect_official_page_leads(
@@ -4724,30 +5195,58 @@ async def _inspect_official_page_leads(
                 json={"page_url": url},
                 headers=opportunity_agent_headers(),
             )
-            if response.status_code == 404:
-                metadata["official_page_inspection_status"] = "PROVIDER_NOT_REGISTERED"
+            if response.status_code >= 300:
+                metadata["official_page_inspection_status"] = (
+                    _official_page_http_failure_status(response.status_code)
+                )
                 continue
-            if response.status_code == 403:
-                metadata["official_page_inspection_status"] = "SOURCE_PERMISSION_DENIED"
-                continue
-            if response.status_code in {401, 503}:
-                metadata["official_page_inspection_status"] = "SERVICE_UNAVAILABLE"
-                continue
-            response.raise_for_status()
             payload = response.json()
-        except (httpx.RequestError, httpx.HTTPStatusError, ValueError):
-            metadata["official_page_inspection_status"] = "INSPECTION_FAILED"
-            logger.info("Akin official page inspection did not complete.")
+        except httpx.TimeoutException:
+            metadata["official_page_inspection_status"] = "SERVICE_UNAVAILABLE"
+            logger.info("Akin official page inspection timed out.")
+            continue
+        except httpx.RequestError:
+            metadata["official_page_inspection_status"] = "SERVICE_UNAVAILABLE"
+            logger.info("Akin official page inspection transport failed.")
+            continue
+        except ValueError:
+            metadata["official_page_inspection_status"] = "INVALID_RESPONSE"
+            logger.info("Akin official page inspection returned invalid JSON.")
             continue
 
         if not isinstance(payload, dict) or not isinstance(payload.get("fields"), list):
             metadata["official_page_inspection_status"] = "INVALID_RESPONSE"
             continue
+        requested_page_key = _official_page_url_key(url)
+        returned_page_url = payload.get("page_url")
+        provider_source_id = payload.get("provider_source_id")
+        try:
+            valid_provider_source_id = isinstance(provider_source_id, str) and UUID(
+                provider_source_id
+            )
+        except (ValueError, TypeError, AttributeError):
+            valid_provider_source_id = False
+        if (
+            requested_page_key is None
+            or _official_page_url_key(returned_page_url) != requested_page_key
+            or not valid_provider_source_id
+            or not _is_aware_iso_timestamp(payload.get("fetched_at"))
+        ):
+            metadata["official_page_inspection_status"] = "INVALID_RESPONSE"
+            continue
+        if payload.get("storage_allowed") is not True:
+            metadata["official_page_inspection_status"] = "STORAGE_NOT_APPROVED"
+            metadata["official_page_storage_allowed"] = False
+            metadata["official_page_reporting_allowed"] = False
+            continue
+        metadata["official_page_storage_allowed"] = True
         if payload.get("reporting_allowed") is not True:
             metadata["official_page_inspection_status"] = "REPORTING_NOT_APPROVED"
+            metadata["official_page_reporting_allowed"] = False
             metadata["official_page_url"] = str(payload.get("page_url") or url)[:2048]
             metadata["official_page_fetched_at"] = str(payload.get("fetched_at") or "")
             continue
+        metadata["official_page_reporting_allowed"] = True
 
         facts: list[dict[str, Any]] = []
         field_statuses: list[dict[str, str]] = []
@@ -4758,7 +5257,17 @@ async def _inspect_official_page_leads(
             field_path = str(field.get("field_path") or "")
             if field_path not in _REPORTABLE_OFFICIAL_PAGE_FACT_FIELDS:
                 continue
-            field_status = str(field.get("status") or "MISSING").upper()
+            if field_path in status_by_path:
+                metadata["official_page_inspection_status"] = "INVALID_RESPONSE"
+                field_statuses = []
+                facts = []
+                break
+            field_status = str(field.get("status") or "").upper()
+            if field_status not in {"EXPLICIT", "MISSING", "CONFLICTING"}:
+                metadata["official_page_inspection_status"] = "INVALID_RESPONSE"
+                field_statuses = []
+                facts = []
+                break
             status_by_path[field_path] = field_status
             field_statuses.append(
                 {
@@ -4769,6 +5278,13 @@ async def _inspect_official_page_leads(
             )
             raw_facts = field.get("facts")
             if not isinstance(raw_facts, list):
+                metadata["official_page_inspection_status"] = "INVALID_RESPONSE"
+                field_statuses = []
+                facts = []
+                break
+            # The upstream schema may retain conflicting source facts for audit,
+            # but none may be promoted as a single confirmed field value.
+            if field_status != "EXPLICIT":
                 continue
             for fact in raw_facts:
                 if not isinstance(fact, dict):
@@ -4779,12 +5295,21 @@ async def _inspect_official_page_leads(
                     for part in (value, source_url)
                 ):
                     continue
-                clean_value = value.strip()
-                # The upstream contract already omits prose, but enforce the same
-                # compact bound here before constructing any user-facing payload.
-                if len(clean_value) > 240:
+                if len(source_url) > 2048 or _official_page_url_key(source_url) != requested_page_key:
                     continue
-                if field_status == "CONFLICTING":
+                if not _is_aware_iso_timestamp(fact.get("observed_at")):
+                    continue
+                locator = fact.get("locator")
+                if not isinstance(locator, str) or not locator.strip():
+                    continue
+                clean_value = value.strip()
+                # Defence in depth: do not display source prose even if an upstream
+                # regression accidentally places it in the compact funding field.
+                if field_path == "funding.description" and not (
+                    is_compact_official_funding_value(clean_value)
+                ):
+                    continue
+                if len(clean_value) > 240:
                     continue
                 facts.append(
                     {
@@ -4793,10 +5318,12 @@ async def _inspect_official_page_leads(
                         "value": clean_value,
                         "source_url": source_url[:2048],
                         "observed_at": str(fact.get("observed_at") or ""),
-                        "locator": str(fact.get("locator") or "")[:160],
+                        "locator": locator[:160],
                     }
                 )
 
+        if metadata.get("official_page_inspection_status") == "INVALID_RESPONSE":
+            continue
         metadata["official_page_inspection_status"] = "INSPECTED"
         metadata["official_page_url"] = str(payload.get("page_url") or url)[:2048]
         metadata["official_page_fetched_at"] = str(payload.get("fetched_at") or "")
@@ -4806,29 +5333,103 @@ async def _inspect_official_page_leads(
         metadata["official_page_facts"] = facts[:40]
         metadata["official_page_field_statuses"] = field_statuses[:20]
 
-        # Only use single values when the official page is unambiguous. A conflict
-        # remains visible as separate evidence and is never collapsed to one date.
-        explicit_values = {
-            fact["field_path"]: fact["value"]
-            for fact in facts
-            if fact["status"] == "EXPLICIT"
-            and status_by_path.get(fact["field_path"]) == "EXPLICIT"
+        # Reconcile official evidence with existing catalogue values before any
+        # promotion. An official page is not automatically newer or more reliable
+        # than a distinct catalogue fact; disagreements remain explicit conflicts.
+        existing_values = {
+            "application.opening_date": _application_open_date(metadata),
+            "application.deadline": _application_deadline(metadata),
+            "eligibility.countries": metadata.get("geographic_eligibility"),
+            "opportunity.organizer": item.get("agency") or metadata.get("official_page_organizer"),
+            "opportunity.location": metadata.get("location"),
         }
+        explicit_values: dict[str, str] = {}
+        source_conflicts: list[dict[str, str]] = []
+        for fact in facts:
+            field_path = fact["field_path"]
+            if fact["status"] != "EXPLICIT" or status_by_path.get(field_path) != "EXPLICIT":
+                continue
+            value = fact["value"]
+            evidence_status = "CONFIRMED"
+            existing = existing_values.get(field_path)
+            if existing is not None and str(existing).strip():
+                old_date = _parse_source_date(existing) if field_path.startswith("application.") else None
+                new_date = _parse_source_date(value) if field_path.startswith("application.") else None
+                equivalent = (
+                    old_date == new_date
+                    if old_date is not None and new_date is not None
+                    else _normalise(str(existing)) == _normalise(value)
+                )
+                if not equivalent:
+                    evidence_status = "CONTRADICTORY"
+                    source_conflicts.append(
+                        {
+                            "field_path": field_path,
+                            "existing_record_value": str(existing)[:240],
+                            "official_value": value[:240],
+                            "existing_record_source_url": str(
+                                item.get("publication_url") or ""
+                            )[:2048],
+                            "official_source_url": fact["source_url"],
+                        }
+                    )
+            if field_path == "eligibility.countries":
+                existing_benin_status = _benin_eligibility_status(metadata)
+                official_benin_status = _benin_eligibility_status(
+                    {"eligibility_text": f"Eligible countries: {value}"}
+                )
+                if (
+                    existing_benin_status == "EXPLICITLY_RESTRICTED"
+                    and official_benin_status == "EXPLICITLY_CONFIRMED"
+                ):
+                    evidence_status = "CONTRADICTORY"
+                    source_conflicts.append(
+                        {
+                            "field_path": field_path,
+                            "existing_record_value": str(
+                                metadata.get("eligibility_text") or ""
+                            )[:240],
+                            "official_value": value[:240],
+                            "existing_record_source_url": str(
+                                item.get("publication_url") or ""
+                            )[:2048],
+                            "official_source_url": fact["source_url"],
+                        }
+                    )
+            if field_path == "application.deadline":
+                deadline = _parse_source_date(value)
+                if deadline is not None and deadline < datetime.now(UTC).date():
+                    evidence_status = "STALE"
+            fact["evidence_status"] = evidence_status
+            if evidence_status == "CONFIRMED":
+                explicit_values[field_path] = value
+
+        for field_status in field_statuses:
+            matching = [fact for fact in facts if fact["field_path"] == field_status["field_path"]]
+            if field_status["status"] == "MISSING":
+                field_status["evidence_status"] = "MISSING"
+            elif field_status["status"] == "CONFLICTING" or any(
+                fact.get("evidence_status") == "CONTRADICTORY" for fact in matching
+            ):
+                field_status["evidence_status"] = "CONTRADICTORY"
+            elif any(fact.get("evidence_status") == "STALE" for fact in matching):
+                field_status["evidence_status"] = "STALE"
+            elif matching:
+                field_status["evidence_status"] = "CONFIRMED"
+            else:
+                field_status["evidence_status"] = "UNVERIFIED"
+
+        metadata["official_page_facts"] = facts[:40]
+        metadata["official_page_field_statuses"] = field_statuses[:20]
+        metadata["official_page_source_conflicts"] = source_conflicts[:20]
         if "application.opening_date" in explicit_values:
             metadata["open_date"] = explicit_values["application.opening_date"]
         if "application.deadline" in explicit_values:
             metadata["close_date"] = explicit_values["application.deadline"]
         if "eligibility.countries" in explicit_values:
-            metadata["geographic_eligibility"] = explicit_values[
-                "eligibility.countries"
-            ]
-            metadata["eligibility_text"] = (
-                "Pays éligibles : " + explicit_values["eligibility.countries"]
-            )
+            metadata["geographic_eligibility"] = explicit_values["eligibility.countries"]
         if "opportunity.organizer" in explicit_values and not item.get("agency"):
-            metadata["official_page_organizer"] = explicit_values[
-                "opportunity.organizer"
-            ]
+            metadata["official_page_organizer"] = explicit_values["opportunity.organizer"]
 
         inspected += 1
     return attempted, inspected
@@ -4882,9 +5483,69 @@ async def _fetch_multi_source_web_discovery(
     if planning_note:
         warnings.append(planning_note)
 
-    for detail in query_details[:MAX_WEB_DISCOVERY_QUERIES]:
+    adaptive_query_enabled = False
+    planned_query_hashes = {
+        hashlib.sha256(str(detail["query"]).casefold().encode("utf-8")).hexdigest()
+        for detail in query_details[:MAX_WEB_DISCOVERY_QUERIES]
+    }
+    executed_query_hashes: set[str] = set()
+    hard_constraints: list[str] = []
+    soft_preferences: list[str] = []
+    if plan is not None:
+        policy = _build_agent_search_plan_payload(query, plan) or {}
+        hard_values = policy.get("hard_constraints", [])
+        soft_values = policy.get("soft_preferences", [])
+        language_offset = 0 if policy.get("primary_language") == "fr" else 1
+        if isinstance(hard_values, list):
+            hard_constraints = [
+                value for value in hard_values[language_offset::2]
+                if isinstance(value, str) and value.strip()
+            ]
+        if isinstance(soft_values, list):
+            soft_preferences = [
+                value for value in soft_values
+                if isinstance(value, str) and value.strip()
+            ]
+
+    pending_details = list(query_details[:MAX_WEB_DISCOVERY_QUERIES])
+    attempted_families: set[str] = set()
+    discovery_iteration = 0
+    while pending_details and discovery_iteration < MAX_WEB_DISCOVERY_QUERIES:
+        if adaptive_query_enabled:
+            pending_details = _prioritize_uncovered_web_families(
+                pending_details, plan=plan, attempted_families=attempted_families
+            )
+        if not pending_details:
+            break
+        detail = pending_details.pop(0)
         family = detail["family"]
+        attempted_families.add(family)
+        discovery_iteration += 1
         expanded_query = detail["query"]
+        query_adaptation = None
+        if adaptive_query_enabled and (hard_constraints or soft_preferences):
+            candidate_query = broaden_query_without_relaxing_hard_constraints(
+                expanded_query,
+                soft_preferences=soft_preferences,
+                hard_constraints=hard_constraints,
+                max_length=500,
+            )
+            if candidate_query:
+                candidate_hash = hashlib.sha256(
+                    candidate_query.casefold().encode("utf-8")
+                ).hexdigest()
+                if (
+                    candidate_hash not in planned_query_hashes
+                    and candidate_hash not in executed_query_hashes
+                ):
+                    expanded_query = candidate_query
+                    query_adaptation = "zero_result_soft_preference_broadening"
+        query_hash = hashlib.sha256(
+            expanded_query.casefold().encode("utf-8")
+        ).hexdigest()
+        if query_hash in executed_query_hashes:
+            continue
+        executed_query_hashes.add(query_hash)
         items, warning, search_attempted = await _fetch_web_search_leads(
             client, expanded_query
         )
@@ -4893,7 +5554,26 @@ async def _fetch_multi_source_web_discovery(
             warnings.append(f"{family}: {warning}")
             # A provider/auth/quota failure is global; do not spend more calls retrying it.
             break
-        for item in items:
+        relevance_assessments = [
+            _assess_web_discovery_relevance(
+                item, list(plan.get("query_terms") or []) if plan else []
+            )
+            for item in items
+        ]
+        has_strong_relevance = any(
+            quality == "RELEVANT" for quality, _score in relevance_assessments
+        )
+        if items and not has_strong_relevance and any(
+            quality in {"WEAK", "IRRELEVANT"}
+            for quality, _score in relevance_assessments
+        ):
+            # Keep weak leads for downstream conservative ranking, but use the
+            # remaining planned queries to search beyond this weak result set.
+            adaptive_query_enabled = True
+
+        for item, (relevance_quality, relevance_score) in zip(
+            items, relevance_assessments, strict=True
+        ):
             url = item["publication_url"].split("#", 1)[0].rstrip("/")
             title = str(item.get("title") or "")
             if url in seen_urls or any(
@@ -4905,7 +5585,17 @@ async def _fetch_multi_source_web_discovery(
             seen_titles.append(title)
             metadata = item["metadata"]
             metadata["_akin_discovery_family"] = family
+            metadata["discovery_iteration"] = discovery_iteration
+            metadata["discovery_selection_reason"] = (
+                "intent_gap_replanning" if discovery_iteration > 1 and adaptive_query_enabled
+                else "initial_source_coverage"
+            )
             metadata["discovery_query"] = expanded_query
+            metadata["discovery_relevance"] = relevance_quality
+            metadata["discovery_relevance_score"] = relevance_score
+            if query_adaptation:
+                metadata["discovery_query_original"] = detail["query"]
+                metadata["query_adaptation"] = query_adaptation
             plan_metadata = detail["plan_metadata"]
             if plan_metadata is not None:
                 metadata["search_plan_version"] = "search-plan-v1"
@@ -4918,6 +5608,10 @@ async def _fetch_multi_source_web_discovery(
                 )
             merged.append(item)
             family_counts[family] = family_counts.get(family, 0) + 1
+        if not items and search_attempted and not warning:
+            # Only a genuine zero-result response may trigger broadening. Provider
+            # failures and partial evidence must not be mistaken for query weakness.
+            adaptive_query_enabled = True
 
     warning_text = " ".join(dict.fromkeys(warnings)) or None
     return merged, warning_text, attempted, family_counts
@@ -5082,6 +5776,63 @@ def _akin_capabilities_response() -> str:
     )
 
 
+def _evaluate_reasoning_execution(reasoning_plan: dict[str, Any], steps: list[dict[str, Any]]) -> dict[str, Any]:
+    """Translate concrete execution steps into observations for the replanner."""
+    step_by_id = {str(step.get("id")): step for step in steps}
+    task_step_ids = {
+        "catalog_discovery": "catalog",
+        "catalog_qualification": "filter",
+        "web_discovery": "web_search",
+        "x_discovery": "web_search",
+        "edx_discovery": "edx_course_catalog",
+        "official_verification": "official_page_inspection",
+        "synthesis": "prepare",
+    }
+    observations: list[TaskObservation] = []
+    for task in reasoning_plan.get("tasks", []):
+        task_id = str(task.get("id") or "")
+        step = step_by_id.get(task_step_ids.get(task_id, ""))
+        if step is None:
+            observations.append(
+                TaskObservation(
+                    task_id=task_id,
+                    status="skipped",
+                    detail=(
+                        "Aucune étape d'exécution indépendante n'est actuellement "
+                        "raccordée à cette tâche du plan."
+                    ),
+                )
+            )
+            continue
+        raw_status = str(step.get("status") or "").lower()
+        detail = str(step.get("detail") or "Statut issu de la trace d'exécution.")
+        status = "success" if raw_status == "completed" else (
+            "partial" if raw_status in {"warning", "partial"} else "failure"
+        )
+        if task_id == "catalog_discovery" and "indisponible" in detail.lower():
+            status = "failure"
+        elif raw_status == "completed" and "parcours partiel" in detail.lower():
+            status = "partial"
+        observations.append(
+            TaskObservation(
+                task_id=task_id,
+                status=status,
+                detail=detail,
+                evidence_count=(
+                    int(step.get("evidence_count", 0))
+                    if isinstance(step.get("evidence_count", 0), int)
+                    else 0
+                ),
+                retry_count=(
+                    int(step.get("retry_count", 0))
+                    if isinstance(step.get("retry_count", 0), int)
+                    else 0
+                ),
+            )
+        )
+    return evaluate_observations(observations)
+
+
 async def execute_instruction(message: str) -> dict[str, Any]:
     """Run Akin's constrained planner and evidence-aware catalog retrieval."""
     started = datetime.now(UTC)
@@ -5148,6 +5899,27 @@ async def execute_instruction(message: str) -> dict[str, Any]:
             if "TRAINING" not in categories:
                 categories.append("TRAINING")
             plan["categories"] = categories
+    reasoning_plan = build_reasoning_plan(
+        intent=plan["intent"],
+        categories=plan.get("categories") or [],
+        web_search_enabled=bool(settings.OPPORTUNITY_AGENT_WEB_SEARCH_SOURCE_ID),
+        x_search_enabled=bool(
+            settings.OPPORTUNITY_AGENT_X_SEARCH_ENABLED
+            and settings.OPPORTUNITY_AGENT_X_SEARCH_SOURCE_ID
+        ),
+        edx_discovery_enabled=bool(settings.OPPORTUNITY_AGENT_EDX_DISCOVERY_ENABLED),
+        official_inspection_enabled=bool(
+            settings.OPPORTUNITY_AGENT_OFFICIAL_PAGE_INSPECTION_ENABLED
+        ),
+        model_task_ids=plan.get("reasoning_task_ids"),
+        compare_requested=bool(plan.get("compare")),
+        explicit_eligibility_requested=bool(
+            plan.get("require_explicit_international_eligibility")
+            or plan.get("require_explicit_student_target")
+        ),
+        full_funding_requested=bool(plan.get("require_explicit_full_funding")),
+    )
+    selected_tools = set(reasoning_plan["tools_selected"])
     steps = [
         {
             "id": "understand",
@@ -5190,14 +5962,8 @@ async def execute_instruction(message: str) -> dict[str, Any]:
 
     try:
         request_timeout = settings.OPPORTUNITY_AGENT_TIMEOUT_SECONDS
-        x_search_enabled = bool(
-            settings.OPPORTUNITY_AGENT_X_SEARCH_ENABLED
-            and settings.OPPORTUNITY_AGENT_X_SEARCH_SOURCE_ID
-        )
-        edx_discovery_enabled = bool(
-            settings.OPPORTUNITY_AGENT_EDX_DISCOVERY_ENABLED
-            and "TRAINING" in set(plan.get("categories") or [])
-        )
+        x_search_enabled = "x_recent_search.search" in selected_tools
+        edx_discovery_enabled = "edx.course_catalog.discover" in selected_tools
         if settings.OPPORTUNITY_AGENT_WEB_SEARCH_SOURCE_ID or x_search_enabled:
             # Search providers need headroom for governance preflight and normalization.
             request_timeout = max(request_timeout, 15.0)
@@ -5208,18 +5974,35 @@ async def execute_instruction(message: str) -> dict[str, Any]:
             follow_redirects=False,
             trust_env=False,
         ) as client:
-            raw_items, catalog_complete, pages_read, next_offset = await _fetch_catalog(
-                client
-            )
-            web_search_source_configured = bool(
-                settings.OPPORTUNITY_AGENT_WEB_SEARCH_SOURCE_ID
-            )
-            x_search_source_configured = bool(
-                settings.OPPORTUNITY_AGENT_X_SEARCH_ENABLED
-                and settings.OPPORTUNITY_AGENT_X_SEARCH_SOURCE_ID
-            )
+            catalog_warning: str | None = None
+            catalog_retry_count = 0
+            try:
+                raw_items, catalog_complete, pages_read, next_offset = await _fetch_catalog(
+                    client
+                )
+            except RuntimeError as exc:
+                cause = exc.__cause__
+                retryable_transport_failure = isinstance(
+                    cause, (httpx.TimeoutException, httpx.ConnectError)
+                )
+                if retryable_transport_failure:
+                    # The catalog endpoint is an idempotent GET: allow one transport-only retry.
+                    catalog_retry_count = 1
+                    try:
+                        raw_items, catalog_complete, pages_read, next_offset = await _fetch_catalog(
+                            client
+                        )
+                    except RuntimeError as retry_exc:
+                        raw_items, catalog_complete, pages_read, next_offset = [], False, 0, 0
+                        catalog_warning = str(retry_exc) or "Le catalogue est indisponible."
+                else:
+                    raw_items, catalog_complete, pages_read, next_offset = [], False, 0, 0
+                    catalog_warning = str(exc) or "Le catalogue est indisponible."
+                if catalog_warning:
+                    logger.warning("Akin catalog unavailable; trying enabled fallback sources")
             search_step_configured = (
-                web_search_source_configured or x_search_source_configured
+                "web_search.search" in selected_tools
+                or "x_recent_search.search" in selected_tools
             )
             web_search_step: dict[str, Any] | None = None
             if search_step_configured:
@@ -5239,19 +6022,31 @@ async def execute_instruction(message: str) -> dict[str, Any]:
                 web_search_warning,
                 web_search_attempted,
                 web_search_family_counts,
-            ) = await _fetch_multi_source_web_discovery(client, message, plan=plan)
+            ) = (
+                await _fetch_multi_source_web_discovery(client, message, plan=plan)
+                if "web_search.search" in selected_tools
+                else ([], None, False, {})
+            )
 
             (
                 x_search_items,
                 x_search_warning,
                 x_search_attempted,
-            ) = await _fetch_x_recent_search_leads(client, message)
+            ) = (
+                await _fetch_x_recent_search_leads(client, message)
+                if x_search_enabled
+                else ([], None, False)
+            )
             (
                 edx_items,
                 edx_warning,
                 edx_discovery_attempted,
                 edx_discovery_truncated,
-            ) = await _fetch_edx_courses_on_demand(client, plan)
+            ) = (
+                await _fetch_edx_courses_on_demand(client, plan)
+                if edx_discovery_enabled
+                else ([], None, False, False)
+            )
             if edx_items:
                 known_catalog_ids = {
                     str(
@@ -5297,6 +6092,7 @@ async def execute_instruction(message: str) -> dict[str, Any]:
             ]
             web_search_warning = " ".join(dict.fromkeys(warnings)) or None
             if web_search_step is not None:
+                web_search_step["evidence_count"] = len(web_search_items)
                 web_search_step["status"] = "warning" if web_search_warning else "completed"
                 web_search_step["detail"] = (
                     f"{len(web_search_items)} piste(s) reçue(s), non vérifiées."
@@ -5305,13 +6101,11 @@ async def execute_instruction(message: str) -> dict[str, Any]:
                 )
             combined_items = raw_items + web_search_items
             ranked = _rank_catalog(combined_items, plan)
-            inspection_candidates = [
-                candidate["item"]
-                for candidate in ranked
-                if _metadata(candidate["item"]).get("_akin_web_search_lead") is True
-            ]
+            inspection_candidates = _select_official_page_inspection_candidates(
+                ranked, plan, limit=MAX_OFFICIAL_PAGE_INSPECTIONS
+            )
             inspection_attempted, official_pages_inspected = (0, 0)
-            if settings.OPPORTUNITY_AGENT_OFFICIAL_PAGE_INSPECTION_ENABLED:
+            if "official_page.inspect" in selected_tools:
                 (
                     inspection_attempted,
                     official_pages_inspected,
@@ -5339,10 +6133,19 @@ async def execute_instruction(message: str) -> dict[str, Any]:
         logger.warning("Akin catalog tool failed: %s", type(exc).__name__)
         raise RuntimeError("Le catalogue d’opportunités est indisponible.") from exc
 
-    steps[1]["status"] = "completed"
+    steps[1]["status"] = (
+        "warning" if catalog_warning or not catalog_complete else "completed"
+    )
+    steps[1]["evidence_count"] = len(raw_items)
+    steps[1]["retry_count"] = catalog_retry_count
     steps[1]["detail"] = (
-        f"{len(raw_items)} annonce(s) chargée(s) sur {pages_read} page(s). "
-        + ("Parcours complet." if catalog_complete else "Parcours partiel.")
+        catalog_warning
+        if catalog_warning
+        else (
+            f"{len(raw_items)} annonce(s) chargée(s) sur {pages_read} page(s). "
+            + ("Parcours complet." if catalog_complete else "Parcours partiel.")
+            + (" Une reprise réseau a réussi." if catalog_retry_count else "")
+        )
     )
     steps.append(
         {
@@ -5385,6 +6188,11 @@ async def execute_instruction(message: str) -> dict[str, Any]:
         web_search_warning=web_search_warning,
         expired_excluded_count=expired_excluded_count,
     )
+    if catalog_warning:
+        assistant_message = (
+            "Le catalogue principal n’a pas répondu ; j’ai poursuivi uniquement avec "
+            "les sources secondaires autorisées. " + assistant_message
+        )
     non_opportunity_resource_count = sum(
         _metadata(item).get("_akin_directory_resource") is True
         or _metadata(item).get("_akin_news_article") is True
@@ -5440,7 +6248,12 @@ async def execute_instruction(message: str) -> dict[str, Any]:
             item.get("benin_specific_eligibility") == status
             for item in catalog_result_items
         )
-        for status in ("EXPLICITLY_CONFIRMED", "EXPLICITLY_RESTRICTED", "NOT_STATED")
+        for status in (
+            "EXPLICITLY_CONFIRMED",
+            "EXPLICITLY_RESTRICTED",
+            "CONFLICTING_SIGNALS",
+            "NOT_STATED",
+        )
     }
     individual_application_breakdown = {
         status.lower(): sum(
@@ -5487,6 +6300,8 @@ async def execute_instruction(message: str) -> dict[str, Any]:
     if displayed_web_search_count:
         displayed_sources.append("Web search")
 
+    replanning = _evaluate_reasoning_execution(reasoning_plan, steps)
+
     return {
         "id": execution_id,
         "status": "completed" if catalog_complete else "partial",
@@ -5496,6 +6311,8 @@ async def execute_instruction(message: str) -> dict[str, Any]:
         "started_at": started.isoformat(),
         "completed_at": completed.isoformat(),
         "steps": steps,
+        "reasoning_plan": reasoning_plan,
+        "execution_evaluation": replanning,
         "tools_used": [
             "opportunity_catalog.list",
             *(["edx.course_catalog.discover"] if edx_discovery_attempted else []),
@@ -5559,6 +6376,8 @@ async def execute_instruction(message: str) -> dict[str, Any]:
                 for item in catalog_result_items
             ),
             "catalog_complete": catalog_complete,
+            "catalog_warning": catalog_warning,
+            "catalog_retry_count": catalog_retry_count,
             "pages_read": pages_read,
             "next_offset": next_offset,
             "matched_count": len(results),

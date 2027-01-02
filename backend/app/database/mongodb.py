@@ -76,13 +76,9 @@ async def _ensure_indexes(
         unique=True,
     )
 
-    await db.group_members.create_index(
-        "user_id"
-    )
+    await db.group_members.create_index("user_id")
 
-    await db.events.create_index(
-        "group_id"
-    )
+    await db.events.create_index("group_id")
 
     await db.events.create_index(
         [
@@ -122,9 +118,7 @@ async def _ensure_indexes(
         unique=True,
     )
 
-    await db.comment_reactions.create_index(
-        "comment_id"
-    )
+    await db.comment_reactions.create_index("comment_id")
 
     await db.notifications.create_index(
         [
@@ -132,6 +126,8 @@ async def _ensure_indexes(
             ("created_at", -1),
         ]
     )
+
+    await db.notifications.create_index("notification_key", unique=True, sparse=True)
 
     await db.refresh_tokens.create_index(
         "token_hash",
@@ -144,6 +140,10 @@ async def _ensure_indexes(
         "expires_at",
         expireAfterSeconds=0,
     )
-    await db.agent_conversations.create_index(
-        [("user_id", 1), ("updated_at", -1)]
+    await db.agent_conversations.create_index([("user_id", 1), ("updated_at", -1)])
+    await db.opportunity_watches.create_index(
+        [("user_id", 1), ("source_item_id", 1)],
+        unique=True,
     )
+    await db.opportunity_watches.create_index([("user_id", 1), ("created_at", -1)])
+    await db.opportunity_watches.create_index([("state", 1), ("next_check_at", 1)])

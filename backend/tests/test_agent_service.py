@@ -5,7 +5,6 @@ from datetime import date
 
 import httpx
 import pytest
-
 from app.config.settings import settings
 from app.services import agent_service
 
@@ -220,6 +219,55 @@ def test_multiword_ai_query_uses_complete_phrases_not_isolated_words() -> None:
     assert agent_service._score_item(super_intelligence, plan["query_terms"]) == 0
     assert agent_service._score_item(machine_learning, plan["query_terms"]) > 0
     assert agent_service._score_item(artificial_intelligence, plan["query_terms"]) > 0
+    assert agent_service._assess_web_discovery_relevance(
+        artificial_intelligence, plan["query_terms"]
+    ) == ("RELEVANT", 5)
+    assert agent_service._assess_web_discovery_relevance(
+        _item(title="Deep Learning Fellowship"), plan["query_terms"]
+    ) == ("WEAK", 2)
+    assert agent_service._assess_web_discovery_relevance(
+        super_intelligence, plan["query_terms"]
+    ) == ("IRRELEVANT", 0)
+
+
+def test_adaptive_source_family_selection_prioritizes_relevant_uncovered_sources() -> None:
+    remaining = [
+        {"family": "african_opportunity_aggregators", "query": "aggregators"},
+        {"family": "benin_west_africa_opportunity_portals", "query": "regional"},
+        {"family": "international_organizations_humanitarian", "query": "international"},
+        {"family": "universities_scholarships_research_training", "query": "academic"},
+    ]
+    plan = {
+        "categories": ["SCHOLARSHIP", "TRAINING"],
+        "benin_preference": True,
+        "require_benin_specific_eligibility": True,
+    }
+
+    selected = agent_service._prioritize_uncovered_web_families(
+        remaining, plan=plan, attempted_families={"universities_scholarships_research_training"}
+    )
+
+    assert selected[0]["family"] == "benin_west_africa_opportunity_portals"
+    assert all(
+        item["family"] != "universities_scholarships_research_training"
+        for item in selected
+    )
+    assert {item["family"] for item in selected} == {
+        "african_opportunity_aggregators",
+        "benin_west_africa_opportunity_portals",
+        "international_organizations_humanitarian",
+    }
+
+
+def test_adaptive_source_family_selection_is_stable_without_intent() -> None:
+    remaining = [
+        {"family": "african_opportunity_aggregators", "query": "first"},
+        {"family": "universities_scholarships_research_training", "query": "second"},
+    ]
+    selected = agent_service._prioritize_uncovered_web_families(
+        remaining, plan=None, attempted_families=set()
+    )
+    assert [item["query"] for item in selected] == ["first", "second"]
 
 
 def test_two_letter_ai_acronyms_require_exact_tokens() -> None:
@@ -413,6 +461,20 @@ async def test_execute_instruction_returns_trace_and_source_backed_results(
 
     assert result["status"] == "completed"
     assert result["intent"] == "FIND_BY_CATEGORY"
+    assert result["reasoning_plan"]["version"] == "akin-reasoning-plan-v2"
+    assert result["reasoning_plan"]["mode"] == "deterministic_task_graph"
+    assert result["execution_evaluation"]["version"] == "akin-adaptive-replanning-v1"
+    assert result["execution_evaluation"]["mode"] == "evidence_grounded_advisory"
+    assert result["execution_evaluation"]["summary"]["automatic_retries_executed"] == 0
+    assert [item["status"] for item in result["execution_evaluation"]["observations"]] == [
+        "success",
+        "success",
+        "success",
+    ]
+    assert result["reasoning_plan"]["tools_selected"] == [
+        "opportunity_catalog.list",
+        "opportunity_catalog.filter",
+    ]
     assert result["tools_used"] == [
         "opportunity_catalog.list",
         "opportunity_catalog.filter",
@@ -575,6 +637,18 @@ async def test_execute_instruction_marks_catalog_scan_partial_when_page_cap_is_r
     assert result["status"] == "partial"
     assert result["result_summary"]["catalog_complete"] is False
     assert "catalogue n’a été parcouru qu’en partie" in result["assistant_message"]
+    catalog_observation = next(
+        item
+        for item in result["execution_evaluation"]["observations"]
+        if item["task_id"] == "catalog_discovery"
+    )
+    assert catalog_observation["status"] == "partial"
+    catalog_decision = next(
+        item
+        for item in result["execution_evaluation"]["decisions"]
+        if item["task_id"] == "catalog_discovery"
+    )
+    assert catalog_decision["decision"] == "review_partial_result"
 
 
 async def _none():
@@ -1277,6 +1351,73 @@ async def test_multi_source_web_discovery_uses_deterministic_fallback_after_plan
 
 
 @pytest.mark.asyncio
+async def test_multi_source_web_discovery_broadens_soft_terms_after_zero_results(
+    monkeypatch,
+) -> None:
+    source_id = "01a29233-74a7-7608-9f93-3483853fa4d5"
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_WEB_SEARCH_SOURCE_ID", source_id)
+
+    class ZeroResultClient:
+        def __init__(self) -> None:
+            self.search_calls: list[dict] = []
+
+        async def post(self, url: str, *, json: dict, headers: dict):
+            if url.endswith("/api/v1/search/plan"):
+                return FakeUpstreamResponse({"detail": "not configured"}, status_code=404)
+            self.search_calls.append(json)
+            results = (
+                [
+                    {
+                        "title": "Deep Learning Fellowship",
+                        "url": "https://example.org/weak-fellowship",
+                        "content": "A fellowship opportunity for students.",
+                        "score": 0.92,
+                    }
+                ]
+                if len(self.search_calls) == 1
+                else []
+            )
+            return FakeUpstreamResponse(
+                {
+                    "source_id": source_id,
+                    "provider_id": "tavily-search-v1",
+                    "query": json["query"],
+                    "retrieved_at": "2026-12-27T12:00:00Z",
+                    "persisted": False,
+                    "results_are_verified_opportunities": False,
+                    "results": results,
+                }
+            )
+
+    client = ZeroResultClient()
+    plan = {
+        "categories": ["SCHOLARSHIP"],
+        "query_terms": ["machine learning"],
+        "benin_preference": True,
+        "student_preference": True,
+        "require_benin_specific_eligibility": True,
+        "require_individual_applicant": True,
+    }
+    items, warning, attempted, _counts = await agent_service._fetch_multi_source_web_discovery(
+        client, "Bourses en machine learning pour étudiants béninois", plan=plan
+    )
+
+    assert len(items) == 1
+    assert items[0]["metadata"]["discovery_relevance"] == "WEAK"
+    assert items[0]["metadata"]["discovery_relevance_score"] == 2
+    assert warning is None
+    assert attempted is True
+    assert len(client.search_calls) == agent_service.MAX_WEB_DISCOVERY_QUERIES
+    first_query = client.search_calls[0]["query"]
+    second_query = client.search_calls[1]["query"]
+    assert "students" in first_query.casefold()
+    assert "students" not in second_query.casefold()
+    assert "candidats béninois" in second_query.casefold()
+    assert "candidature individuelle" in second_query.casefold()
+    assert all(len(call["query"]) <= 500 for call in client.search_calls)
+
+
+@pytest.mark.asyncio
 async def test_multi_source_web_discovery_uses_agent_plan_and_merges_urls(
     monkeypatch,
 ) -> None:
@@ -1392,29 +1533,31 @@ async def test_multi_source_web_discovery_uses_agent_plan_and_merges_urls(
     assert len(client.plan_calls) == 1
     assert len(client.search_calls) == agent_service.MAX_WEB_DISCOVERY_QUERIES
     assert len(items) == 4
-    assert family_counts == {
-        "general_web": 1,
-        "benin_west_africa_opportunity_portals": 1,
-        "international_organizations_humanitarian": 1,
-        "universities_scholarships_research_training": 1,
-    }
+    assert sum(family_counts.values()) == len(items)
+    assert "general_web" in family_counts
+    assert set(family_counts).issubset(
+        {
+            "general_web",
+            "african_opportunity_aggregators",
+            "benin_west_africa_opportunity_portals",
+            "international_organizations_humanitarian",
+            "universities_scholarships_research_training",
+        }
+    )
     assert all(item["metadata"]["_akin_web_search_lead"] for item in items)
     assert all(
         item["metadata"]["search_plan_version"] == "search-plan-v1" for item in items
     )
     assert all(item["metadata"].get("_akin_discovery_family") for item in items)
-    aggregator_query = client.search_calls[1]["json"]["query"]
-    assert "site:opportunitiesforafricans.com" in aggregator_query
-    assert "site:jobrapide.org" in aggregator_query
-    benin_query = client.search_calls[2]["json"]["query"]
-    assert "site:postulo.bj" in benin_query
-    assert "site:auf.org" in benin_query
-    international_query = client.search_calls[3]["json"]["query"]
-    assert "site:jobs.fao.org" in international_query
-    assert "site:unfccc.int" in international_query
-    academic_query = client.search_calls[4]["json"]["query"]
-    assert "site:euraxess.ec.europa.eu" in academic_query
-    assert "site:erasmus-plus.ec.europa.eu" in academic_query
+    search_queries = [call["json"]["query"] for call in client.search_calls]
+    assert any("site:opportunitiesforafricans.com" in value for value in search_queries)
+    assert any("site:jobrapide.org" in value for value in search_queries)
+    assert any("site:postulo.bj" in value for value in search_queries)
+    assert any("site:auf.org" in value for value in search_queries)
+    assert any("site:jobs.fao.org" in value for value in search_queries)
+    assert any("site:unfccc.int" in value for value in search_queries)
+    assert any("site:euraxess.ec.europa.eu" in value for value in search_queries)
+    assert any("site:erasmus-plus.ec.europa.eu" in value for value in search_queries)
     assert all(len(call["json"]["query"]) <= 500 for call in client.search_calls)
 
 
@@ -1454,6 +1597,117 @@ def test_web_search_lead_is_always_potential_and_warns_about_unverified_fields()
     assert result["eligibility_text"] is None
 
 
+def test_official_inspection_budget_prioritizes_missing_benin_eligibility() -> None:
+    def lead(url: str, relevance: str) -> dict:
+        return {
+            "publication_url": url,
+            "metadata": {
+                "_akin_web_search_lead": True,
+                "search_provider": "tavily-search-v1",
+                "discovery_relevance": relevance,
+            },
+        }
+
+    irrelevant = lead("https://example.test/irrelevant", "IRRELEVANT")
+    relevant = lead("https://example.test/relevant", "RELEVANT")
+    weak = lead("https://example.test/weak", "WEAK")
+    ranked = [
+        {"item": irrelevant, "score": 100},
+        {"item": relevant, "score": 10},
+        {"item": weak, "score": 20},
+    ]
+
+    selected = agent_service._select_official_page_inspection_candidates(
+        ranked, {"benin_preference": True}, limit=2
+    )
+
+    assert selected == [relevant, weak]
+    assert "benin_eligibility_missing" in relevant["metadata"][
+        "official_page_inspection_reason"
+    ]
+    assert relevant["metadata"]["official_page_inspection_priority"] > weak[
+        "metadata"
+    ]["official_page_inspection_priority"]
+
+
+def test_official_inspection_budget_prioritizes_missing_funding_evidence() -> None:
+    confirmed = {
+        "publication_url": "https://example.test/funding-confirmed",
+        "metadata": {
+            "_akin_web_search_lead": True,
+            "search_provider": "tavily-search-v1",
+            "official_page_field_statuses": [
+                {
+                    "field_path": "funding.description",
+                    "status": "EXPLICIT",
+                    "evidence_status": "CONFIRMED",
+                }
+            ],
+        },
+    }
+    unknown = {
+        "publication_url": "https://example.test/funding-unknown",
+        "metadata": {
+            "_akin_web_search_lead": True,
+            "search_provider": "tavily-search-v1",
+            "discovery_relevance": "RELEVANT",
+        },
+    }
+
+    selected = agent_service._select_official_page_inspection_candidates(
+        [
+            {"item": confirmed, "score": 100},
+            {"item": unknown, "score": 10},
+        ],
+        {"funding_preference": True},
+        limit=1,
+    )
+
+    assert selected == [unknown]
+    assert "funding_evidence_gap" in unknown["metadata"][
+        "official_page_inspection_reason"
+    ]
+
+
+def test_official_inspection_selection_skips_inspected_duplicates_and_other_sources() -> None:
+    already_inspected = {
+        "publication_url": "https://example.test/seen",
+        "metadata": {
+            "_akin_web_search_lead": True,
+            "search_provider": "tavily-search-v1",
+            "official_page_inspection_status": "INSPECTED",
+        },
+    }
+    first = {
+        "publication_url": "https://example.test/new",
+        "metadata": {
+            "_akin_web_search_lead": True,
+            "search_provider": "tavily-search-v1",
+            "discovery_relevance": "RELEVANT",
+        },
+    }
+    duplicate = {"publication_url": "https://example.test/new", "metadata": dict(first["metadata"])}
+    other_provider = {
+        "publication_url": "https://example.test/other",
+        "metadata": {"_akin_web_search_lead": True, "search_provider": "other"},
+    }
+
+    selected = agent_service._select_official_page_inspection_candidates(
+        [
+            {"item": already_inspected, "score": 100},
+            {"item": first, "score": 10},
+            {"item": duplicate, "score": 9},
+            {"item": other_provider, "score": 100},
+        ],
+        {},
+    )
+
+    assert selected == [first]
+    assert agent_service._select_official_page_inspection_candidates(
+        [{"item": first, "score": 10}], {}, limit=0
+    ) == []
+
+
 @pytest.mark.asyncio
 async def test_official_page_inspection_promotes_only_governed_source_facts(
     monkeypatch,
@@ -1476,6 +1730,7 @@ async def test_official_page_inspection_promotes_only_governed_source_facts(
 
     payload = {
         "provider_source_id": "01a29233-74a7-7608-9f93-3483853fa4d5",
+        "storage_allowed": True,
         "reporting_allowed": True,
         "page_title": "Programme officiel",
         "page_description": "Présentation du programme.",
@@ -1606,6 +1861,10 @@ async def test_official_page_inspection_promotes_only_governed_source_facts(
     assert result["open_date"] == "01/03/2027"
     assert result["close_date"] == "31/03/2027"
     assert result["benin_specific_eligibility"] == "EXPLICITLY_CONFIRMED"
+    assert result["benin_eligibility_evidence_status"] == "CONFIRMED"
+    # A country list including Benin does not independently prove worldwide
+    # international access or direct student eligibility.
+    assert result["international_eligibility_evidence_status"] == "MISSING"
     assert result["agency"] == "Fondation Vallet"
     assert any(
         fact["field_path"] == "opportunity.organizer"
@@ -1620,6 +1879,730 @@ async def test_official_page_inspection_promotes_only_governed_source_facts(
     )
     assert not any(
         "page d'origine n'a pas été consultée" in warning
+        for warning in result["warnings"]
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status_code", "expected_status", "warning_fragment"),
+    [
+        (301, "PAGE_REDIRECTED", "ne suit pas automatiquement ce changement"),
+        (302, "PAGE_REDIRECTED", "ne suit pas automatiquement ce changement"),
+        (400, "INSPECTION_REJECTED", "a rejeté la demande"),
+        (401, "SERVICE_AUTHENTICATION_FAILED", "n'a pas pu être authentifiée"),
+        (408, "SERVICE_UNAVAILABLE", "temporairement indisponible"),
+        (422, "PAGE_REJECTED", "a refusé cette adresse"),
+        (429, "RATE_LIMITED", "limite de requêtes"),
+        (500, "SERVICE_UNAVAILABLE", "temporairement indisponible"),
+        (502, "SERVICE_UNAVAILABLE", "temporairement indisponible"),
+        (503, "SERVICE_UNAVAILABLE", "temporairement indisponible"),
+        (504, "SERVICE_UNAVAILABLE", "temporairement indisponible"),
+    ],
+)
+async def test_official_inspection_maps_http_failures_to_safe_user_states(
+    monkeypatch, status_code: int, expected_status: str, warning_fragment: str
+) -> None:
+    monkeypatch.setattr(
+        settings, "OPPORTUNITY_AGENT_SERVICE_TOKEN", "http-contract-token"
+    )
+    monkeypatch.setattr(
+        settings, "OPPORTUNITY_AGENT_BASE_URL", "https://agent.contract.test"
+    )
+    page_url = f"https://funding.example.test/status/{status_code}"
+    lead = agent_service._web_search_result_item(
+        {"title": "Research fellowship", "url": page_url},
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2027-01-01T08:00:00Z",
+    )
+    assert lead is not None
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            status_code, json={"detail": "upstream failure"}, request=request
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        attempted, inspected = await agent_service._inspect_official_page_leads(
+            client, [lead]
+        )
+
+    assert (attempted, inspected) == (1, 0)
+    assert lead["metadata"]["official_page_inspection_status"] == expected_status
+    result = agent_service._result_item(
+        agent_service._rank_catalog(
+            [lead], agent_service.plan_instruction("Trouve ce fellowship.")
+        )[0],
+        agent_service.plan_instruction("Trouve ce fellowship."),
+    )
+    assert any(warning_fragment in warning for warning in result["warnings"])
+    assert result["source_verification_status"] == "WEB_LINK_ONLY"
+
+
+@pytest.mark.asyncio
+async def test_official_inspection_invalid_json_is_not_treated_as_verified(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_SERVICE_TOKEN", "http-contract-token")
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_BASE_URL", "https://agent.contract.test")
+    page_url = "https://funding.example.test/invalid-json"
+    lead = agent_service._web_search_result_item(
+        {"title": "Research fellowship", "url": page_url},
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2027-01-01T08:00:00Z",
+    )
+    assert lead is not None
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"this is not JSON", request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        attempted, inspected = await agent_service._inspect_official_page_leads(
+            client, [lead]
+        )
+
+    assert (attempted, inspected) == (1, 0)
+    assert lead["metadata"]["official_page_inspection_status"] == "INVALID_RESPONSE"
+    assert not lead["metadata"].get("official_page_facts")
+    plan = agent_service.plan_instruction("Trouve ce fellowship.")
+    result = agent_service._result_item(agent_service._rank_catalog([lead], plan)[0], plan)
+    assert result["source_verification_status"] == "WEB_LINK_ONLY"
+    assert any("contrat attendu" in warning for warning in result["warnings"])
+
+
+@pytest.mark.asyncio
+async def test_official_inspection_transport_timeout_is_treated_as_temporary_unavailability(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        settings, "OPPORTUNITY_AGENT_SERVICE_TOKEN", "http-contract-token"
+    )
+    monkeypatch.setattr(
+        settings, "OPPORTUNITY_AGENT_BASE_URL", "https://agent.contract.test"
+    )
+    page_url = "https://funding.example.test/timeout"
+    lead = agent_service._web_search_result_item(
+        {"title": "Research fellowship", "url": page_url},
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2027-01-01T08:00:00Z",
+    )
+    assert lead is not None
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("simulated local timeout", request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        attempted, inspected = await agent_service._inspect_official_page_leads(
+            client, [lead]
+        )
+
+    assert (attempted, inspected) == (1, 0)
+    assert lead["metadata"]["official_page_inspection_status"] == "SERVICE_UNAVAILABLE"
+
+
+@pytest.mark.asyncio
+async def test_official_inspection_never_exceeds_three_distinct_page_requests(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        settings, "OPPORTUNITY_AGENT_SERVICE_TOKEN", "http-contract-token"
+    )
+    monkeypatch.setattr(
+        settings, "OPPORTUNITY_AGENT_BASE_URL", "https://agent.contract.test"
+    )
+    provider_source_id = "01a2b801-67ad-7476-8a49-deb5da6da4ac"
+    leads = []
+    for index in range(4):
+        lead = agent_service._web_search_result_item(
+            {
+                "title": f"Research fellowship {index}",
+                "url": f"https://funding.example.test/fellowship/{index}",
+            },
+            source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+            provider_id="tavily-search-v1",
+            retrieved_at="2027-01-01T08:00:00Z",
+        )
+        assert lead is not None
+        leads.append(lead)
+    leads.insert(1, leads[0])  # Duplicate URLs must not consume an extra request.
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        page_url = request.read().decode().split('"page_url": "', 1)[1].split('"', 1)[0]
+        calls.append(page_url)
+        payload = {
+            "provider_source_id": provider_source_id,
+            "storage_allowed": True,
+            "reporting_allowed": True,
+            "page_url": page_url,
+            "fetched_at": "2027-01-01T08:05:00Z",
+            "fields": [],
+        }
+        return httpx.Response(200, json=payload, request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        attempted, inspected = await agent_service._inspect_official_page_leads(
+            client, leads
+        )
+
+    assert (attempted, inspected) == (3, 3)
+    assert len(calls) == 3
+    assert len(set(calls)) == 3
+    assert leads[-1]["metadata"].get("official_page_inspection_status") is None
+
+
+@pytest.mark.asyncio
+async def test_official_inspection_http_contract_uses_real_httpx_serialization(
+    monkeypatch,
+) -> None:
+    source_id = "01a29233-74a7-7608-9f93-3483853fa4d5"
+    page_url = "https://funding.example.test/fellowship?cohort=2027"
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_SERVICE_TOKEN", "http-contract-token")
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_BASE_URL", "https://agent.contract.test")
+    lead = agent_service._web_search_result_item(
+        {"title": "Research fellowship", "url": page_url},
+        source_id=source_id,
+        provider_id="tavily-search-v1",
+        retrieved_at="2027-01-01T08:00:00Z",
+    )
+    assert lead is not None
+    payload = {
+        "provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+        "storage_allowed": True,
+        "reporting_allowed": True,
+        "page_url": page_url,
+        "fetched_at": "2027-01-01T08:05:00Z",
+        "fields": [
+            {
+                "field_path": "funding.description",
+                "status": "explicit",
+                "reason": None,
+                "facts": [
+                    {
+                        "value": "USD 5,000 / month; stipend support stated",
+                        "source_url": page_url,
+                        "observed_at": "2027-01-01T08:05:00Z",
+                        "locator": "body_text",
+                    }
+                ],
+            },
+            {
+                "field_path": "application.requirements",
+                "status": "explicit",
+                "reason": None,
+                "facts": [
+                    {
+                        "value": "Passport; transcript; motivation letter",
+                        "source_url": page_url,
+                        "observed_at": "2027-01-01T08:05:00Z",
+                        "locator": "body_text",
+                    }
+                ],
+            },
+        ],
+    }
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json=payload, request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        attempted, inspected = await agent_service._inspect_official_page_leads(
+            client, [lead]
+        )
+
+    assert (attempted, inspected) == (1, 1)
+    assert len(requests) == 1
+    request = requests[0]
+    assert request.method == "POST"
+    assert str(request.url) == (
+        "https://agent.contract.test/api/v1/official-pages/inspect-for-akin"
+    )
+    assert request.headers["Authorization"] == "Bearer http-contract-token"
+    assert request.headers["Content-Type"].startswith("application/json")
+    assert request.read() == (
+        b'{"page_url": "https://funding.example.test/fellowship?cohort=2027"}'
+    )
+    assert lead["metadata"]["official_page_inspection_status"] == "INSPECTED"
+    assert lead["metadata"]["official_page_facts"][0]["field_path"] == "funding.description"
+    # Application material is intentionally not in the allowlist.
+    assert len(lead["metadata"]["official_page_facts"]) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("response_payload", "expected_status"),
+    [
+        (
+            {
+                "provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+                "storage_allowed": True,
+                "reporting_allowed": True,
+                "page_url": "https://other.example.test/fellowship",
+                "fetched_at": "2027-01-01T08:05:00Z",
+                "fields": [],
+            },
+            "INVALID_RESPONSE",
+        ),
+        (
+            {
+                "provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+                "storage_allowed": True,
+                "reporting_allowed": False,
+                "page_url": "https://funding.example.test/fellowship",
+                "fetched_at": "2027-01-01T08:05:00Z",
+                "fields": [
+                    {
+                        "field_path": "funding.description",
+                        "status": "explicit",
+                        "facts": [
+                            {
+                                "value": "USD 5,000 / month",
+                                "source_url": "https://funding.example.test/fellowship",
+                            }
+                        ],
+                    }
+                ],
+            },
+            "REPORTING_NOT_APPROVED",
+        ),
+    ],
+)
+async def test_official_inspection_http_contract_rejects_wrong_page_or_unapproved_reporting(
+    monkeypatch, response_payload: dict, expected_status: str
+) -> None:
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_SERVICE_TOKEN", "http-contract-token")
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_BASE_URL", "https://agent.contract.test")
+    page_url = "https://funding.example.test/fellowship"
+    lead = agent_service._web_search_result_item(
+        {"title": "Research fellowship", "url": page_url},
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2027-01-01T08:00:00Z",
+    )
+    assert lead is not None
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=response_payload, request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        attempted, inspected = await agent_service._inspect_official_page_leads(
+            client, [lead]
+        )
+
+    assert attempted == 1
+    assert inspected == 0
+    assert lead["metadata"]["official_page_inspection_status"] == expected_status
+    assert not lead["metadata"].get("official_page_facts")
+
+
+@pytest.mark.asyncio
+async def test_official_inspection_blocks_raw_funding_prose_even_from_a_valid_http_response(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_SERVICE_TOKEN", "http-contract-token")
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_BASE_URL", "https://agent.contract.test")
+    page_url = "https://funding.example.test/fellowship"
+    lead = agent_service._web_search_result_item(
+        {"title": "Research fellowship", "url": page_url},
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2027-01-01T08:00:00Z",
+    )
+    assert lead is not None
+    payload = {
+        "provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+        "storage_allowed": True,
+        "reporting_allowed": True,
+        "page_url": page_url,
+        "fetched_at": "2027-01-01T08:05:00Z",
+        "fields": [
+            {
+                "field_path": "funding.description",
+                "status": "explicit",
+                "facts": [
+                    {
+                        "value": "A comprehensive support package is provided to selected fellows.",
+                        "source_url": page_url,
+                        "observed_at": "2027-01-01T08:05:00Z",
+                        "locator": "body_text",
+                    }
+                ],
+            }
+        ],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=payload, request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        attempted, inspected = await agent_service._inspect_official_page_leads(
+            client, [lead]
+        )
+
+    assert (attempted, inspected) == (1, 1)
+    assert lead["metadata"]["official_page_facts"] == []
+    assert lead["metadata"]["official_page_field_statuses"][0]["evidence_status"] == "UNVERIFIED"
+    result = agent_service._result_item(
+        {
+            "item": lead,
+            "score": 1,
+            "query_score": 1,
+            "category_match": True,
+            "related_category": False,
+            "reasons": [],
+        },
+        {"funding_preference": True},
+    )
+    assert result["funding_evidence_status"] == "UNVERIFIED"
+    assert not any(
+        "comprehensive support package" in warning for warning in result["warnings"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_official_inspection_requires_storage_permission_before_accepting_facts(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_SERVICE_TOKEN", "http-contract-token")
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_BASE_URL", "https://agent.contract.test")
+    page_url = "https://funding.example.test/no-storage"
+    lead = agent_service._web_search_result_item(
+        {"title": "Research fellowship", "url": page_url},
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2027-01-01T08:00:00Z",
+    )
+    assert lead is not None
+    payload = {
+        "provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+        "storage_allowed": False,
+        "reporting_allowed": True,
+        "page_url": page_url,
+        "fetched_at": "2027-01-01T08:05:00Z",
+        "fields": [
+            {
+                "field_path": "funding.description",
+                "status": "explicit",
+                "facts": [
+                    {
+                        "value": "USD 5,000 / month; stipend support stated",
+                        "source_url": page_url,
+                        "observed_at": "2027-01-01T08:05:00Z",
+                        "locator": "body_text",
+                    }
+                ],
+            }
+        ],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=payload, request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        attempted, inspected = await agent_service._inspect_official_page_leads(
+            client, [lead]
+        )
+
+    assert (attempted, inspected) == (1, 0)
+    assert lead["metadata"]["official_page_inspection_status"] == "STORAGE_NOT_APPROVED"
+    assert lead["metadata"]["official_page_storage_allowed"] is False
+    assert lead["metadata"]["official_page_reporting_allowed"] is False
+    assert lead["metadata"].get("official_page_facts", []) == []
+    result = agent_service._result_item(
+        agent_service._rank_catalog([lead], agent_service.plan_instruction("Trouve ce fellowship."))[0],
+        agent_service.plan_instruction("Trouve ce fellowship."),
+    )
+    assert result["official_page_storage_allowed"] is False
+    assert any("conservation des faits" in warning for warning in result["warnings"])
+
+
+@pytest.mark.asyncio
+async def test_official_inspection_never_promotes_facts_from_a_missing_field_status(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_SERVICE_TOKEN", "http-contract-token")
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_BASE_URL", "https://agent.contract.test")
+    page_url = "https://funding.example.test/fellowship"
+    lead = agent_service._web_search_result_item(
+        {"title": "Research fellowship", "url": page_url},
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2027-01-01T08:00:00Z",
+    )
+    assert lead is not None
+    payload = {
+        "provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+        "storage_allowed": True,
+        "reporting_allowed": True,
+        "page_url": page_url,
+        "fetched_at": "2027-01-01T08:05:00Z",
+        "fields": [
+            {
+                "field_path": "funding.description",
+                "status": "missing",
+                "reason": "No labelled funding facts were found.",
+                "facts": [
+                    {
+                        "value": "full funding stated",
+                        "source_url": page_url,
+                        "observed_at": "2027-01-01T08:05:00Z",
+                        "locator": "body_text",
+                    }
+                ],
+            }
+        ],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=payload, request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        attempted, inspected = await agent_service._inspect_official_page_leads(
+            client, [lead]
+        )
+
+    assert (attempted, inspected) == (1, 1)
+    assert lead["metadata"]["official_page_facts"] == []
+    assert lead["metadata"]["official_page_field_statuses"][0]["evidence_status"] == "MISSING"
+    assert agent_service._funding_evidence_status(
+        "NOT_SPECIFIED", lead["metadata"]
+    ) == "MISSING"
+
+
+@pytest.mark.asyncio
+async def test_official_inspection_discards_facts_without_valid_timestamp_or_locator(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_SERVICE_TOKEN", "http-contract-token")
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_BASE_URL", "https://agent.contract.test")
+    page_url = "https://funding.example.test/fellowship"
+    lead = agent_service._web_search_result_item(
+        {"title": "Research fellowship", "url": page_url},
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2027-01-01T08:00:00Z",
+    )
+    assert lead is not None
+    payload = {
+        "provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+        "storage_allowed": True,
+        "reporting_allowed": True,
+        "page_url": page_url,
+        "fetched_at": "2027-01-01T08:05:00Z",
+        "fields": [
+            {
+                "field_path": "funding.description",
+                "status": "explicit",
+                "facts": [
+                    {
+                        "value": "USD 5,000 / month",
+                        "source_url": page_url,
+                        "observed_at": "not-a-timestamp",
+                        "locator": "body_text",
+                    },
+                    {
+                        "value": "stipend support stated",
+                        "source_url": page_url,
+                        "observed_at": "2027-01-01T08:05:00Z",
+                        "locator": "",
+                    },
+                ],
+            }
+        ],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=payload, request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        attempted, inspected = await agent_service._inspect_official_page_leads(
+            client, [lead]
+        )
+
+    assert (attempted, inspected) == (1, 1)
+    assert lead["metadata"]["official_page_facts"] == []
+    assert lead["metadata"]["official_page_field_statuses"][0]["evidence_status"] == "UNVERIFIED"
+    assert agent_service._funding_evidence_status(
+        "NOT_SPECIFIED", lead["metadata"]
+    ) == "UNVERIFIED"
+
+
+@pytest.mark.asyncio
+async def test_official_inspection_rejects_duplicate_or_unknown_field_statuses(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_SERVICE_TOKEN", "http-contract-token")
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_BASE_URL", "https://agent.contract.test")
+    page_url = "https://funding.example.test/fellowship"
+    lead = agent_service._web_search_result_item(
+        {"title": "Research fellowship", "url": page_url},
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2027-01-01T08:00:00Z",
+    )
+    assert lead is not None
+    fields = [
+        {
+            "field_path": "funding.description",
+            "status": "explicit",
+            "facts": [],
+        },
+        {
+            "field_path": "funding.description",
+            "status": "missing",
+            "facts": [],
+        },
+    ]
+    payload = {
+        "provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+        "storage_allowed": True,
+        "reporting_allowed": True,
+        "page_url": page_url,
+        "fetched_at": "2027-01-01T08:05:00Z",
+        "fields": fields,
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=payload, request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        attempted, inspected = await agent_service._inspect_official_page_leads(
+            client, [lead]
+        )
+
+    assert (attempted, inspected) == (1, 0)
+    assert lead["metadata"]["official_page_inspection_status"] == "INVALID_RESPONSE"
+    assert not lead["metadata"].get("official_page_facts")
+
+
+@pytest.mark.asyncio
+async def test_official_inspection_http_contract_discards_cross_origin_fact_attribution(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_SERVICE_TOKEN", "http-contract-token")
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_BASE_URL", "https://agent.contract.test")
+    page_url = "https://funding.example.test/fellowship"
+    lead = agent_service._web_search_result_item(
+        {"title": "Research fellowship", "url": page_url},
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2027-01-01T08:00:00Z",
+    )
+    assert lead is not None
+    payload = {
+        "provider_source_id": "01a2b801-67ad-7476-8a49-deb5da6da4ac",
+        "storage_allowed": True,
+        "reporting_allowed": True,
+        "page_url": page_url,
+        "fetched_at": "2027-01-01T08:05:00Z",
+        "fields": [
+            {
+                "field_path": "funding.description",
+                "status": "explicit",
+                "facts": [
+                    {
+                        "value": "USD 5,000 / month",
+                        "source_url": "https://attacker.example.test/fake",
+                        "observed_at": "2027-01-01T08:05:00Z",
+                        "locator": "body_text",
+                    }
+                ],
+            }
+        ],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=payload, request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        attempted, inspected = await agent_service._inspect_official_page_leads(
+            client, [lead]
+        )
+
+    assert (attempted, inspected) == (1, 1)
+    assert lead["metadata"]["official_page_facts"] == []
+    assert lead["metadata"]["official_page_field_statuses"][0]["evidence_status"] == "UNVERIFIED"
+
+
+@pytest.mark.asyncio
+async def test_official_funding_facts_are_exposed_without_inventing_funding_coverage() -> None:
+    lead = agent_service._web_search_result_item(
+        {
+            "title": "Bourse de recherche en intelligence artificielle",
+            "url": "https://funding.example.test/fellowship",
+        },
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2026-12-31T12:00:00Z",
+    )
+    assert lead is not None
+    payload = {
+        "provider_source_id": "01a29233-74a7-7608-9f93-3483853fa4d5",
+        "storage_allowed": True,
+        "reporting_allowed": True,
+        "page_url": "https://funding.example.test/fellowship",
+        "fetched_at": "2027-01-01T08:00:00Z",
+        "fields": [
+            {
+                "field_path": "funding.description",
+                "status": "explicit",
+                "facts": [
+                    {
+                        "value": "USD 5,000.50 / month; tuition support stated; stipend support stated",
+                        "source_url": "https://funding.example.test/fellowship",
+                        "observed_at": "2027-01-01T08:00:00Z",
+                        "locator": "body_text",
+                    }
+                ],
+            }
+        ],
+    }
+
+    class InspectionClient(FakeAsyncClient):
+        async def post(self, url: str, *, json: dict, headers: dict):
+            return FakeUpstreamResponse(payload)
+
+    attempted, inspected = await agent_service._inspect_official_page_leads(
+        InspectionClient(response=FakeUpstreamResponse({})), [lead]
+    )
+    assert (attempted, inspected) == (1, 1)
+    metadata = lead["metadata"]
+    assert metadata["official_page_inspection_status"] == "INSPECTED"
+    assert metadata["official_page_field_statuses"] == [
+        {
+            "field_path": "funding.description",
+            "status": "EXPLICIT",
+            "reason": "",
+            "evidence_status": "CONFIRMED",
+        }
+    ]
+    assert metadata["official_page_facts"][0]["value"] == (
+        "USD 5,000.50 / month; tuition support stated; stipend support stated"
+    )
+
+    result = agent_service._result_item(
+        {
+            "item": lead,
+            "score": 1,
+            "query_score": 1,
+            "category_match": True,
+            "related_category": False,
+            "reasons": [],
+        },
+        {"funding_preference": True},
+    )
+    # Official financial facts must not silently rewrite the catalogue coverage enum.
+    assert result["funding_coverage"] == "NOT_SPECIFIED"
+    assert result["funding_evidence_status"] == "CONFIRMED"
+    assert result["funding_evidence_source"] == "OFFICIAL_PAGE_FIELD_ASSESSMENT"
+    assert result["source_verification_status"] == "OFFICIAL_PAGE_INSPECTED"
+    assert any(
+        "couverture totale des frais n'est pas établie" in warning
         for warning in result["warnings"]
     )
 
@@ -1640,6 +2623,7 @@ async def test_official_page_inspection_keeps_conflicting_deadlines_unresolved()
     assert lead is not None
     payload = {
         "provider_source_id": "01a2cd44-f17b-71aa-9d11-f1653eda5e98",
+        "storage_allowed": True,
         "reporting_allowed": True,
         "page_url": "https://appels-propositions.auf.org/appel-test",
         "fetched_at": "2026-12-31T12:00:00Z",
@@ -1720,6 +2704,7 @@ async def test_official_page_inspection_withholds_facts_without_redistribution_p
     assert lead is not None
     payload = {
         "provider_source_id": "01a2cd44-f17b-71aa-9d11-f1653eda5e98",
+        "storage_allowed": True,
         "reporting_allowed": False,
         "page_url": "https://appels-propositions.auf.org/appel-test",
         "fetched_at": "2026-12-31T12:00:00Z",
@@ -1760,7 +2745,7 @@ async def test_official_page_inspection_withholds_facts_without_redistribution_p
     )
     assert result["source_verification_status"] == "WEB_LINK_ONLY"
     assert any(
-        "l'AUF n'a pas autorisé le partage" in warning for warning in result["warnings"]
+        "l'organisateur n'a pas autorisé" in warning for warning in result["warnings"]
     )
 
 
@@ -1799,7 +2784,7 @@ async def test_official_page_inspection_permission_denial_keeps_link_unverified(
     )
     assert result["source_verification_status"] == "WEB_LINK_ONLY"
     assert any(
-        "page d'origine n'a pas été consultée" in warning
+        "La gouvernance de la source n'autorise pas" in warning
         for warning in result["warnings"]
     )
 
@@ -1909,6 +2894,90 @@ async def test_fetch_web_search_leads_stays_disabled_without_source_id(
     assert warning is None
     assert attempted is False
     assert client.post_calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("inspection_enabled", "expected_inspection_calls"),
+    [(False, 0), (True, 1)],
+)
+async def test_execute_instruction_respects_official_inspection_feature_gate(
+    monkeypatch, inspection_enabled: bool, expected_inspection_calls: int
+) -> None:
+    source_id = "01a29233-74a7-7608-9f93-3483853fa4d5"
+    monkeypatch.setattr(agent_service, "plan_with_gemini", lambda _message: _none())
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_WEB_SEARCH_SOURCE_ID", source_id)
+    monkeypatch.setattr(
+        settings,
+        "OPPORTUNITY_AGENT_OFFICIAL_PAGE_INSPECTION_ENABLED",
+        inspection_enabled,
+    )
+    lead = agent_service._web_search_result_item(
+        {
+            "title": "Fully funded AI research fellowship",
+            "url": "https://funding.example.test/ai-fellowship",
+        },
+        source_id=source_id,
+        provider_id="tavily-search-v1",
+        retrieved_at="2027-01-01T08:00:00Z",
+    )
+    assert lead is not None
+
+    async def fake_catalog(_client):
+        return [], True, 1, 0
+
+    async def fake_web_discovery(*_args, **_kwargs):
+        return [lead], None, True, {"general_web": 1}
+
+    async def fake_x_discovery(*_args, **_kwargs):
+        return [], None, False
+
+    inspection_calls: list[list[dict]] = []
+
+    async def fake_inspection(_client, candidates):
+        inspection_calls.append(candidates)
+        for candidate in candidates:
+            candidate["metadata"]["official_page_inspection_status"] = "INSPECTED"
+            candidate["metadata"]["official_page_url"] = candidate["publication_url"]
+            candidate["metadata"]["official_page_facts"] = []
+            candidate["metadata"]["official_page_field_statuses"] = []
+        return len(candidates), len(candidates)
+
+    class NoNetworkClient:
+        def __init__(self, **kwargs):
+            self.options = kwargs
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc_value, traceback):
+            return None
+
+    monkeypatch.setattr(agent_service.httpx, "AsyncClient", NoNetworkClient)
+    monkeypatch.setattr(agent_service, "_fetch_catalog", fake_catalog)
+    monkeypatch.setattr(
+        agent_service, "_fetch_multi_source_web_discovery", fake_web_discovery
+    )
+    monkeypatch.setattr(agent_service, "_fetch_x_recent_search_leads", fake_x_discovery)
+    monkeypatch.setattr(agent_service, "_inspect_official_page_leads", fake_inspection)
+
+    result = await agent_service.execute_instruction(
+        "Trouve des bourses en IA entièrement financées explicitement confirmées"
+    )
+
+    assert len(inspection_calls) == expected_inspection_calls
+    inspection_step = next(
+        (step for step in result["steps"] if step["id"] == "official_page_inspection"),
+        None,
+    )
+    if inspection_enabled:
+        assert inspection_step is not None
+        assert "official_page.inspect" in result["tools_used"]
+        assert result["results"][0]["source_verification_status"] == "OFFICIAL_PAGE_INSPECTED"
+    else:
+        assert inspection_step is None
+        assert "official_page.inspect" not in result["tools_used"]
+        assert result["results"][0]["source_verification_status"] == "WEB_LINK_ONLY"
 
 
 @pytest.mark.asyncio
@@ -4353,3 +5422,474 @@ def test_result_item_preserves_the_stack_provider_employer_and_attribution() -> 
     assert result["publication_url"] == item["publication_url"]
     assert result["application_url"] == "https://careers.example.org/jobs/ml-engineer"
     assert result["attribution"] == item["attribution"]
+
+
+@pytest.mark.asyncio
+async def test_catalog_failure_falls_back_to_enabled_web_discovery(monkeypatch) -> None:
+    source_id = "01a29233-74a7-7608-9f93-3483853fa4d5"
+    monkeypatch.setattr(agent_service, "plan_with_gemini", lambda _message: _none())
+    monkeypatch.setattr(settings, "OPPORTUNITY_AGENT_WEB_SEARCH_SOURCE_ID", source_id)
+
+    class CatalogUnavailableClient:
+        search_calls: list[dict] = []
+
+        def __init__(self, **kwargs) -> None:
+            type(self).search_calls = []
+            self.get_calls = 0
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, url: str, *, params: dict, headers: dict):
+            self.get_calls += 1
+            raise httpx.ConnectError("catalog offline")
+
+        async def post(self, url: str, *, json: dict, headers: dict):
+            if url.endswith("/api/v1/search/plan"):
+                return FakeUpstreamResponse(
+                    {"detail": "planner unavailable"}, status_code=422
+                )
+            type(self).search_calls.append(json)
+            return FakeUpstreamResponse(
+                {
+                    "source_id": source_id,
+                    "provider_id": "tavily-search-v1",
+                    "query": json["query"],
+                    "retrieved_at": "2027-01-01T00:00:00Z",
+                    "persisted": False,
+                    "results_are_verified_opportunities": False,
+                    "results": (
+                        [
+                            {
+                                "title": "Artificial Intelligence Research Fellowship",
+                                "url": "https://example.org/open-fellowship",
+                                "score": 0.91,
+                            }
+                        ]
+                        if len(type(self).search_calls) == 1
+                        else []
+                    ),
+                }
+            )
+
+    monkeypatch.setattr(agent_service.httpx, "AsyncClient", CatalogUnavailableClient)
+    result = await agent_service.execute_instruction(
+        "Trouve des bourses en intelligence artificielle"
+    )
+
+    catalog_step = next(step for step in result["steps"] if step["id"] == "catalog")
+    web_step = next(step for step in result["steps"] if step["id"] == "web_search")
+    assert result["status"] == "partial"
+    assert result["result_summary"]["catalog_count"] == 0
+    assert result["result_summary"]["catalog_complete"] is False
+    assert result["result_summary"]["catalog_retry_count"] == 1
+    assert result["execution_evaluation"]["summary"]["automatic_retries_executed"] == 1
+    assert "catalogue" in result["result_summary"]["catalog_warning"].lower()
+    assert "indisponible" in result["result_summary"]["catalog_warning"].lower()
+    assert catalog_step["status"] == "warning"
+    assert web_step["status"] == "warning"
+    assert len(CatalogUnavailableClient.search_calls) == agent_service.MAX_WEB_DISCOVERY_QUERIES
+    assert "poursuivi uniquement avec les sources secondaires autorisées" in result["assistant_message"]
+    assert len(result["execution_evaluation"]["observations"]) > 0
+    catalog_observation = next(
+        item for item in result["execution_evaluation"]["observations"]
+        if item["task_id"] == "catalog_discovery"
+    )
+    assert catalog_observation["status"] == "failure"
+    catalog_decision = next(
+        item for item in result["execution_evaluation"]["decisions"]
+        if item["task_id"] == "catalog_discovery"
+    )
+    assert catalog_decision["decision"] == "continue_with_fallback"
+    assert result["result_summary"]["web_search_count"] == 1
+    assert len(result["tools_used"]) >= 2
+
+
+@pytest.mark.asyncio
+async def test_transient_catalog_transport_failure_is_retried_once(monkeypatch) -> None:
+    monkeypatch.setattr(agent_service, "plan_with_gemini", lambda _message: _none())
+
+    class RetryCatalogClient:
+        def __init__(self, **kwargs) -> None:
+            self.get_calls = 0
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, url: str, *, params: dict, headers: dict):
+            self.get_calls += 1
+            if self.get_calls == 1:
+                raise httpx.ConnectError("temporary connection failure")
+            return FakeUpstreamResponse(
+                {
+                    "items": [_item(title="Artificial Intelligence Fellowship")],
+                    "limit": 50,
+                    "offset": 0,
+                    "has_more": False,
+                }
+            )
+
+        async def post(self, url: str, *, json: dict, headers: dict):
+            raise AssertionError("No secondary provider should be called")
+
+    monkeypatch.setattr(agent_service.httpx, "AsyncClient", RetryCatalogClient)
+    result = await agent_service.execute_instruction("Trouve des fellowships en IA")
+
+    assert result["status"] == "completed"
+    assert result["result_summary"]["catalog_count"] == 1
+    assert result["result_summary"]["catalog_retry_count"] == 1
+    assert result["execution_evaluation"]["summary"]["automatic_retries_executed"] == 1
+    catalog_observation = next(
+        item for item in result["execution_evaluation"]["observations"]
+        if item["task_id"] == "catalog_discovery"
+    )
+    assert catalog_observation["status"] == "success"
+    assert catalog_observation["retry_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_official_page_arbitration_preserves_catalogue_conflicts_and_stale_deadlines() -> None:
+    lead = agent_service._web_search_result_item(
+        {"title": "Appel à projets", "url": "https://example.test/appel"},
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2026-12-31T12:00:00Z",
+    )
+    assert lead is not None
+    lead["metadata"]["close_date"] = "2027-04-30"
+    payload = {
+        "provider_source_id": "01a29233-74a7-7608-9f93-3483853fa4d5",
+        "storage_allowed": True,
+        "reporting_allowed": True,
+        "page_url": "https://example.test/appel",
+        "fetched_at": "2027-01-01T08:00:00Z",
+        "fields": [
+            {
+                "field_path": "application.deadline",
+                "status": "explicit",
+                "facts": [{
+                    "value": "2027-03-31",
+                    "source_url": "https://example.test/appel",
+                    "observed_at": "2027-01-01T08:00:00Z",
+                    "locator": "body_text",
+                }],
+            }
+        ],
+    }
+
+    class InspectionClient(FakeAsyncClient):
+        async def post(self, url: str, *, json: dict, headers: dict):
+            return FakeUpstreamResponse(payload)
+
+    await agent_service._inspect_official_page_leads(
+        InspectionClient(response=FakeUpstreamResponse({})), [lead]
+    )
+    metadata = lead["metadata"]
+    assert metadata["close_date"] == "2027-04-30"
+    assert metadata["official_page_facts"][0]["evidence_status"] == "CONTRADICTORY"
+    assert metadata["official_page_field_statuses"][0]["evidence_status"] == "CONTRADICTORY"
+    assert metadata["official_page_source_conflicts"] == [{
+        "field_path": "application.deadline",
+        "existing_record_value": "2027-04-30",
+        "official_value": "2027-03-31",
+        "existing_record_source_url": "https://example.test/appel",
+        "official_source_url": "https://example.test/appel",
+    }]
+    plan = agent_service.plan_instruction("Trouve cet appel à projets.")
+    result = agent_service._result_item(
+        agent_service._rank_catalog([lead], plan)[0], plan
+    )
+    assert any("sources ne donnent pas la même date limite" in warning for warning in result["warnings"])
+
+
+@pytest.mark.asyncio
+async def test_official_benin_country_list_does_not_override_existing_restriction() -> None:
+    lead = agent_service._web_search_result_item(
+        {"title": "Appel à candidatures", "url": "https://example.test/eligibility"},
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2026-12-31T12:00:00Z",
+    )
+    assert lead is not None
+    lead["metadata"]["eligibility_text"] = (
+        "Applicants from Benin are not eligible to apply."
+    )
+    payload = {
+        "provider_source_id": "01a29233-74a7-7608-9f93-3483853fa4d5",
+        "storage_allowed": True,
+        "reporting_allowed": True,
+        "page_url": "https://example.test/eligibility",
+        "fetched_at": "2027-01-01T08:00:00Z",
+        "fields": [
+            {
+                "field_path": "eligibility.countries",
+                "status": "explicit",
+                "facts": [{
+                    "value": "Benin, Ghana and Togo",
+                    "source_url": "https://example.test/eligibility",
+                    "observed_at": "2027-01-01T08:00:00Z",
+                    "locator": "body_text",
+                }],
+            }
+        ],
+    }
+
+    class InspectionClient(FakeAsyncClient):
+        async def post(self, url: str, *, json: dict, headers: dict):
+            return FakeUpstreamResponse(payload)
+
+    await agent_service._inspect_official_page_leads(
+        InspectionClient(response=FakeUpstreamResponse({})), [lead]
+    )
+    metadata = lead["metadata"]
+    assert metadata.get("geographic_eligibility") is None
+    assert metadata["official_page_facts"][0]["evidence_status"] == "CONTRADICTORY"
+    assert metadata["official_page_field_statuses"][0]["evidence_status"] == "CONTRADICTORY"
+    assert metadata["official_page_source_conflicts"]
+    assert agent_service._benin_eligibility_with_official_evidence(metadata) == "CONFLICTING_SIGNALS"
+
+
+@pytest.mark.asyncio
+async def test_official_page_arbitration_marks_past_deadline_stale() -> None:
+    lead = agent_service._web_search_result_item(
+        {"title": "Ancien appel", "url": "https://example.test/ancien"},
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2026-12-31T12:00:00Z",
+    )
+    assert lead is not None
+    payload = {
+        "provider_source_id": "01a29233-74a7-7608-9f93-3483853fa4d5",
+        "storage_allowed": True,
+        "reporting_allowed": True,
+        "page_url": "https://example.test/ancien",
+        "fetched_at": "2027-01-01T08:00:00Z",
+        "fields": [
+            {
+                "field_path": "application.deadline",
+                "status": "explicit",
+                "facts": [{
+                    "value": "2026-12-31",
+                    "source_url": "https://example.test/ancien",
+                    "observed_at": "2027-01-01T08:00:00Z",
+                    "locator": "body_text",
+                }],
+            }
+        ],
+    }
+
+    class InspectionClient(FakeAsyncClient):
+        async def post(self, url: str, *, json: dict, headers: dict):
+            return FakeUpstreamResponse(payload)
+
+    await agent_service._inspect_official_page_leads(
+        InspectionClient(response=FakeUpstreamResponse({})), [lead]
+    )
+    metadata = lead["metadata"]
+    assert metadata.get("close_date") is None
+    assert metadata["official_page_facts"][0]["evidence_status"] == "STALE"
+    assert metadata["official_page_field_statuses"][0]["evidence_status"] == "STALE"
+    plan = agent_service.plan_instruction("Trouve cet ancien appel.")
+    result = agent_service._result_item(
+        agent_service._rank_catalog([lead], plan)[0], plan
+    )
+    assert any("date limite déjà passée" in warning for warning in result["warnings"])
+
+
+def test_official_country_evidence_confirms_benin_without_inventing_exclusion() -> None:
+    explicit_benin = {
+        "official_page_field_statuses": [{
+            "field_path": "eligibility.countries",
+            "status": "EXPLICIT",
+            "evidence_status": "CONFIRMED",
+        }],
+        "official_page_facts": [{
+            "field_path": "eligibility.countries",
+            "status": "EXPLICIT",
+            "evidence_status": "CONFIRMED",
+            "value": "Bénin, Togo et Sénégal",
+        }],
+    }
+    country_list_without_benin = {
+        "official_page_field_statuses": [{
+            "field_path": "eligibility.countries",
+            "status": "EXPLICIT",
+            "evidence_status": "CONFIRMED",
+        }],
+        "official_page_facts": [{
+            "field_path": "eligibility.countries",
+            "status": "EXPLICIT",
+            "evidence_status": "CONFIRMED",
+            "value": "Ghana et Togo",
+        }],
+    }
+    contradictory = {
+        "official_page_field_statuses": [{
+            "field_path": "eligibility.countries",
+            "status": "EXPLICIT",
+            "evidence_status": "CONTRADICTORY",
+        }],
+        "official_page_facts": [{
+            "field_path": "eligibility.countries",
+            "status": "EXPLICIT",
+            "evidence_status": "CONTRADICTORY",
+            "value": "Bénin, Togo et Sénégal",
+        }],
+    }
+
+    assert agent_service._benin_eligibility_with_official_evidence(explicit_benin) == "EXPLICITLY_CONFIRMED"
+    # A list that omits Benin does not prove that Beninese applicants are forbidden.
+    assert agent_service._benin_eligibility_with_official_evidence(country_list_without_benin) == "NOT_STATED"
+    assert agent_service._benin_eligibility_with_official_evidence(contradictory) == "CONFLICTING_SIGNALS"
+
+
+def test_official_benin_country_list_conflicts_with_explicit_catalogue_restriction() -> None:
+    metadata = {
+        "eligibility_text": "Applicants from Benin are not eligible to apply.",
+        "official_page_field_statuses": [{
+            "field_path": "eligibility.countries",
+            "status": "EXPLICIT",
+            "evidence_status": "CONFIRMED",
+        }],
+        "official_page_facts": [{
+            "field_path": "eligibility.countries",
+            "status": "EXPLICIT",
+            "evidence_status": "CONFIRMED",
+            "value": "Benin, Ghana and Togo",
+        }],
+    }
+    assert agent_service._benin_eligibility_with_official_evidence(metadata) == "CONFLICTING_SIGNALS"
+
+
+def test_funding_evidence_status_does_not_overstate_amount_or_no_cost_sharing() -> None:
+    metadata: dict = {}
+    assert agent_service._funding_evidence_status("FULLY_FUNDED_EXPLICIT", metadata) == "CONFIRMED"
+    assert agent_service._funding_evidence_status("PARTIAL_FUNDING_EXPLICIT", metadata) == "CONFIRMED"
+    assert agent_service._funding_evidence_status("AWARD_AMOUNT_PUBLISHED", metadata) == "CONFIRMED"
+    assert agent_service._funding_evidence_status("COST_SHARING_REQUIRED", metadata) == "CONFIRMED"
+    assert agent_service._funding_evidence_status("NOT_SPECIFIED", metadata) == "MISSING"
+    assert agent_service._funding_evidence_status("NO_COST_SHARING_REPORTED", metadata) == "UNVERIFIED"
+
+    # A future funding assessment from the inspector must take precedence over
+    # a stale or conflicting catalogue classification; absence is not a refusal.
+    metadata["official_page_field_statuses"] = [{
+        "field_path": "funding.description",
+        "status": "CONFLICTING",
+        "evidence_status": "CONTRADICTORY",
+    }]
+    assert agent_service._funding_evidence_status("FULLY_FUNDED_EXPLICIT", metadata) == "CONTRADICTORY"
+    metadata["official_page_field_statuses"] = [{
+        "field_path": "funding.description",
+        "status": "MISSING",
+        "evidence_status": "MISSING",
+    }]
+    # Absence on the inspected page does not erase explicit catalogue evidence.
+    assert agent_service._funding_evidence_status("FULLY_FUNDED_EXPLICIT", metadata) == "CONFIRMED"
+
+
+def test_result_exposes_separate_eligibility_and_funding_evidence_states() -> None:
+    item = _item(title="Artificial Intelligence Fellowship", international="NOT_STATED")
+    item["classification"]["funding_coverage"] = "AWARD_AMOUNT_PUBLISHED"
+    candidate = {
+        "item": item,
+        "score": 10,
+        "query_score": 1,
+        "category_match": True,
+        "related_category": False,
+        "reasons": [],
+    }
+    result = agent_service._result_item(candidate, {})
+
+    assert result["international_eligibility_evidence_status"] == "MISSING"
+    assert result["benin_eligibility_evidence_status"] == "MISSING"
+    assert result["individual_application_evidence_status"] == "CONFIRMED"
+    assert result["student_target_evidence_status"] == "CONFIRMED"
+    assert result["funding_evidence_status"] == "CONFIRMED"
+    assert result["funding_evidence_source"] == "CATALOGUE_CLASSIFICATION"
+    assert result["funding_coverage"] == "AWARD_AMOUNT_PUBLISHED"
+    assert any("ne prouve pas un financement intégral" in warning for warning in result["warnings"])
+
+
+
+def test_no_cost_sharing_signal_does_not_satisfy_confirmed_funding_preference() -> None:
+    item = _item(title="Artificial Intelligence Fellowship")
+    item["classification"]["funding_coverage"] = "NO_COST_SHARING_REPORTED"
+    candidate = {
+        "item": item,
+        "score": 5,
+        "query_score": 1,
+        "category_match": True,
+        "related_category": False,
+        "reasons": [],
+    }
+    result = agent_service._result_item(
+        candidate,
+        {"funding_preference": True},
+    )
+
+    assert result["funding_evidence_status"] == "UNVERIFIED"
+    assert result["match_level"] == "POTENTIAL"
+    assert any("ne prouve pas" in warning for warning in result["warnings"])
+
+
+def test_conflicting_official_funding_evidence_blocks_strict_full_funding_filter() -> None:
+    item = _item(title="Fully funded Artificial Intelligence Fellowship")
+    item["classification"]["funding_coverage"] = "FULLY_FUNDED_EXPLICIT"
+    item["metadata"]["official_page_field_statuses"] = [{
+        "field_path": "funding.description",
+        "status": "CONFLICTING",
+        "evidence_status": "CONTRADICTORY",
+    }]
+    plan = {
+        "categories": [],
+        "query_terms": [],
+        "require_explicit_full_funding": True,
+    }
+    assert item not in agent_service._filter_catalog([item], plan)
+
+
+def test_inspected_page_without_compact_funding_fact_keeps_funding_unverified() -> None:
+    item = agent_service._web_search_result_item(
+        {"title": "Bourse de recherche", "url": "https://example.test/bourse"},
+        source_id="01a29233-74a7-7608-9f93-3483853fa4d5",
+        provider_id="tavily-search-v1",
+        retrieved_at="2026-12-31T12:00:00Z",
+    )
+    assert item is not None
+    item["metadata"].update(
+        {
+            "official_page_inspection_status": "INSPECTED",
+            "official_page_field_statuses": [
+                {
+                    "field_path": "funding.description",
+                    "status": "EXPLICIT",
+                    "reason": "",
+                    "evidence_status": "UNVERIFIED",
+                }
+            ],
+            "official_page_facts": [],
+        }
+    )
+    result = agent_service._result_item(
+        {
+            "item": item,
+            "score": 1,
+            "query_score": 1,
+            "category_match": True,
+            "related_category": False,
+            "reasons": [],
+        },
+        {"funding_preference": True},
+    )
+
+    assert result["funding_coverage"] == "NOT_SPECIFIED"
+    assert result["funding_evidence_status"] == "UNVERIFIED"
+    assert any(
+        "aucun fait financier compact" in warning for warning in result["warnings"]
+    )

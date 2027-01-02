@@ -262,6 +262,9 @@ void main() {
       officialPageInspectionStatus: 'INSPECTED',
       officialPageTitle: 'EEIA 2026',
       officialPageUrl: 'https://eeia.bj/programme',
+      fundingCoverage: 'NOT_SPECIFIED',
+      fundingEvidenceStatus: 'CONFIRMED',
+      fundingEvidenceSource: 'OFFICIAL_PAGE_FIELD_ASSESSMENT',
       officialPageFacts: [
         {
           'field_path': 'opportunity.organizer',
@@ -324,6 +327,11 @@ void main() {
           'source_url': 'https://eeia.bj/programme',
         },
         {
+          'field_path': 'funding.description',
+          'value': 'USD 5,000.50 / month; tuition support stated; stipend support stated',
+          'source_url': 'https://eeia.bj/programme',
+        },
+        {
           'field_path': 'application.requirements',
           'value': 'CV à jour ; Relevés de notes ; Lettre de motivation',
           'quote': 'Pièces à fournir : CV à jour ; Relevés de notes ; Lettre de motivation.',
@@ -361,16 +369,95 @@ void main() {
     expect(find.text('4 semaines'), findsOneWidget);
     expect(find.text('Contact'), findsOneWidget);
     expect(find.text('eeia@beninexcellence.org'), findsOneWidget);
+    expect(find.text('Financement annoncé'), findsOneWidget);
+    expect(find.text('Interprétation du financement'), findsOneWidget);
+    expect(find.textContaining('USD 5,000.50 / month'), findsOneWidget);
+    expect(
+      find.textContaining('ne prouvent pas que tous les frais sont couverts'),
+      findsOneWidget,
+    );
     expect(find.text('Documents à fournir'), findsOneWidget);
     expect(find.textContaining('• CV à jour'), findsOneWidget);
     expect(find.textContaining('• Relevés de notes'), findsOneWidget);
     expect(find.textContaining('• Lettre de motivation'), findsOneWidget);
     expect(find.text('Accéder au portail AUF'), findsOneWidget);
     expect(find.text('Fondation Vallet'), findsOneWidget);
-    expect(find.text('Source : eeia.bj'), findsNWidgets(11));
+    expect(find.text('Source : eeia.bj'), findsNWidgets(12));
     expect(find.text('Vérification'), findsNothing);
     expect(find.text('Ce que le titre annonce (à confirmer)'), findsNothing);
   });
+
+  testWidgets(
+    'Akin distinguishes unverified official mentions from missing fields',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 1200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const result = AgentOpportunityResult(
+        title: 'Bourse de recherche en intelligence artificielle',
+        sourceItemId: 'web-search:tavily:funding-unverified',
+        audienceSegments: [],
+        evidence: [],
+        applicantTypes: [],
+        publicationUrl: 'https://example.org/fellowship',
+        matchLevel: 'POTENTIAL',
+        officialPageInspectionStatus: 'INSPECTED',
+        officialPageUrl: 'https://example.org/fellowship',
+        officialPageFieldStatuses: [
+          {
+            'field_path': 'funding.description',
+            'status': 'EXPLICIT',
+            'reason': '',
+            'evidence_status': 'UNVERIFIED',
+          },
+          {
+            'field_path': 'eligibility.countries',
+            'status': 'MISSING',
+            'reason': 'No country list was found.',
+            'evidence_status': 'MISSING',
+          },
+        ],
+      );
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: OpportunityListScreen(
+            navigationArgs: OpportunityListNavigationArgs(
+              initialQuery: 'Trouve une bourse de recherche.',
+              akinResults: [result],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(result.title));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Page officielle consultée'), findsOneWidget);
+      expect(
+        find.textContaining(
+          'certaines mentions ne contiennent pas de fait structuré',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Informations non précisées par la page'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Pays ou nationalités admissibles'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining(
+          'aucun des champs recherchés n’y était explicitement indiqué',
+        ),
+        findsNothing,
+      );
+    },
+  );
 
   testWidgets('Akin displays regional source family and closed status', (
     tester,

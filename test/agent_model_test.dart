@@ -39,7 +39,16 @@ void main() {
             'student_relevance': 'INDIRECT_INSTITUTIONAL',
             'student_relevance_score': 30,
             'international_individual_eligibility': 'NOT_STATED',
+            'international_eligibility_evidence_status': 'MISSING',
+            'benin_specific_eligibility': 'EXPLICITLY_CONFIRMED',
+            'benin_eligibility_evidence_status': 'CONFIRMED',
+            'individual_application_eligibility': 'EXPLICITLY_CONFIRMED',
+            'individual_application_evidence_status': 'CONFIRMED',
+            'student_target_eligibility': 'NOT_STATED',
+            'student_target_evidence_status': 'MISSING',
             'funding_coverage': 'AWARD_AMOUNT_PUBLISHED',
+            'funding_evidence_status': 'CONFIRMED',
+            'funding_evidence_source': 'CATALOGUE_CLASSIFICATION',
             'confidence': 'HIGH',
             'evidence': [
               {
@@ -62,6 +71,24 @@ void main() {
       expect(response.results, hasLength(1));
       expect(response.results.single.targetAudience, 'ORGANIZATIONS');
       expect(response.results.single.internationalEligibility, 'NOT_STATED');
+      expect(
+        response.results.single.internationalEligibilityEvidenceStatus,
+        'MISSING',
+      );
+      expect(
+        response.results.single.beninEligibilityEvidenceStatus,
+        'CONFIRMED',
+      );
+      expect(
+        response.results.single.individualApplicationEvidenceStatus,
+        'CONFIRMED',
+      );
+      expect(response.results.single.studentTargetEvidenceStatus, 'MISSING');
+      expect(response.results.single.fundingEvidenceStatus, 'CONFIRMED');
+      expect(
+        response.results.single.fundingEvidenceSource,
+        'CATALOGUE_CLASSIFICATION',
+      );
       expect(
         response.results.single.evidence.single['field'],
         'applicant_types',
@@ -97,6 +124,98 @@ void main() {
       expect(response.execution.toolsUsed, isEmpty);
       expect(response.results, isEmpty);
     });
+  });
+
+  test('decodes the catalogue-opportunity conversation memory marker', () {
+    final execution = AgentExecution.fromJson({
+      'id': 'catalog-memory-run',
+      'status': 'completed',
+      'intent': 'REFERENCE_PRIOR_CATALOG_OPPORTUNITY',
+      'planning_mode': 'conversation_catalog_memory',
+      'steps': [],
+      'tools_used': ['conversation.catalog_opportunity_memory'],
+      'result_count': 0,
+      'result_summary': {
+        'conversation_memory_used': true,
+        'catalog_opportunities_reused': 2,
+        'new_search_performed': false,
+      },
+    });
+
+    expect(execution.planningMode, 'conversation_catalog_memory');
+    expect(execution.resultSummary['catalog_opportunities_reused'], 2);
+    expect(execution.resultSummary['new_search_performed'], isFalse);
+  });
+
+  test('decodes the catalogue comparison conversation memory marker', () {
+    final execution = AgentExecution.fromJson({
+      'id': 'catalog-comparison-run',
+      'status': 'completed',
+      'intent': 'COMPARE_PRIOR_CATALOG_OPPORTUNITIES',
+      'planning_mode': 'conversation_catalog_comparison',
+      'steps': [],
+      'tools_used': ['conversation.catalog_opportunity_memory'],
+      'result_count': 0,
+      'result_summary': {
+        'conversation_memory_used': true,
+        'catalog_opportunities_compared': 3,
+        'comparison_criteria_count': 11,
+        'new_search_performed': false,
+      },
+    });
+
+    expect(execution.planningMode, 'conversation_catalog_comparison');
+    expect(execution.intent, 'COMPARE_PRIOR_CATALOG_OPPORTUNITIES');
+    expect(execution.resultSummary['catalog_opportunities_compared'], 3);
+    expect(execution.resultSummary['new_search_performed'], isFalse);
+  });
+
+  test('decodes the catalogue and official-evidence comparison marker', () {
+    final execution = AgentExecution.fromJson({
+      'id': 'catalog-official-comparison-run',
+      'status': 'completed',
+      'intent': 'COMPARE_CATALOG_AND_OFFICIAL_EVIDENCE',
+      'planning_mode': 'conversation_catalog_official_evidence_comparison',
+      'steps': [],
+      'tools_used': ['conversation.catalog_and_official_page_memory'],
+      'result_count': 0,
+      'result_summary': {
+        'conversation_memory_used': true,
+        'catalog_opportunities_compared': 2,
+        'official_evidence_sources_reused': 1,
+        'official_evidence_catalogue_links': 1,
+        'new_search_performed': false,
+      },
+    });
+
+    expect(
+      execution.planningMode,
+      'conversation_catalog_official_evidence_comparison',
+    );
+    expect(execution.intent, 'COMPARE_CATALOG_AND_OFFICIAL_EVIDENCE');
+    expect(execution.resultSummary['official_evidence_catalogue_links'], 1);
+    expect(execution.resultSummary['new_search_performed'], isFalse);
+  });
+
+  test('decodes the official-evidence conversation memory marker', () {
+    final execution = AgentExecution.fromJson({
+      'id': 'memory-run',
+      'status': 'completed',
+      'intent': 'REFERENCE_PRIOR_OFFICIAL_EVIDENCE',
+      'planning_mode': 'conversation_evidence_memory',
+      'steps': [],
+      'tools_used': ['conversation.official_page_evidence'],
+      'result_count': 0,
+      'result_summary': {
+        'conversation_memory_used': true,
+        'official_evidence_sources_reused': 1,
+        'new_search_performed': false,
+      },
+    });
+
+    expect(execution.planningMode, 'conversation_evidence_memory');
+    expect(execution.resultSummary['conversation_memory_used'], isTrue);
+    expect(execution.resultSummary['new_search_performed'], isFalse);
   });
 
   group('AgentOpportunityResult', () {
@@ -464,6 +583,31 @@ void main() {
             'steps': [],
             'tools_used': ['opportunity_catalog.list'],
             'result_count': 1,
+            'official_page_evidence': [
+              {
+                'provider_source_id': '01a2b801-67ad-7476-8a49-deb5da6da4ac',
+                'page_url': 'https://provider.example.test/fellowship',
+                'fetched_at': '2027-01-01T08:05:00Z',
+                'field_statuses': [
+                  {
+                    'field_path': 'funding.description',
+                    'status': 'EXPLICIT',
+                    'evidence_status': 'CONFIRMED',
+                  },
+                ],
+                'facts': [
+                  {
+                    'field_path': 'funding.description',
+                    'status': 'EXPLICIT',
+                    'value': 'USD 5,000 / month; stipend support stated',
+                    'source_url': 'https://provider.example.test/fellowship',
+                    'observed_at': '2027-01-01T08:05:00Z',
+                    'locator': 'body_text',
+                    'evidence_status': 'CONFIRMED',
+                  },
+                ],
+              },
+            ],
             'results': [
               {
                 'title': 'Bourse de recherche internationale',
@@ -489,6 +633,15 @@ void main() {
       expect(
         detail.latestResults.single.title,
         'Bourse de recherche internationale',
+      );
+      expect(detail.executions.single.officialPageEvidence, hasLength(1));
+      expect(
+        detail
+            .executions
+            .single
+            .officialPageEvidence
+            .single['facts'][0]['value'],
+        'USD 5,000 / month; stipend support stated',
       );
       expect(detail.id, '0123456789abcdef01234567');
     });

@@ -1119,6 +1119,163 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
     );
   }
 
+  Widget _buildOfficialEvidenceHistoryTimeline(Map<String, dynamic> entry) {
+    final rawChanges = entry['changes'];
+    final changes = rawChanges is List
+        ? rawChanges
+              .whereType<Map>()
+              .map((item) => Map<String, dynamic>.from(item))
+              .toList()
+        : <Map<String, dynamic>>[];
+    String dateLabel(dynamic raw) {
+      final parsed = DateTime.tryParse(raw?.toString() ?? '')?.toLocal();
+      if (parsed == null) return 'Date inconnue';
+      return '${parsed.day.toString().padLeft(2, '0')}/${parsed.month.toString().padLeft(2, '0')}/${parsed.year}';
+    }
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFFAF5),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFEBD8C8)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.timeline_rounded,
+                size: 17,
+                color: Color(0xFFB7653B),
+              ),
+              const SizedBox(width: 7),
+              const Expanded(
+                child: Text(
+                  'Évolution des observations',
+                  style: TextStyle(
+                    color: Color(0xFF624A3C),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              Text(
+                '${changes.length} changement(s)',
+                style: const TextStyle(
+                  color: Color(0xFF9A887D),
+                  fontSize: 9,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          Text(
+            entry['page_url']?.toString() ?? 'Page officielle',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Color(0xFF9A6847), fontSize: 9),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              const Icon(
+                Icons.history_rounded,
+                size: 12,
+                color: Color(0xFF9A887D),
+              ),
+              const SizedBox(width: 5),
+              Expanded(
+                child: Text(
+                  'Avant · ${dateLabel(entry['previous_at'])}',
+                  style: const TextStyle(color: Color(0xFF806F64), fontSize: 9),
+                ),
+              ),
+              const Icon(
+                Icons.arrow_forward_rounded,
+                size: 13,
+                color: Color(0xFFB7653B),
+              ),
+              const SizedBox(width: 5),
+              Expanded(
+                child: Text(
+                  'Après · ${dateLabel(entry['latest_at'])}',
+                  textAlign: TextAlign.end,
+                  style: const TextStyle(color: Color(0xFF806F64), fontSize: 9),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 9),
+          ...changes.map((change) {
+            final kind = change['kind']?.toString();
+            final color = kind == 'changed'
+                ? const Color(0xFFB7653B)
+                : kind == 'not_observed'
+                ? const Color(0xFF9A887D)
+                : const Color(0xFF56866A);
+            final label = change['field']?.toString() ?? 'Information';
+            final previous = change['previous']?.toString() ?? '';
+            final latest = change['latest']?.toString() ?? '';
+            return Padding(
+              padding: const EdgeInsets.only(top: 7),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 6,
+                    height: 6,
+                    margin: const EdgeInsets.only(top: 4),
+                    decoration: BoxDecoration(
+                      color: color,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          label,
+                          style: const TextStyle(
+                            color: Color(0xFF594A41),
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Text(
+                          '$previous  →  $latest',
+                          style: const TextStyle(
+                            color: Color(0xFF806F64),
+                            fontSize: 9,
+                            height: 1.5,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+          const SizedBox(height: 7),
+          const Text(
+            'Comparaison des instantanés conservés, pas une vérification en direct.',
+            style: TextStyle(
+              color: Color(0xFF9A887D),
+              fontSize: 8,
+              height: 1.4,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _copyAssistantMessage(_AkinMessage message) async {
     await Clipboard.setData(ClipboardData(text: message.content));
     if (!mounted) return;
@@ -1133,6 +1290,18 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
   Widget _buildAssistantMessage(_AkinMessage message) {
     final results =
         message.response?.results ?? const <AgentOpportunityResult>[];
+    final officialEvidence =
+        message.response?.execution.officialPageEvidence ??
+        const <Map<String, dynamic>>[];
+    final usedConversationMemory =
+        message.response?.resultSummary['conversation_memory_used'] == true;
+    final isMemoryComparison = const {
+      'COMPARE_PRIOR_CATALOG_OPPORTUNITIES',
+      'COMPARE_CATALOG_AND_OFFICIAL_EVIDENCE',
+    }.contains(message.response?.execution.intent);
+    final memoryBadgeLabel = isMemoryComparison
+        ? 'Comparaison depuis la mémoire · sans nouvelle recherche'
+        : 'Mémoire de la conversation · sans nouvelle recherche';
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1174,6 +1343,42 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
                   ],
                 ),
               ),
+              if (usedConversationMemory)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFF5E9),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: const Color(0xFFEBD2B7)),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 5,
+                      ),
+                      child: Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 5,
+                        children: [
+                          const Icon(
+                            Icons.history_rounded,
+                            size: 12,
+                            color: Color(0xFF9A6847),
+                          ),
+                          Text(
+                            memoryBadgeLabel,
+                            style: const TextStyle(
+                              color: Color(0xFF8A5D40),
+                              fontSize: 9,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
               Text(
                 message.content,
                 style: const TextStyle(
@@ -1182,6 +1387,21 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
                   height: 1.7,
                 ),
               ),
+              if (message
+                      .response
+                      ?.resultSummary['official_evidence_history_timeline']
+                  case final List timeline when timeline.isNotEmpty) ...[
+                const SizedBox(height: AppSpacing.md),
+                ...timeline.whereType<Map>().map(
+                  (entry) => _buildOfficialEvidenceHistoryTimeline(
+                    Map<String, dynamic>.from(entry),
+                  ),
+                ),
+              ],
+              if (officialEvidence.isNotEmpty) ...[
+                const SizedBox(height: AppSpacing.md),
+                ...officialEvidence.map(_buildOfficialPageEvidencePreview),
+              ],
               if (results.isNotEmpty) ...[
                 const SizedBox(height: AppSpacing.md),
                 ...results.take(3).map(_buildResultPreview),
@@ -1258,6 +1478,135 @@ class _AkinAgentScreenState extends State<AkinAgentScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  String _officialEvidenceFieldLabel(Object? fieldPath) => switch (fieldPath
+      ?.toString()) {
+    'funding.description' => 'Financement annoncé',
+    'eligibility.countries' => 'Pays admissibles',
+    'application.deadline' => 'Date limite',
+    'application.opening_date' => 'Ouverture des candidatures',
+    'application.url' => 'Lien de candidature',
+    'opportunity.organizer' => 'Organisateur',
+    'opportunity.location' => 'Lieu',
+    'opportunity.duration' => 'Durée',
+    'opportunity.study_level' => 'Niveau d’études',
+    'opportunity.program_start_date' => 'Début du programme',
+    'opportunity.program_end_date' => 'Fin du programme',
+    'opportunity.cohort_dates' || 'opportunity.dates' => 'Dates du programme',
+    'eligibility.age' => 'Conditions d’âge',
+    _ => fieldPath?.toString() ?? 'Information officielle',
+  };
+
+  String _officialEvidenceStatusLabel(Object? rawStatus) =>
+      switch (rawStatus?.toString().toUpperCase()) {
+        'CONFIRMED' => 'Confirmé sur la page',
+        'CONTRADICTORY' => 'Contradiction à vérifier',
+        'STALE' => 'Information possiblement périmée',
+        'MISSING' => 'Non précisé par la page',
+        _ => 'Mention non exploitable',
+      };
+
+  Widget _buildOfficialPageEvidencePreview(Map<String, dynamic> evidence) {
+    final rawFacts = evidence['facts'];
+    final facts = rawFacts is List
+        ? rawFacts.whereType<Map>().map(Map<String, dynamic>.from).toList()
+        : <Map<String, dynamic>>[];
+    final rawStatuses = evidence['field_statuses'];
+    final statuses = rawStatuses is List
+        ? rawStatuses.whereType<Map>().map(Map<String, dynamic>.from).toList()
+        : <Map<String, dynamic>>[];
+    final factPaths = facts
+        .map((fact) => fact['field_path']?.toString())
+        .toSet();
+    final pageUrl = evidence['page_url']?.toString() ?? '';
+    final host = Uri.tryParse(pageUrl)?.host ?? pageUrl;
+    final fetchedAt = evidence['fetched_at']?.toString() ?? '';
+    final displayDate = fetchedAt.replaceFirst('T', ' ').split('.').first;
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 9),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFFAF5),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFE9C4AA)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.verified_outlined, size: 16, color: Color(0xFFB7653B)),
+              SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  'Preuves officielles conservées',
+                  style: TextStyle(
+                    color: Color(0xFF694633),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (host.isNotEmpty) ...[
+            const SizedBox(height: 5),
+            Text(
+              'Source : $host',
+              style: const TextStyle(color: Color(0xFF927F73), fontSize: 10),
+            ),
+          ],
+          if (displayDate.isNotEmpty) ...[
+            const SizedBox(height: 2),
+            Text(
+              'Consultée le $displayDate',
+              style: const TextStyle(color: Color(0xFF927F73), fontSize: 9),
+            ),
+          ],
+          for (final fact in facts) ...[
+            const SizedBox(height: 10),
+            Text(
+              _officialEvidenceFieldLabel(fact['field_path']),
+              style: const TextStyle(
+                color: Color(0xFF594A41),
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 3),
+            Text(
+              fact['value']?.toString() ?? '',
+              style: const TextStyle(
+                color: Color(0xFF493A32),
+                fontSize: 11,
+                height: 1.45,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              _officialEvidenceStatusLabel(fact['evidence_status']),
+              style: const TextStyle(color: Color(0xFF9A704F), fontSize: 9),
+            ),
+          ],
+          for (final field in statuses)
+            if (!factPaths.contains(field['field_path']?.toString())) ...[
+              const SizedBox(height: 7),
+              Text(
+                '${_officialEvidenceFieldLabel(field['field_path'])} : '
+                '${_officialEvidenceStatusLabel(field['evidence_status'])}.',
+                style: const TextStyle(
+                  color: Color(0xFF927F73),
+                  fontSize: 10,
+                  height: 1.4,
+                ),
+              ),
+            ],
+        ],
+      ),
     );
   }
 

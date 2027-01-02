@@ -22,6 +22,7 @@ def test_validate_plan_only_keeps_allowlisted_categories() -> None:
             "funding_request": True,
             "query_terms": ["Intelligence artificielle", "étudiants", "!!!"],
             "clarifying_question": "",
+            "reasoning_task_ids": ["catalog_discovery", "comparison", "run_shell"],
         },
         "Trouve des bourses pour étudiants internationaux en intelligence artificielle",
     )
@@ -32,7 +33,9 @@ def test_validate_plan_only_keeps_allowlisted_categories() -> None:
     assert plan["require_explicit_international_eligibility"] is False
     assert plan["query_terms"] == ["artificial intelligence"]
     assert plan["planning_mode"] == "gemini"
-    assert plan["planner_prompt_version"] == "akin-search-planner-2.0.0"
+    assert plan["planner_prompt_version"] == "akin-search-planner-2.1.0"
+    assert plan["reasoning_task_ids"] == ["catalog_discovery", "comparison"]
+    assert "reasoning_task_ids" in llm_provider._RESPONSE_SCHEMA["required"]
 
 
 def test_model_cannot_invent_terms_or_escalate_soft_preferences_to_hard_filters() -> (
@@ -61,13 +64,28 @@ def test_model_cannot_invent_terms_or_escalate_soft_preferences_to_hard_filters(
     assert plan["require_explicit_student_target"] is False
     assert plan["require_explicit_full_funding"] is False
     assert plan["query_terms"] == ["artificial intelligence"]
+    assert plan["reasoning_task_ids"] == []
+
+
+def test_planner_rejects_non_list_reasoning_task_ids() -> None:
+    plan = llm_provider._validate_plan(
+        {
+            "categories": ["SCHOLARSHIP"],
+            "query_terms": [],
+            "clarifying_question": "",
+            "reasoning_task_ids": "comparison",
+        },
+        "Trouve des bourses",
+    )
+
+    assert plan["reasoning_task_ids"] == []
 
 
 def test_planner_prompt_is_external_versioned_and_contains_no_hallucination_rules() -> (
     None
 ):
     assert llm_provider._PROMPT_PATH.is_file()
-    assert llm_provider.PROMPT_VERSION == "2.0.0"
+    assert llm_provider.PROMPT_VERSION == "2.1.0"
     assert (
         "Tu ne disposes d'aucune donnée d'opportunité"
         in llm_provider._SYSTEM_INSTRUCTION
@@ -100,7 +118,8 @@ async def test_gemini_planner_sends_bounded_structured_request(monkeypatch) -> N
                                         '"international_only":true,"student_only":true,'
                                         '"compare":false,"funding_request":true,'
                                         '"query_terms":["intelligence artificielle"],'
-                                        '"clarifying_question":""}'
+                                        '"clarifying_question":"",'
+                                    '"reasoning_task_ids":["catalog_discovery","comparison"]}'
                                     )
                                 }
                             ]
@@ -138,6 +157,7 @@ async def test_gemini_planner_sends_bounded_structured_request(monkeypatch) -> N
     assert plan["categories"] == ["SCHOLARSHIP"]
     assert plan["international_only"] is True
     assert plan["planning_mode"] == "gemini"
+    assert plan["reasoning_task_ids"] == ["catalog_discovery", "comparison"]
 
 
 @pytest.mark.asyncio
@@ -202,6 +222,7 @@ async def test_gemini_planner_retries_one_transient_server_error(monkeypatch) ->
         "funding_request": False,
         "query_terms": ["IA"],
         "clarifying_question": "",
+        "reasoning_task_ids": ["catalog_discovery", "comparison"],
     }
     ok_body = {
         "candidates": [
