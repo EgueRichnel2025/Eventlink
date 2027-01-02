@@ -20,7 +20,14 @@ class StorageService {
   /// If [storage] is null, a new FlutterSecureStorage instance will be created.
   StorageService({FlutterSecureStorage? storage})
       : _storage =
-            storage ?? const FlutterSecureStorage();
+            storage ??
+            const FlutterSecureStorage(
+              aOptions: AndroidOptions(
+                migrateOnAlgorithmChange: true,
+                migrateWithBackup: true,
+                resetOnError: false,
+              ),
+            );
 
   // Clés pour les tokens de la session active
   static const _keyAccessToken = 'access_token';

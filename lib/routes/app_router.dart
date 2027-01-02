@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../screens/events/calendar_screen.dart';
 import '../screens/events/create_event_screen.dart';

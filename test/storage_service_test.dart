@@ -12,9 +12,9 @@ class MockFlutterSecureStorage extends FlutterSecureStorage {
   Future<String?> read({
     String? key,
     AndroidOptions? aOptions,
-    IOSOptions? iOptions,
+    AppleOptions? iOptions,
     LinuxOptions? lOptions,
-    MacOsOptions? mOptions,
+    AppleOptions? mOptions,
     WindowsOptions? wOptions,
     WebOptions? webOptions,
   }) async {
@@ -26,9 +26,9 @@ class MockFlutterSecureStorage extends FlutterSecureStorage {
     required String key,
     String? value,
     AndroidOptions? aOptions,
-    IOSOptions? iOptions,
+    AppleOptions? iOptions,
     LinuxOptions? lOptions,
-    MacOsOptions? mOptions,
+    AppleOptions? mOptions,
     WindowsOptions? wOptions,
     WebOptions? webOptions,
   }) async {
@@ -42,9 +42,9 @@ class MockFlutterSecureStorage extends FlutterSecureStorage {
   @override
   Future<void> deleteAll({
     AndroidOptions? aOptions,
-    IOSOptions? iOptions,
+    AppleOptions? iOptions,
     LinuxOptions? lOptions,
-    MacOsOptions? mOptions,
+    AppleOptions? mOptions,
     WindowsOptions? wOptions,
     WebOptions? webOptions,
   }) async {
@@ -55,9 +55,9 @@ class MockFlutterSecureStorage extends FlutterSecureStorage {
   Future<void> delete({
     String? key,
     AndroidOptions? aOptions,
-    IOSOptions? iOptions,
+    AppleOptions? iOptions,
     LinuxOptions? lOptions,
-    MacOsOptions? mOptions,
+    AppleOptions? mOptions,
     WindowsOptions? wOptions,
     WebOptions? webOptions,
   }) async {
@@ -67,9 +67,9 @@ class MockFlutterSecureStorage extends FlutterSecureStorage {
   @override
   Future<Map<String, String>> readAll({
     AndroidOptions? aOptions,
-    IOSOptions? iOptions,
+    AppleOptions? iOptions,
     LinuxOptions? lOptions,
-    MacOsOptions? mOptions,
+    AppleOptions? mOptions,
     WindowsOptions? wOptions,
     WebOptions? webOptions,
   }) async {

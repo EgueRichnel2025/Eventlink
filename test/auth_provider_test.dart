@@ -13,9 +13,9 @@ class _MemorySecureStorage extends FlutterSecureStorage {
   Future<String?> read({
     String? key,
     AndroidOptions? aOptions,
-    IOSOptions? iOptions,
+    AppleOptions? iOptions,
     LinuxOptions? lOptions,
-    MacOsOptions? mOptions,
+    AppleOptions? mOptions,
     WindowsOptions? wOptions,
     WebOptions? webOptions,
   }) async =>
@@ -26,9 +26,9 @@ class _MemorySecureStorage extends FlutterSecureStorage {
     required String key,
     String? value,
     AndroidOptions? aOptions,
-    IOSOptions? iOptions,
+    AppleOptions? iOptions,
     LinuxOptions? lOptions,
-    MacOsOptions? mOptions,
+    AppleOptions? mOptions,
     WindowsOptions? wOptions,
     WebOptions? webOptions,
   }) async {
@@ -43,9 +43,9 @@ class _MemorySecureStorage extends FlutterSecureStorage {
   Future<void> delete({
     String? key,
     AndroidOptions? aOptions,
-    IOSOptions? iOptions,
+    AppleOptions? iOptions,
     LinuxOptions? lOptions,
-    MacOsOptions? mOptions,
+    AppleOptions? mOptions,
     WindowsOptions? wOptions,
     WebOptions? webOptions,
   }) async {

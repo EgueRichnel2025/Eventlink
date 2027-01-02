@@ -1,7 +1,7 @@
 import 'package:eventlink/models/opportunity_model.dart';
 import 'package:eventlink/screens/opportunities/opportunity_list_screen.dart';
 import 'package:eventlink/services/opportunity_service.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class FakeOpportunityService extends OpportunityService {
